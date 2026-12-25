@@ -51,6 +51,16 @@
     "refusal": "",
     "standing": "complete"
   },
+  "src/model_atlas/cards/units.py::_object_standing": {
+    "cut_reasons": [],
+    "function_digest": "018b22ccf3c43044",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/cell.py::entropy_bits": {
     "cut_reasons": [],
     "function_digest": "462198f4ef82e513",
