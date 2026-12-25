@@ -1,4 +1,16 @@
 {
+  "src/model_atlas/cards/statement.py::admission_code": {
+    "cut_reasons": [],
+    "function_digest": "226a1cc8fadb8519",
+    "modulo": {
+      "candidate_equivalent": [
+        "BOUNDARY_88e7d72e"
+      ],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/cell.py::entropy_bits": {
     "cut_reasons": [],
     "function_digest": "462198f4ef82e513",
