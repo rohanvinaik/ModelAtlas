@@ -12,7 +12,8 @@ written only for a statement scoped `this_model`, whose standing is admitted (RE
 INTERPOLATED) and whose polarity is positive. Held content is gated by scope alone.
 
 This module performs no I/O and no DB access: it returns items, and the caller writes them. It imports
-the `ZERO_STATES` constant from `db`, and the reused tables and parser from `extraction.deterministic`.
+the `ZERO_STATES` constant from `db`, the reused tables and parser from `extraction.deterministic`, and the
+`FACET_BANK` lookup from `claims`.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from ..cell import NEG, POS, ZERO
 from ..db import ZERO_STATES
 from ..extraction.deterministic import _MODEL_TYPE_MAP, _PARAM_RANGES, _parse_param_from_text
 from ..standing import Status
+from .claims import FACET_BANK
 from .statement import Literal, Statement, admission_code, canonical
 
 
@@ -45,9 +47,7 @@ def predicate_destination(predicate: str) -> str:
         "benchmark": "HELD",
         "language": "DEFERRED",
         "training_data": "DEFERRED",
-        "capability": "ANCHOR",
-        "compatibility_feature": "ANCHOR",
-        "domain": "ANCHOR",
+        "facet": "ANCHOR",
     }.get(predicate, "")
 
 
@@ -99,14 +99,6 @@ _LINK_RELATION: dict[str, str] = {
 }
 
 _POSITION_BANKS: tuple[str, ...] = ("EFFICIENCY", "ARCHITECTURE", "CAPABILITY", "COMPATIBILITY")
-
-# Facet predicate -> the anchor bank its label is created in. Facets land on the anchor layer
-# (model_anchors, many per bank), not on the single bank position.
-_ANCHOR_PREDICATE_BANK: dict[str, str] = {
-    "capability": "CAPABILITY",
-    "compatibility_feature": "COMPATIBILITY",
-    "domain": "DOMAIN",
-}
 
 
 def _position_for(bank: str, value: str) -> tuple[int, int, list[str]] | None:
@@ -207,11 +199,11 @@ def encode(
     scoped this_model, whatever its standing. A position, cell or link is written only for a
     this_model statement whose standing is admitted (RESOLVED, KNOWN or INTERPOLATED) and whose
     polarity is positive: a statement scoped elsewhere, a PROPOSED or unresolved one, or a negative
-    or unresolved literal, emits none of them. A facet statement (capability, compatibility_feature
-    or domain) emits one label-keyed model_anchors item under the same scope and admission gates,
-    weighted +1 when its polarity is positive and -1 when negative; an unresolved one emits
-    nothing. A position-bank value that matches no table emits nothing, so it has no position
-    (UNRESOLVED). A LINEAGE statement emits a stub model, a link and a LINEAGE position together.
+    or unresolved literal, emits none of them. A facet statement (predicate `facet`) emits one
+    label-keyed model_anchors item, in the bank that `FACET_BANK` gives its value, under the same
+    scope and admission gates, weighted +1 when its polarity is positive and -1 when negative; an
+    unresolved one emits nothing. A position-bank value that matches no table emits nothing, so it has
+    no position (UNRESOLVED). A LINEAGE statement emits a stub model, a link and a LINEAGE position together.
     DEFERRED and undestined predicates emit nothing.
     """
     items: list[dict[str, Any]] = []
@@ -251,7 +243,7 @@ def encode(
                     "key": {
                         "model_id": model_id,
                         "anchor_label": body.value,
-                        "bank": _ANCHOR_PREDICATE_BANK[body.predicate],
+                        "bank": FACET_BANK[body.value],
                     },
                     "row": {
                         "weight": 1.0 if body.polarity == "positive" else -1.0,

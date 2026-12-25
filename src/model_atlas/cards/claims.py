@@ -25,7 +25,7 @@ from .statement import Literal, Rule, Statement
 
 _FACETS: dict[str, tuple[str, tuple[str, ...]]] = {
     "multilingual": (
-        "CAPABILITY",
+        "DOMAIN",
         ("multilingual", "multi-lingual", "cross-lingual", "bilingual", "multilanguage", "languages", "language"),
     ),
     "code": ("CAPABILITY", ("code", "coding", "programming", "code-generation", "code generation")),
@@ -60,12 +60,15 @@ _FACETS: dict[str, tuple[str, tuple[str, ...]]] = {
         "COMPATIBILITY",
         ("on-device", "edge", "mobile", "arm", "cpu", "gpu", "apple", "qualcomm", "snapdragon", "local", "metal"),
     ),
-    "quantized": ("COMPATIBILITY", ("quantized", "quantization", "gguf", "gptq", "awq", "quant")),
+    "quantized": ("EFFICIENCY", ("quantized", "quantization", "gguf", "gptq", "awq", "quant")),
     "medical": ("DOMAIN", ("medical", "clinical", "biomedical", "healthcare", "radiology")),
     "legal": ("DOMAIN", ("legal", "law")),
     "finance": ("DOMAIN", ("finance", "financial", "fintech")),
     "science": ("DOMAIN", ("scientific", "chemistry", "biology", "physics", "science")),
 }
+
+FACET_BANK: dict[str, str] = {facet: bank for facet, (bank, _syns) in _FACETS.items()}
+"""The bank of each facet. The reader and the encode both read it, so a facet has one bank everywhere."""
 
 _SYNONYMS: tuple[tuple[str, str], ...] = tuple(
     sorted(
@@ -179,13 +182,6 @@ class ClaimHole:
     span: tuple[int, int]
 
 
-_BANK_PREDICATE: dict[str, str] = {
-    "CAPABILITY": "capability",
-    "COMPATIBILITY": "compatibility_feature",
-    "DOMAIN": "domain",
-}
-"""The claim predicate that each bank's prose facet claims carry."""
-
 CONSTRUCTIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("is_a_X_model", re.compile(r"\bis an?\s+([a-z0-9][a-z0-9\-, ]{2,38}?)\s+model\b", re.I)),
     ("supports_X", re.compile(r"\bsupports?\s+([a-z0-9][a-z0-9\- ]{2,30})", re.I)),
@@ -205,7 +201,7 @@ def read_claims(text: str, source_id: str = "", offset: int = 0) -> tuple[list[S
     """The statements and holes of a body text, from the constructions in order.
 
     Each match's filler is classified. A facet filler becomes a KNOWN, RESOLVED statement scoped this_model,
-    whose Literal carries the facet, its bank's claim predicate, and the polarity of the matched synonym.
+    whose Literal carries the facet as its value, the predicate `facet`, and the polarity of the matched synonym.
     A non-facet filler becomes a ClaimHole unless it is junk; a fit-only construction emits nothing for a
     non-facet filler. Spans are absolute: `offset` is added to each position. A statement's id counts the
     statements emitted before it, not the matches.
@@ -230,7 +226,7 @@ def read_claims(text: str, source_id: str = "", offset: int = 0) -> tuple[list[S
                     source_ref=ref,
                     body=Literal(
                         subject="this_model",
-                        predicate=_BANK_PREDICATE[_FACETS[facet][0]],
+                        predicate="facet",
                         value=facet,
                         polarity=facet_polarity(filler, synonym),
                     ),

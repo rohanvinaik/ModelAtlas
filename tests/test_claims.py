@@ -16,6 +16,8 @@ def test_classify_names_facet_and_bank() -> None:
     assert classify_filler("powerful reasoning") == "reasoning|CAPABILITY"
     assert classify_filler("efficient single-gpu deployment") == "on-device|COMPATIBILITY"
     assert classify_filler("clinical notes") == "medical|DOMAIN"
+    assert classify_filler("multilingual") == "multilingual|DOMAIN"
+    assert classify_filler("quantized") == "quantized|EFFICIENCY"
 
 
 def test_classify_junk_head_token_drops() -> None:
@@ -38,7 +40,7 @@ def test_classify_matches_letters_only_not_inside_a_word() -> None:
 
 
 def test_classify_facet_decides_before_junk() -> None:
-    assert classify_filler("deliver multilingual") == "multilingual|CAPABILITY"
+    assert classify_filler("deliver multilingual") == "multilingual|DOMAIN"
 
 
 def test_classify_longest_synonym_first() -> None:
@@ -94,7 +96,7 @@ def test_read_reasoning_model_is_one_known_capability_fit() -> None:
     body = _literal(st)
     assert (body.subject, body.predicate, body.value, body.polarity) == (
         "this_model",
-        "capability",
+        "facet",
         "reasoning",
         "positive",
     )
@@ -113,7 +115,7 @@ def test_not_multilingual_is_one_negative_capability_fit() -> None:
     assert holes == []
     assert len(statements) == 1
     body = _literal(statements[0])
-    assert (body.predicate, body.value, body.polarity) == ("capability", "multilingual", "negative")
+    assert (body.predicate, body.value, body.polarity) == ("facet", "multilingual", "negative")
     assert statements[0].span == (6, 22)
 
 
@@ -121,7 +123,7 @@ def test_is_instruction_tuned_is_a_chat_fit() -> None:
     statements, holes = read_claims("It is instruction-tuned.")
     assert holes == []
     body = _literal(statements[0])
-    assert (body.predicate, body.value, body.polarity) == ("capability", "chat", "positive")
+    assert (body.predicate, body.value, body.polarity) == ("facet", "chat", "positive")
 
 
 def test_fit_only_is_x_emits_nothing_for_a_non_facet() -> None:
@@ -176,11 +178,11 @@ def test_verb_negation_is_an_accepted_positive_miss() -> None:
     assert _literal(statements[0]).polarity == "positive"
 
 
-def test_predicate_follows_the_bank() -> None:
+def test_every_facet_statement_has_the_facet_predicate() -> None:
     statements, _ = read_claims("It supports on-device deployment. This is a medical model.")
     assert [(_literal(st).predicate, _literal(st).value) for st in statements] == [
-        ("domain", "medical"),
-        ("compatibility_feature", "on-device"),
+        ("facet", "medical"),
+        ("facet", "on-device"),
     ]
 
 

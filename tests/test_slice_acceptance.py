@@ -13,6 +13,8 @@ from __future__ import annotations
 import sqlite3
 
 from model_atlas import db
+from model_atlas.admin import ensure_anchor
+from model_atlas.cards.claims import read_claims
 from model_atlas.cards.encode import encode
 from model_atlas.cards.frontmatter import read_frontmatter
 from model_atlas.reconciler import reconcile_items
@@ -36,13 +38,25 @@ _MODEL_ID = "me/my-model"
 
 
 def _apply(conn: sqlite3.Connection, items: list[dict]) -> None:
-    """Route items the way the real caller must: canonical → reconciler, model_metadata → Mode-2."""
-    canonical = [i for i in items if i["table"] != "model_metadata"]
-    reconcile_items(canonical, conn, apply=True)
+    """Route items the way the real caller must: canonical → reconciler, model_metadata → Mode-2
+    set_metadata, model_anchors → ensure_anchor (label→id) then the standing-carrying link_anchor."""
+    mode2 = {"model_metadata", "model_anchors"}
+    reconcile_items([i for i in items if i["table"] not in mode2], conn, apply=True)
     for i in items:
         if i["table"] == "model_metadata":
             db.set_metadata(
                 conn, i["key"]["model_id"], i["key"]["key"], i["row"]["value"], i["row"]["value_type"]
+            )
+        elif i["table"] == "model_anchors":
+            anchor_id = ensure_anchor(
+                conn, i["key"]["anchor_label"], i["key"]["bank"],
+                source="card_encode", reason="prose facet claim",
+            )
+            db.link_anchor(
+                conn, i["key"]["model_id"], anchor_id,
+                weight=i["row"]["weight"], status=i["row"]["status"],
+                resolution=i["row"]["resolution"], warrant=i["row"]["warrant"],
+                reader_version=i["row"]["reader_version"],
             )
 
 
@@ -128,3 +142,44 @@ def test_slice_abstains_when_nothing_is_stated() -> None:
     assert conn.execute(
         "SELECT COUNT(*) FROM model_metadata WHERE model_id = ?", (_MODEL_ID,)
     ).fetchone()[0] == 0
+
+
+_PROSE_CARD = """---
+base_model: meta-llama/Llama-3.1-8B
+license: apache-2.0
+---
+# About
+
+It is a reasoning model. It is multilingual. It is designed for agentic workflows.
+It is not quantized. It supports long-context inference.
+"""
+
+
+def test_slice_prose_facets_become_anchors() -> None:
+    """The prose capability reader's fits land on the anchor layer: each facet an anchor in its
+    bank, weight carrying polarity — a stated facet +1, an explicitly-negated facet -1 — and
+    every anchor carrying the prose claim's KNOWN standing and warrant."""
+    conn = _fresh_db()
+    statements = read_frontmatter(_PROSE_CARD) + read_claims(_PROSE_CARD)[0]
+    _apply(conn, encode(_MODEL_ID, statements))
+
+    anchors = {
+        (r["label"], r["bank"]): r
+        for r in conn.execute(
+            "SELECT a.label, a.bank, ma.weight, ma.status, ma.warrant "
+            "FROM model_anchors ma JOIN anchors a ON a.anchor_id = ma.anchor_id "
+            "WHERE ma.model_id = ?",
+            (_MODEL_ID,),
+        )
+    }
+    # Each prose facet is an anchor in ITS bank (aligned to the established vocabulary — multilingual
+    # is a DOMAIN anchor, quantized an EFFICIENCY one); a model now carries several, the enrichment.
+    assert anchors[("reasoning", "CAPABILITY")]["weight"] == 1.0
+    assert anchors[("multilingual", "DOMAIN")]["weight"] == 1.0
+    assert anchors[("agentic", "CAPABILITY")]["weight"] == 1.0
+    assert anchors[("long-context", "CAPABILITY")]["weight"] == 1.0
+    # "It is not quantized." → the facet is kept, weight -1: explicitly lacks it, not absent.
+    assert anchors[("quantized", "EFFICIENCY")]["weight"] == -1.0
+    # The anchors are warranted KNOWN facts (the author stated them), not guesses.
+    assert anchors[("reasoning", "CAPABILITY")]["status"] == "known"
+    assert anchors[("reasoning", "CAPABILITY")]["warrant"]

@@ -25,10 +25,10 @@
     "modulo": {
       "candidate_equivalent": [],
       "crash_class": [
-        "BOUNDARY_6561b4da",
-        "SWAP_467ab0b4",
-        "VALUE_0b0a3b8e",
-        "VALUE_9637f5ab"
+        "BOUNDARY_69cf2bb4",
+        "SWAP_afd4620b",
+        "VALUE_90f75f77",
+        "VALUE_cf96acb8"
       ]
     },
     "refusal": "",
@@ -54,7 +54,7 @@
   },
   "src/model_atlas/cards/encode.py::predicate_destination": {
     "cut_reasons": [],
-    "function_digest": "a6379af0cfef0a25",
+    "function_digest": "739dcef563c4e479",
     "modulo": {
       "candidate_equivalent": [],
       "crash_class": []

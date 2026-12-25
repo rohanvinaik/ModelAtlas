@@ -69,9 +69,10 @@ def _tables(items: list[dict[str, Any]], table: str) -> list[dict[str, Any]]:
         ("benchmark", "HELD"),
         ("language", "DEFERRED"),
         ("training_data", "DEFERRED"),
-        ("capability", "ANCHOR"),
-        ("compatibility_feature", "ANCHOR"),
-        ("domain", "ANCHOR"),
+        ("facet", "ANCHOR"),
+        ("capability", ""),
+        ("compatibility_feature", ""),
+        ("domain", ""),
         ("tags", ""),
         ("", ""),
         ("Task", ""),
@@ -532,13 +533,13 @@ def test_held_content_scoped_away_from_this_model_writes_nothing(scope: str) -> 
 # ---------------------------------------------------------------------------
 
 
-def test_positive_capability_facet_writes_one_anchor_item() -> None:
-    items = encode(MODEL, [_statement("capability", "multilingual")], captured_at="T")
+def test_positive_facet_writes_one_anchor_item() -> None:
+    items = encode(MODEL, [_statement("facet", "multilingual")], captured_at="T")
     assert items == [
         {
             "op": "upsert",
             "table": "model_anchors",
-            "key": {"model_id": MODEL, "anchor_label": "multilingual", "bank": "CAPABILITY"},
+            "key": {"model_id": MODEL, "anchor_label": "multilingual", "bank": "DOMAIN"},
             "row": {
                 "weight": 1.0,
                 "status": "known",
@@ -552,22 +553,26 @@ def test_positive_capability_facet_writes_one_anchor_item() -> None:
     ]
 
 
-def test_negative_capability_facet_writes_weight_minus_one() -> None:
-    items = encode(MODEL, [_statement("capability", "multilingual", polarity="negative")])
+def test_negative_facet_writes_weight_minus_one() -> None:
+    items = encode(MODEL, [_statement("facet", "multilingual", polarity="negative")])
     assert [item["table"] for item in items] == ["model_anchors"]
     assert items[0]["key"] == {
         "model_id": MODEL,
         "anchor_label": "multilingual",
-        "bank": "CAPABILITY",
+        "bank": "DOMAIN",
     }
     assert items[0]["row"]["weight"] == -1.0
+    assert items[0]["row"]["status"] == "known"
+    assert items[0]["row"]["resolution"] == "resolved"
 
 
 @pytest.mark.parametrize(
     ("predicate", "value", "bank"),
     [
-        ("domain", "medical", "DOMAIN"),
-        ("compatibility_feature", "on-device", "COMPATIBILITY"),
+        ("facet", "multilingual", "DOMAIN"),
+        ("facet", "quantized", "EFFICIENCY"),
+        ("facet", "reasoning", "CAPABILITY"),
+        ("facet", "on-device", "COMPATIBILITY"),
     ],
 )
 def test_facet_predicate_writes_its_own_anchor_bank(predicate: str, value: str, bank: str) -> None:
@@ -577,19 +582,19 @@ def test_facet_predicate_writes_its_own_anchor_bank(predicate: str, value: str, 
 
 
 def test_interpolated_facet_is_accepted_and_carries_its_status() -> None:
-    items = encode(MODEL, [_statement("domain", "medical", status=Status.INTERPOLATED)])
+    items = encode(MODEL, [_statement("facet", "medical", status=Status.INTERPOLATED)])
     assert [item["table"] for item in items] == ["model_anchors"]
     assert items[0]["row"]["status"] == "interpolated"
 
 
 def test_unresolved_polarity_facet_writes_no_anchor() -> None:
-    assert encode(MODEL, [_statement("capability", "multilingual", polarity="unresolved")]) == []
+    assert encode(MODEL, [_statement("facet", "multilingual", polarity="unresolved")]) == []
 
 
 @pytest.mark.parametrize("scope", ["base", "sibling", "variant", "general"])
 def test_facet_scoped_away_from_this_model_writes_no_anchor(scope: str) -> None:
-    assert encode(MODEL, [_statement("capability", "multilingual", scope=scope)]) == []
+    assert encode(MODEL, [_statement("facet", "multilingual", scope=scope)]) == []
 
 
 def test_proposed_facet_writes_no_anchor() -> None:
-    assert encode(MODEL, [_statement("domain", "medical", status=Status.PROPOSED)]) == []
+    assert encode(MODEL, [_statement("facet", "medical", status=Status.PROPOSED)]) == []
