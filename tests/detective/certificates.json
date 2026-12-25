@@ -111,6 +111,16 @@
     "refusal": "",
     "standing": "complete"
   },
+  "src/model_atlas/kinds/rules.py::classify_predicate": {
+    "cut_reasons": [],
+    "function_digest": "3df3c99204af0002",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/standing.py::accepts": {
     "cut_reasons": [],
     "function_digest": "93e6677e5a11112e",
