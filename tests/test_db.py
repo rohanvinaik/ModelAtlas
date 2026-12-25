@@ -166,6 +166,52 @@ def test_link_anchor_with_confidence(conn):
     assert abs(row["confidence"] - 0.6) < 0.001
 
 
+def test_link_anchor_writes_the_standing_columns(conn):
+    """The direct writer carries status, resolution, warrant and reader_version onto the link."""
+    db.insert_model(conn, "test/Model", author="test")
+    aid = db.get_or_create_anchor(conn, "test-facet-anchor", "CAPABILITY")
+    db.link_anchor(
+        conn,
+        "test/Model",
+        aid,
+        weight=-1.0,
+        status="interpolated",
+        resolution="partial",
+        warrant='[{"class":"Provenance"}]',
+        reader_version="prose_claim:1",
+    )
+    conn.commit()
+
+    row = conn.execute(
+        "SELECT weight, status, resolution, warrant, reader_version FROM model_anchors "
+        "WHERE model_id = ? AND anchor_id = ?",
+        ("test/Model", aid),
+    ).fetchone()
+    assert row["weight"] == -1.0
+    assert row["status"] == "interpolated"
+    assert row["resolution"] == "partial"
+    assert row["warrant"] == '[{"class":"Provenance"}]'
+    assert row["reader_version"] == "prose_claim:1"
+
+
+def test_link_anchor_standing_defaults_to_known_resolved_unwarranted(conn):
+    """A caller that passes no standing gets the column defaults: KNOWN, RESOLVED, no warrant."""
+    db.insert_model(conn, "test/Model", author="test")
+    aid = db.get_or_create_anchor(conn, "test-default-standing", "CAPABILITY")
+    db.link_anchor(conn, "test/Model", aid)
+    conn.commit()
+
+    row = conn.execute(
+        "SELECT status, resolution, warrant, reader_version FROM model_anchors "
+        "WHERE model_id = ? AND anchor_id = ?",
+        ("test/Model", aid),
+    ).fetchone()
+    assert row["status"] == "known"
+    assert row["resolution"] == "resolved"
+    assert row["warrant"] is None
+    assert row["reader_version"] is None
+
+
 def test_batch_get_positions(conn):
     """Batch position retrieval returns data for multiple models."""
     for mid in ["test/A", "test/B"]:

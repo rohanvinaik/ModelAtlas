@@ -45,6 +45,9 @@ def predicate_destination(predicate: str) -> str:
         "benchmark": "HELD",
         "language": "DEFERRED",
         "training_data": "DEFERRED",
+        "capability": "ANCHOR",
+        "compatibility_feature": "ANCHOR",
+        "domain": "ANCHOR",
     }.get(predicate, "")
 
 
@@ -96,6 +99,14 @@ _LINK_RELATION: dict[str, str] = {
 }
 
 _POSITION_BANKS: tuple[str, ...] = ("EFFICIENCY", "ARCHITECTURE", "CAPABILITY", "COMPATIBILITY")
+
+# Facet predicate -> the anchor bank its label is created in. Facets land on the anchor layer
+# (model_anchors, many per bank), not on the single bank position.
+_ANCHOR_PREDICATE_BANK: dict[str, str] = {
+    "capability": "CAPABILITY",
+    "compatibility_feature": "COMPATIBILITY",
+    "domain": "DOMAIN",
+}
 
 
 def _position_for(bank: str, value: str) -> tuple[int, int, list[str]] | None:
@@ -196,9 +207,12 @@ def encode(
     scoped this_model, whatever its standing. A position, cell or link is written only for a
     this_model statement whose standing is admitted (RESOLVED, KNOWN or INTERPOLATED) and whose
     polarity is positive: a statement scoped elsewhere, a PROPOSED or unresolved one, or a negative
-    or unresolved literal, emits none of them. A position-bank value that matches no table emits
-    nothing, so it has no position (UNRESOLVED). A LINEAGE statement emits a stub model, a link and
-    a LINEAGE position together. DEFERRED and undestined predicates emit nothing.
+    or unresolved literal, emits none of them. A facet statement (capability, compatibility_feature
+    or domain) emits one label-keyed model_anchors item under the same scope and admission gates,
+    weighted +1 when its polarity is positive and -1 when negative; an unresolved one emits
+    nothing. A position-bank value that matches no table emits nothing, so it has no position
+    (UNRESOLVED). A LINEAGE statement emits a stub model, a link and a LINEAGE position together.
+    DEFERRED and undestined predicates emit nothing.
     """
     items: list[dict[str, Any]] = []
     for st in statements:
@@ -220,11 +234,36 @@ def encode(
                     }
                 )
             continue
-        if dest not in _POSITION_BANKS and dest != "LINEAGE":
+        if dest not in _POSITION_BANKS and dest not in ("LINEAGE", "ANCHOR"):
             continue
         if st.scope != "this_model":
             continue
         if admission_code(st.standing, accepts_interpolated=True) != "accepted":
+            continue
+        if dest == "ANCHOR":
+            # A facet's polarity is its weight: a negative literal is kept at -1, not skipped.
+            if body.polarity == "unresolved":
+                continue
+            items.append(
+                {
+                    "op": "upsert",
+                    "table": "model_anchors",
+                    "key": {
+                        "model_id": model_id,
+                        "anchor_label": body.value,
+                        "bank": _ANCHOR_PREDICATE_BANK[body.predicate],
+                    },
+                    "row": {
+                        "weight": 1.0 if body.polarity == "positive" else -1.0,
+                        "status": st.standing.status.value,
+                        "resolution": st.standing.resolution.value,
+                        "warrant": canonical(st.standing.warrant),
+                        "reader_version": f"{st.rule.id}:{st.rule.version}",
+                    },
+                    "host": "card_encode",
+                    "captured_at": captured_at,
+                }
+            )
             continue
         # Negation is DEFERRED: a negative or unresolved literal writes no position, cell or link.
         if body.polarity != "positive":

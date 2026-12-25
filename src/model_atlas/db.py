@@ -416,12 +416,23 @@ def link_anchor(
     anchor_id: int,
     weight: float = 1.0,
     confidence: float = 1.0,
+    status: str = "known",
+    resolution: str = "resolved",
+    warrant: str | None = None,
+    reader_version: str | None = None,
 ) -> None:
-    """Link a model to an anchor with optional confidence score."""
+    """Link a model to an anchor with optional confidence score and standing.
+
+    `status`, `resolution`, `warrant` and `reader_version` are written onto the link as the
+    model_anchors standing columns. Their defaults match the column defaults: KNOWN and
+    RESOLVED, with no warrant and no reader version.
+    """
     conn.execute(
-        """INSERT OR REPLACE INTO model_anchors (model_id, anchor_id, weight, confidence)
-           VALUES (?, ?, ?, ?)""",
-        (model_id, anchor_id, weight, confidence),
+        """INSERT OR REPLACE INTO model_anchors
+               (model_id, anchor_id, weight, confidence,
+                status, resolution, warrant, reader_version)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (model_id, anchor_id, weight, confidence, status, resolution, warrant, reader_version),
     )
 
 

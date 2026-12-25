@@ -54,7 +54,7 @@
   },
   "src/model_atlas/cards/encode.py::predicate_destination": {
     "cut_reasons": [],
-    "function_digest": "389538b968149595",
+    "function_digest": "a6379af0cfef0a25",
     "modulo": {
       "candidate_equivalent": [],
       "crash_class": []
