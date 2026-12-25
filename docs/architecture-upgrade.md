@@ -1,3 +1,10 @@
+> **SUPERSEDED (2026-12-25).** This plan is folded into and replaced by
+> `docs/refactor.md`, the authoritative ModelAtlas refactor spec. Its still-live
+> content — a bank emits a signal with confidence/provenance, coherence as
+> independent estimators of one quantity, routing dissent to the tail — is carried
+> there (§1, §2A, §2C). Kept for its reasoning and measured findings; do **not** plan
+> against this file.
+
 # Upgrading the conceptual architecture
 
 ModelAtlas and TriageGeist are the same architecture at two stages of
