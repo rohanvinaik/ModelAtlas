@@ -72,6 +72,45 @@
     "refusal": "",
     "standing": "complete"
   },
+  "src/model_atlas/kinds/fingerprint.py::fingerprint": {
+    "cut_reasons": [],
+    "function_digest": "e63d72c196154f9c",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
+  "src/model_atlas/kinds/library.py::import_set": {
+    "cut_reasons": [],
+    "function_digest": "c5126e6b6e9e6bf9",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": [
+        "SWAP_c9304426",
+        "VALUE_b819d586",
+        "VALUE_40ba3cc0",
+        "VALUE_699f4d59",
+        "VALUE_d6c3579d"
+      ]
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
+  "src/model_atlas/kinds/library.py::resemblance": {
+    "cut_reasons": [],
+    "function_digest": "5294b08e94d0e7da",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": [
+        "SWAP_050be05e",
+        "SWAP_a9779385"
+      ]
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/standing.py::accepts": {
     "cut_reasons": [],
     "function_digest": "93e6677e5a11112e",
