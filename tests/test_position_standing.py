@@ -40,6 +40,9 @@ def legacy(tmp_path):
                                     weight REAL DEFAULT 1.0,
                                     confidence REAL DEFAULT 1.0,
                                     PRIMARY KEY (model_id, anchor_id));
+        CREATE TABLE model_links (source_id TEXT, target_id TEXT, relation TEXT,
+                                  weight REAL DEFAULT 1.0,
+                                  PRIMARY KEY (source_id, target_id, relation));
         INSERT INTO models VALUES ('old/model', 'o', 'huggingface', '');
         INSERT INTO model_positions (model_id, bank, path_sign, path_depth, zero_state)
             VALUES ('old/model', 'EFFICIENCY', 0, 0, '~7B mainstream');

@@ -74,6 +74,10 @@ CREATE TABLE IF NOT EXISTS model_links (
     target_id   TEXT REFERENCES models(model_id),
     relation    TEXT,
     weight      REAL DEFAULT 1.0,
+    status      TEXT DEFAULT 'known',
+    resolution  TEXT DEFAULT 'resolved',
+    warrant     TEXT,
+    reader_version TEXT,
     PRIMARY KEY (source_id, target_id, relation)
 );
 
@@ -90,6 +94,10 @@ CREATE TABLE IF NOT EXISTS model_anchors (
     anchor_id   INTEGER REFERENCES anchors(anchor_id),
     weight      REAL DEFAULT 1.0,
     confidence  REAL DEFAULT 1.0,
+    status      TEXT DEFAULT 'known',
+    resolution  TEXT DEFAULT 'resolved',
+    warrant     TEXT,
+    reader_version TEXT,
     PRIMARY KEY (model_id, anchor_id)
 );
 
@@ -218,6 +226,40 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         conn.execute("SELECT resolution FROM model_positions LIMIT 1")
     except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
         conn.execute("ALTER TABLE model_positions ADD COLUMN resolution TEXT DEFAULT 'resolved'")
+    # model_links / model_anchors standing columns. `warrant` and `reader_version`
+    # have no default, so legacy rows read NULL.
+    try:
+        conn.execute("SELECT status FROM model_links LIMIT 1")
+    except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
+        conn.execute("ALTER TABLE model_links ADD COLUMN status TEXT DEFAULT 'known'")
+    try:
+        conn.execute("SELECT resolution FROM model_links LIMIT 1")
+    except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
+        conn.execute("ALTER TABLE model_links ADD COLUMN resolution TEXT DEFAULT 'resolved'")
+    try:
+        conn.execute("SELECT warrant FROM model_links LIMIT 1")
+    except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
+        conn.execute("ALTER TABLE model_links ADD COLUMN warrant TEXT")
+    try:
+        conn.execute("SELECT reader_version FROM model_links LIMIT 1")
+    except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
+        conn.execute("ALTER TABLE model_links ADD COLUMN reader_version TEXT")
+    try:
+        conn.execute("SELECT status FROM model_anchors LIMIT 1")
+    except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
+        conn.execute("ALTER TABLE model_anchors ADD COLUMN status TEXT DEFAULT 'known'")
+    try:
+        conn.execute("SELECT resolution FROM model_anchors LIMIT 1")
+    except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
+        conn.execute("ALTER TABLE model_anchors ADD COLUMN resolution TEXT DEFAULT 'resolved'")
+    try:
+        conn.execute("SELECT warrant FROM model_anchors LIMIT 1")
+    except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
+        conn.execute("ALTER TABLE model_anchors ADD COLUMN warrant TEXT")
+    try:
+        conn.execute("SELECT reader_version FROM model_anchors LIMIT 1")
+    except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
+        conn.execute("ALTER TABLE model_anchors ADD COLUMN reader_version TEXT")
 
 
 def init_db(conn: sqlite3.Connection | None = None) -> None:
