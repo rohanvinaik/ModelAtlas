@@ -64,6 +64,8 @@ CREATE TABLE IF NOT EXISTS model_positions (
     -- from one derived from pipeline_tag. See docs/architecture-upgrade.md.
     confidence  REAL DEFAULT 1.0,
     evidence    TEXT DEFAULT '',
+    status      TEXT DEFAULT 'known',
+    resolution  TEXT DEFAULT 'resolved',
     PRIMARY KEY (model_id, bank)
 );
 
@@ -208,6 +210,14 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         conn.execute("SELECT evidence FROM model_positions LIMIT 1")
     except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
         conn.execute("ALTER TABLE model_positions ADD COLUMN evidence TEXT DEFAULT ''")
+    try:
+        conn.execute("SELECT status FROM model_positions LIMIT 1")
+    except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
+        conn.execute("ALTER TABLE model_positions ADD COLUMN status TEXT DEFAULT 'known'")
+    try:
+        conn.execute("SELECT resolution FROM model_positions LIMIT 1")
+    except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
+        conn.execute("ALTER TABLE model_positions ADD COLUMN resolution TEXT DEFAULT 'resolved'")
 
 
 def init_db(conn: sqlite3.Connection | None = None) -> None:
@@ -259,6 +269,8 @@ def set_position(
     path_nodes: list[str] | None = None,
     confidence: float = 1.0,
     evidence: str = "",
+    status: str = "known",
+    resolution: str = "resolved",
 ) -> None:
     """Set a model's position in a semantic bank.
 
@@ -270,14 +282,16 @@ def set_position(
     conn.execute(
         """INSERT INTO model_positions
                (model_id, bank, path_sign, path_depth, path_nodes, zero_state,
-                confidence, evidence)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                confidence, evidence, status, resolution)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(model_id, bank) DO UPDATE SET
                path_sign=excluded.path_sign,
                path_depth=excluded.path_depth,
                path_nodes=excluded.path_nodes,
                confidence=excluded.confidence,
-               evidence=excluded.evidence""",
+               evidence=excluded.evidence,
+               status=excluded.status,
+               resolution=excluded.resolution""",
         (
             model_id,
             bank,
@@ -287,6 +301,8 @@ def set_position(
             ZERO_STATES.get(bank, ""),
             confidence,
             evidence,
+            status,
+            resolution,
         ),
     )
 
