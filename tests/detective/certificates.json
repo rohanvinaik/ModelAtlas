@@ -9,6 +9,26 @@
     "refusal": "",
     "standing": "complete"
   },
+  "src/model_atlas/cards/sections.py::section_admission": {
+    "cut_reasons": [],
+    "function_digest": "3a9f1dee425fbc10",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
+  "src/model_atlas/cards/sections.py::section_purpose": {
+    "cut_reasons": [],
+    "function_digest": "ba2af760a62e3f1c",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/cards/statement.py::admission_code": {
     "cut_reasons": [],
     "function_digest": "226a1cc8fadb8519",
