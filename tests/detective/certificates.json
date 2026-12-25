@@ -19,6 +19,39 @@
     "refusal": "",
     "standing": "complete"
   },
+  "src/model_atlas/cards/claims.py::classify_filler": {
+    "cut_reasons": [],
+    "function_digest": "9173f7c46baf61df",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": [
+        "BOUNDARY_6561b4da",
+        "SWAP_467ab0b4",
+        "VALUE_0b0a3b8e",
+        "VALUE_9637f5ab"
+      ]
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
+  "src/model_atlas/cards/claims.py::facet_polarity": {
+    "cut_reasons": [
+      "mutant_construction_failed",
+      "invalid_verification"
+    ],
+    "function_digest": "32abb3225908af36",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": [
+        "ARITHMETIC_fd59ef4b",
+        "ARITHMETIC_98e6e82f",
+        "BOUNDARY_644a1d6f",
+        "SWAP_b28d5b2a"
+      ]
+    },
+    "refusal": "",
+    "standing": "ungateable"
+  },
   "src/model_atlas/cards/encode.py::predicate_destination": {
     "cut_reasons": [],
     "function_digest": "389538b968149595",
