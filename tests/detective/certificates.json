@@ -1,4 +1,77 @@
 {
+  "src/model_atlas/cell.py::entropy_bits": {
+    "cut_reasons": [],
+    "function_digest": "462198f4ef82e513",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": [
+        "BOUNDARY_1d5e446e",
+        "VALUE_7998e4ac"
+      ]
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
+  "src/model_atlas/cell.py::intersect": {
+    "cut_reasons": [],
+    "function_digest": "42c46a51dfe28c30",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
+  "src/model_atlas/cell.py::is_conflict": {
+    "cut_reasons": [],
+    "function_digest": "1fc1055555c170c8",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
+  "src/model_atlas/cell.py::is_decided": {
+    "cut_reasons": [],
+    "function_digest": "d2b75d80d05b9e15",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
+  "src/model_atlas/cell.py::is_residual": {
+    "cut_reasons": [],
+    "function_digest": "0974a356ecb793b1",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
+  "src/model_atlas/cell.py::sign_of": {
+    "cut_reasons": [],
+    "function_digest": "6413b2695ff7a0bf",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
+  "src/model_atlas/cell.py::start": {
+    "cut_reasons": [],
+    "function_digest": "689ad052ba4bd3ff",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/standing.py::accepts": {
     "cut_reasons": [],
     "function_digest": "93e6677e5a11112e",
