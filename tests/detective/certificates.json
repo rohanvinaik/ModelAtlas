@@ -1,4 +1,14 @@
 {
+  "src/model_atlas/cards/blocks.py::line_role": {
+    "cut_reasons": [],
+    "function_digest": "d8aa415d829cb3c4",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/cards/statement.py::admission_code": {
     "cut_reasons": [],
     "function_digest": "226a1cc8fadb8519",
