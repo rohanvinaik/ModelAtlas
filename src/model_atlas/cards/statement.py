@@ -100,7 +100,8 @@ def admission_code(s: Standing, *, accepts_interpolated: bool = False) -> str:
 
 def canonical(obj: object) -> str:
     """The one JSON byte form of `obj`: sorted keys, compact separators, non-ASCII kept."""
-    return json.dumps(_to_node(obj), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    node: Any = [_to_node(x) for x in obj] if isinstance(obj, (tuple, list)) else _to_node(obj)
+    return json.dumps(node, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def from_canonical(text: str) -> Statement:

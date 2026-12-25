@@ -233,6 +233,46 @@ def test_canonical_byte_form(obj: object, text: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# canonical: a top-level tuple or list is a JSON array of canonical nodes
+# ---------------------------------------------------------------------------
+
+
+def test_empty_tuple_is_empty_array() -> None:
+    assert canonical(()) == "[]"
+
+
+def test_tuple_of_one_provenance_is_array_of_one_node() -> None:
+    license_p = Provenance(
+        source_type=EvidenceType.LICENSE,
+        source_ref="#/cardData/license",
+        extractor="frontmatter",
+    )
+    assert canonical((license_p,)) == (
+        '[{"class":"Provenance","extractor":"frontmatter",'
+        '"source_ref":"#/cardData/license","source_type":"license"}]'
+    )
+
+
+def test_list_of_provenance_is_array_in_order() -> None:
+    license_p = Provenance(
+        source_type=EvidenceType.LICENSE,
+        source_ref="#/cardData/license",
+        extractor="frontmatter",
+    )
+    assert canonical([PROVENANCE, license_p]) == (
+        '[{"class":"Provenance","extractor":"extract_deterministic",'
+        '"source_ref":"max_position_embeddings","source_type":"config_json"},'
+        '{"class":"Provenance","extractor":"frontmatter",'
+        '"source_ref":"#/cardData/license","source_type":"license"}]'
+    )
+
+
+def test_single_statement_is_still_a_json_object() -> None:
+    tree = _tree(_literal_statement())
+    assert tree["class"] == "Statement"
+
+
+# ---------------------------------------------------------------------------
 # from_canonical: malformed input raises a code; re-validation runs again
 # ---------------------------------------------------------------------------
 
