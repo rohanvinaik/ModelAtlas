@@ -9,8 +9,10 @@ data.
 
 | Mode | Tables | Write path | Cadence |
 |------|--------|------------|---------|
-| **Canonical reference** (Mode 1) | `models`, `model_positions`, `model_links`, `anchors` | `patch_field()` — sourced, dry-run-default | Slow; human-curated or reconciler-driven |
+| **Canonical reference** (Mode 1) | `models`, `model_positions`, `model_position_cells`, `model_links`, `anchors` | `patch_field()` — sourced, dry-run-default | Slow; human-curated or reconciler-driven |
 | **Observation / derived** (Mode 2) | `model_metadata`, `model_anchors`, `audit_findings`, `correction_events`, `phase_d_runs` | Direct insert/update from extractors and Phase D pipeline | Fast; worker-driven |
+
+`model_position_cells` is the reference-tier table holding the four-state cell source-of-truth: one row per model, bank and layer, written through `insert_canonical`/`patch_field` or the reconciler, like the other canonical tables.
 
 The split is the load-bearing invariant. Canonical rows describe *what
 exists* (a model's identity, its bank positions, the anchor vocabulary).

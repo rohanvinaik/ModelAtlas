@@ -479,7 +479,7 @@ The database is **bi-modal**: a small canonical reference layer (the four tables
 
 ### 10.1 Canonical-Table Primitives (`src/model_atlas/admin.py`)
 
-Every write to `models`, `model_positions`, `model_links`, or `anchors` MUST go through one of three primitives:
+Every write to `models`, `model_positions`, `model_position_cells`, `model_links`, or `anchors` MUST go through one of three primitives:
 
 | Primitive | Purpose | Behavior |
 |-----------|---------|----------|

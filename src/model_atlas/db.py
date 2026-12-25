@@ -69,6 +69,16 @@ CREATE TABLE IF NOT EXISTS model_positions (
     PRIMARY KEY (model_id, bank)
 );
 
+CREATE TABLE IF NOT EXISTS model_position_cells (
+    model_id       TEXT REFERENCES models(model_id),
+    bank           TEXT,
+    layer          TEXT,   -- 'known' | 'interpolated'
+    mask           TEXT,   -- hex of the int four-state mask (cell.py)
+    warrant        TEXT,   -- canonical-JSON of a tuple[Provenance, ...]; never free text (T-0.1)
+    reader_version TEXT,
+    PRIMARY KEY (model_id, bank, layer)
+);
+
 CREATE TABLE IF NOT EXISTS model_links (
     source_id   TEXT REFERENCES models(model_id),
     target_id   TEXT REFERENCES models(model_id),

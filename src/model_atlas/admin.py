@@ -46,6 +46,7 @@ CANONICAL_TABLES: frozenset[str] = frozenset(
     {
         "models",
         "model_positions",
+        "model_position_cells",
         "model_links",
         "anchors",
     }

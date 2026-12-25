@@ -45,7 +45,7 @@ Fields:
   inserts if the key is absent and patches if present. `insert` errors
   if a row with the key exists. `patch` errors if no row matches.
 - `table` — must be in `CANONICAL_TABLES` (`models`, `model_positions`,
-  `model_links`, `anchors`).
+  `model_position_cells`, `model_links`, `anchors`).
 - `key` — identity tuple. Must uniquely identify the row.
 - `row` — fields to apply. Key columns may appear here and are merged
   into `key` for insert.

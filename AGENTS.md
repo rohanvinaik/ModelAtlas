@@ -26,7 +26,7 @@
 
 ## Key Components
 
-### Write discipline (canonical tables only — `models`, `model_positions`, `model_links`, `anchors`)
+### Write discipline (canonical tables only — `models`, `model_positions`, `model_position_cells`, `model_links`, `anchors`)
 - `src/model_atlas/admin.py` — `patch_field()`, `insert_canonical()`, `ensure_anchor()`. Dry-run by default. Every write appends to `data/patches.jsonl`.
 - `src/model_atlas/reconciler.py` — `reconcile_file()` for worker JSONL → primitives, idempotent via SHA-256 line hash.
 - `src/model_atlas/coherence.py` — read-only audit: bank orthogonality, NULL coverage, anchor orphans/oversaturation, uncited canonical writes. Run weekly: `python -m model_atlas.coherence`.

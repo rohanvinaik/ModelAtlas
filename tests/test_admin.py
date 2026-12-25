@@ -381,7 +381,7 @@ def test_canonical_db_path_uses_repo_data_dir(monkeypatch, file_conn):
 def test_canonical_tables_set_matches_documented():
     # Lock the set so changes are deliberate. Tests must be updated alongside.
     assert CANONICAL_TABLES == frozenset(
-        {"models", "model_positions", "model_links", "anchors"}
+        {"models", "model_positions", "model_position_cells", "model_links", "anchors"}
     )
 
 
