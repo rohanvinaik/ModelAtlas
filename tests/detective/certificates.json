@@ -19,6 +19,16 @@
     "refusal": "",
     "standing": "complete"
   },
+  "src/model_atlas/cards/frontmatter.py::frontmatter_predicate": {
+    "cut_reasons": [],
+    "function_digest": "e38f3e1c04044fd5",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/cards/sections.py::section_admission": {
     "cut_reasons": [],
     "function_digest": "3a9f1dee425fbc10",

@@ -8,6 +8,7 @@ dependencies = [
     "huggingface-hub>=0.20.0",
     "rapidfuzz>=3.0.0",
     "markdown>=3.10.2",
+    "pyyaml>=6",
 ]
 
 [project.optional-dependencies]

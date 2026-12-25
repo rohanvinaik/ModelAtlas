@@ -61,6 +61,9 @@ class EvidenceType(str, Enum):
     SAFETENSORS_METADATA = "safetensors"    # safetensors index metadata
     LIBRARY_NAME = "library_name"           # HF `library_name`
     LICENSE = "license"                     # HF `license`
+    BASE_MODEL = "base_model"               # card front matter `base_model`
+    LANGUAGE = "language"                   # card front matter `language`
+    DATASETS = "datasets"                   # card front matter `datasets`
     # Tier 2 — semi-structural (tag conventions + patterns)
     TAG_STRING = "tag_string"               # HF `tags` list (e.g. "quantization:gguf")
     NAME_PATTERN = "name_pattern"           # matches model_id / author regex
