@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from typing import NamedTuple
 
+from ..standing import Resolution, Status
+
 
 @dataclass
 class ModelInput:
@@ -59,6 +61,16 @@ class BankPosition:
     Provenance is the half that makes over-attachment detectable: an anchor
     scraped from model-card boilerplate and one derived from `pipeline_tag`
     are indistinguishable once both are just a position."""
+    status: Status = Status.KNOWN
+    """Whether the position is measured or a heuristic placement.
+
+    `KNOWN` is the default and the deterministic extractors keep it. The
+    pattern extractors set `PROPOSED`: they match a blob of model ID, author and
+    tags, so they cannot tell a stated tag from a name coincidence. See
+    `standing.Status`."""
+    resolution: Resolution = Resolution.RESOLVED
+    """How fully the position is pinned down. Every extractor keeps `RESOLVED`
+    for now. See `standing.Resolution`."""
 
     @property
     def known(self) -> bool:

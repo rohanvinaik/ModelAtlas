@@ -199,6 +199,8 @@ def _build_canonical_items(
             # every position came from.
             "confidence": pos.confidence,
             "evidence": pos.evidence,
+            "status": pos.status.value,
+            "resolution": pos.resolution.value,
         }
         items.append(
             {

@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 
+from ..standing import Status
 from .deterministic import AnchorTag, BankPosition
 
 
@@ -288,7 +289,11 @@ def _detect_training(searchable: str) -> tuple[list[str], BankPosition, list[str
         if re.search(pattern, searchable, re.IGNORECASE):
             data_anchors.append(anchor)
 
-    return method_anchors, BankPosition(sign=best_sign, depth=max_depth), data_anchors
+    return (
+        method_anchors,
+        BankPosition(sign=best_sign, depth=max_depth, status=Status.PROPOSED),
+        data_anchors,
+    )
 
 
 def _detect_training_datasets(searchable: str, tags: list[str]) -> list[str]:
@@ -388,25 +393,35 @@ def _detect_lineage(
         # Has base model(s) → derivative
         if any(q in name_lower for q in ("gguf", "gptq", "awq", "exl2")):
             anchors.append("quantized")
-            return base_models, anchors, BankPosition(sign=1, depth=3)
+            return base_models, anchors, BankPosition(
+                sign=1, depth=3, status=Status.PROPOSED
+            )
         if any(q in name_lower for q in ("merge", "franken")):
             anchors.append("merge")
-            return base_models, anchors, BankPosition(sign=1, depth=3)
+            return base_models, anchors, BankPosition(
+                sign=1, depth=3, status=Status.PROPOSED
+            )
         if any(q in name_lower for q in ("lora", "dpo", "rlhf", "sft")):
             anchors.append("fine-tune")
-            return base_models, anchors, BankPosition(sign=1, depth=2)
+            return base_models, anchors, BankPosition(
+                sign=1, depth=2, status=Status.PROPOSED
+            )
         if any(q in name_lower for q in ("instruct", "chat")):
             anchors.append("fine-tune")
-            return base_models, anchors, BankPosition(sign=1, depth=1)
+            return base_models, anchors, BankPosition(
+                sign=1, depth=1, status=Status.PROPOSED
+            )
         anchors.append("fine-tune")
-        return base_models, anchors, BankPosition(sign=1, depth=2)
+        return base_models, anchors, BankPosition(
+            sign=1, depth=2, status=Status.PROPOSED
+        )
 
     # No base model detected — check if it looks like a base model
     if not any(q in name_lower for q in ("instruct", "chat", "gguf", "gptq", "lora")):
         anchors.append("base-model")
-        return [], anchors, BankPosition(sign=0, depth=0)
+        return [], anchors, BankPosition(sign=0, depth=0, status=Status.PROPOSED)
 
-    return [], anchors, BankPosition(sign=1, depth=1)
+    return [], anchors, BankPosition(sign=1, depth=1, status=Status.PROPOSED)
 
 
 @lru_cache(maxsize=256)
@@ -506,10 +521,20 @@ def extract(
     all_anchors.extend(AnchorTag(a, "TRAINING", 0.75) for a in training_data_anchors)
 
     return PatternResult(
-        capability=BankPosition(sign=cap_sign, depth=cap_depth),
-        compatibility=BankPosition(sign=1 if compat_anchors else 0, depth=compat_depth),
+        capability=BankPosition(
+            sign=cap_sign, depth=cap_depth, status=Status.PROPOSED
+        ),
+        compatibility=BankPosition(
+            sign=1 if compat_anchors else 0,
+            depth=compat_depth,
+            status=Status.PROPOSED,
+        ),
         lineage=lineage_pos,
-        domain=BankPosition(sign=1 if domain_anchors else 0, depth=domain_depth),
+        domain=BankPosition(
+            sign=1 if domain_anchors else 0,
+            depth=domain_depth,
+            status=Status.PROPOSED,
+        ),
         training=training_pos,
         anchors=all_anchors,
         base_models=base_models,
