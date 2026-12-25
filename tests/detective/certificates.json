@@ -1,0 +1,24 @@
+{
+  "src/model_atlas/standing.py::accepts": {
+    "cut_reasons": [],
+    "function_digest": "93e6677e5a11112e",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
+  "src/model_atlas/standing.py::weakest": {
+    "cut_reasons": [],
+    "function_digest": "de802ae083f7626d",
+    "modulo": {
+      "candidate_equivalent": [
+        "SWAP_97307365"
+      ],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  }
+}
