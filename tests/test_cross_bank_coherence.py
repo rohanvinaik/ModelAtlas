@@ -1,0 +1,261 @@
+"""Tests for the cross-bank decomposition (T-C1, R10/R19/R21).
+
+`presence_state` is the pure decision. The readers and `decompose` run on the in-memory
+`conn` fixture. A legacy position (reader_version NULL) is not trusted evidence, so an
+all-legacy model decomposes to all "absent"; the trusted cases stamp a reader_version first.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from model_atlas import admin, db
+from model_atlas.cell import NEG, POS, SILENT, ZERO
+from model_atlas.contract import Bank
+from model_atlas.cross_bank_coherence import (
+    BankCell,
+    _sign_to_mask,
+    decompose,
+    presence_state,
+)
+from model_atlas.db_queries import batch_get_position_cells, batch_get_position_signals
+
+
+def _stamp(conn, model_id, bank):
+    """Mint a trusted position: a non-NULL reader_version (T-A3)."""
+    conn.execute(
+        "UPDATE model_positions SET reader_version = 'card_reader:1' "
+        "WHERE model_id = ? AND bank = ?",
+        (model_id, bank),
+    )
+
+
+def _cell(conn, model_id, bank, layer, mask, warrant):
+    """One position cell, written through the sanctioned insert (as test_cell_storage does)."""
+    admin.insert_canonical(
+        table="model_position_cells",
+        row={
+            "model_id": model_id,
+            "bank": bank,
+            "layer": layer,
+            "mask": format(mask, "x"),
+            "warrant": warrant,
+            "reader_version": "card_reader:1",
+        },
+        reason="test cell",
+        apply=True,
+        conn=conn,
+    )
+
+
+# ── presence_state: the pure decision ─────────────────────────────────
+
+
+def test_an_untrusted_position_is_absent_whatever_else_it_says():
+    assert presence_state(False, POS, False, "known") == "absent"
+    assert presence_state(False, 0, True, "") == "absent"
+
+
+def test_low_confidence_is_no_opinion():
+    assert presence_state(True, POS, True, "known") == "no_opinion"
+
+
+def test_an_empty_mask_is_conflict():
+    assert presence_state(True, 0, False, "known") == "conflict"
+
+
+def test_a_residual_mask_is_unsettled():
+    assert presence_state(True, POS | NEG, False, "known") == "unsettled"
+
+
+def test_silent_is_silent():
+    assert presence_state(True, SILENT, False, "known") == "silent"
+
+
+def test_zero_is_zero():
+    assert presence_state(True, ZERO, False, "known") == "zero"
+
+
+def test_a_decided_positive_cell_is_known_or_interpolated_by_its_layer():
+    assert presence_state(True, POS, False, "known") == "known"
+    assert presence_state(True, POS, False, "interpolated") == "interpolated"
+
+
+def test_a_decided_negative_cell_is_known_or_interpolated_by_its_layer():
+    assert presence_state(True, NEG, False, "known") == "known"
+    assert presence_state(True, NEG, False, "interpolated") == "interpolated"
+
+
+def test_a_stray_mask_is_conflict_not_present():
+    """Only a decided POS or NEG is present; any other unexpected mask reads conflict."""
+    assert presence_state(True, 16, False, "known") == "conflict"
+    assert presence_state(True, -1, False, "known") == "conflict"
+
+
+# ── the fallback mask from a sign ─────────────────────────────────────
+
+
+@pytest.mark.parametrize("sign,mask", [(1, POS), (-1, NEG), (0, ZERO)])
+def test_a_sign_maps_to_its_fallback_mask(sign, mask):
+    assert _sign_to_mask(sign) == mask
+
+
+# ── batch_get_position_signals / batch_get_position_cells ─────────────
+
+
+def test_position_signals_round_trip_with_their_reader_version(conn):
+    db.insert_model(conn, "m")
+    db.set_position(conn, "m", "CAPABILITY", -1, 2, confidence=0.4, status="interpolated")
+    _stamp(conn, "m", "CAPABILITY")
+    db.set_position(conn, "m", "EFFICIENCY", 0, 0)
+    assert batch_get_position_signals(conn, ["m"]) == {
+        "m": {
+            "CAPABILITY": (-1, 2, 0.4, "interpolated", "card_reader:1"),
+            "EFFICIENCY": (0, 0, 1.0, "known", None),
+        }
+    }
+
+
+def test_the_readers_return_nothing_for_no_models_or_unknown_ones(conn):
+    assert batch_get_position_signals(conn, []) == {}
+    assert batch_get_position_cells(conn, []) == {}
+    assert batch_get_position_signals(conn, ["nobody"]) == {}
+    assert batch_get_position_cells(conn, ["nobody"]) == {}
+
+
+def test_a_cell_round_trips_its_layer_and_warrant(conn):
+    db.insert_model(conn, "m")
+    _cell(conn, "m", "EFFICIENCY", "interpolated", ZERO | SILENT, '["card_reader:1"]')
+    assert batch_get_position_cells(conn, ["m"]) == {
+        "m": {"EFFICIENCY": (ZERO | SILENT, "interpolated", '["card_reader:1"]')}
+    }
+
+
+@pytest.mark.parametrize(
+    "mask", [POS, NEG, ZERO, SILENT, POS | NEG, POS | NEG | ZERO | SILENT]
+)
+def test_a_cell_mask_round_trips_through_its_hex_storage(conn, mask):
+    db.insert_model(conn, "m")
+    _cell(conn, "m", "QUALITY", "known", mask, "[]")
+    assert batch_get_position_cells(conn, ["m"]) == {"m": {"QUALITY": (mask, "known", "[]")}}
+
+
+def test_the_known_layer_wins_over_interpolated_for_one_bank(conn):
+    """Both insertion orders are written, so the result cannot depend on which came first."""
+    db.insert_model(conn, "a")
+    db.insert_model(conn, "b")
+    _cell(conn, "a", "QUALITY", "interpolated", POS, "[]")
+    _cell(conn, "a", "QUALITY", "known", NEG, '["known"]')
+    _cell(conn, "b", "QUALITY", "known", NEG, '["known"]')
+    _cell(conn, "b", "QUALITY", "interpolated", POS, "[]")
+    assert batch_get_position_cells(conn, ["a", "b"]) == {
+        "a": {"QUALITY": (NEG, "known", '["known"]')},
+        "b": {"QUALITY": (NEG, "known", '["known"]')},
+    }
+
+
+def test_a_null_warrant_reads_as_the_empty_string(conn):
+    db.insert_model(conn, "m")
+    conn.execute(
+        "INSERT INTO model_position_cells (model_id, bank, layer, mask, warrant) "
+        "VALUES ('m', 'QUALITY', 'known', '1', NULL)"
+    )
+    assert batch_get_position_cells(conn, ["m"]) == {"m": {"QUALITY": (POS, "known", "")}}
+
+
+# ── decompose ─────────────────────────────────────────────────────────
+
+
+def test_every_bank_gets_a_cell_even_on_an_empty_model(conn):
+    db.insert_model(conn, "m")
+    d = decompose(conn, "m")
+    assert d.model_id == "m"
+    assert set(d.cells) == {b.value for b in Bank}
+    assert len(d.cells) == 8
+    for bank, cell in d.cells.items():
+        assert cell.bank == bank
+        assert cell.presence == "absent"
+        assert cell.anchors == ()
+
+
+def test_a_model_with_only_legacy_positions_is_absent_in_every_bank(conn):
+    db.insert_model(conn, "m")
+    db.set_position(conn, "m", "EFFICIENCY", 1, 2)
+    db.set_position(conn, "m", "QUALITY", -1, 1)
+    d = decompose(conn, "m")
+    assert {c.presence for c in d.cells.values()} == {"absent"}
+    assert d.cells["EFFICIENCY"] == BankCell(
+        bank="EFFICIENCY",
+        presence="absent",
+        sign=0,
+        depth=0,
+        confidence=0.0,
+        layer="",
+        anchors=(),
+        warrant="",
+    )
+
+
+def test_a_trusted_position_with_its_cell_reads_presence_sign_depth_layer_and_warrant(conn):
+    db.insert_model(conn, "m")
+    db.set_position(conn, "m", "QUALITY", 1, 2, confidence=0.9, status="known")
+    _stamp(conn, "m", "QUALITY")
+    _cell(conn, "m", "QUALITY", "known", POS, '["card_reader:1"]')
+    assert decompose(conn, "m").cells["QUALITY"] == BankCell(
+        bank="QUALITY",
+        presence="known",
+        sign=1,
+        depth=2,
+        confidence=0.9,
+        layer="known",
+        anchors=(),
+        warrant='["card_reader:1"]',
+    )
+
+
+def test_the_cell_layer_wins_over_the_position_status(conn):
+    db.insert_model(conn, "m")
+    db.set_position(conn, "m", "QUALITY", 1, 2, status="known")
+    _stamp(conn, "m", "QUALITY")
+    _cell(conn, "m", "QUALITY", "interpolated", POS, "[]")
+    cell = decompose(conn, "m").cells["QUALITY"]
+    assert (cell.presence, cell.layer) == ("interpolated", "interpolated")
+
+
+def test_a_trusted_position_with_no_cell_reads_its_sign_as_mask_and_its_status_as_layer(conn):
+    db.insert_model(conn, "m")
+    db.set_position(conn, "m", "LINEAGE", -1, 1, confidence=1.0, status="interpolated")
+    _stamp(conn, "m", "LINEAGE")
+    assert decompose(conn, "m").cells["LINEAGE"] == BankCell(
+        bank="LINEAGE",
+        presence="interpolated",
+        sign=-1,
+        depth=1,
+        confidence=1.0,
+        layer="interpolated",
+        anchors=(),
+        warrant="",
+    )
+
+
+def test_a_trusted_zero_sign_with_no_cell_reads_zero(conn):
+    db.insert_model(conn, "m")
+    db.set_position(conn, "m", "DOMAIN", 0, 0, status="known")
+    _stamp(conn, "m", "DOMAIN")
+    cell = decompose(conn, "m").cells["DOMAIN"]
+    assert (cell.presence, cell.sign, cell.depth, cell.layer) == ("zero", 0, 0, "known")
+
+
+@pytest.mark.parametrize(
+    "confidence,presence",
+    [(0.0, "no_opinion"), (0.05, "no_opinion"), (0.06, "known")],
+)
+def test_a_trusted_position_at_or_under_the_confidence_floor_reads_no_opinion(
+    conn, confidence, presence
+):
+    db.insert_model(conn, "m")
+    db.set_position(conn, "m", "TRAINING", 1, 1, confidence=confidence, status="known")
+    _stamp(conn, "m", "TRAINING")
+    cell = decompose(conn, "m").cells["TRAINING"]
+    assert cell.presence == presence
+    assert (cell.sign, cell.depth, cell.confidence) == (1, 1, confidence)

@@ -1,0 +1,114 @@
+"""Cross-bank coherence (T-C1/T-C2, R10/R19/R20/R21). This is the cross-BANK configuration — a
+model's eight banks read together — and is distinct from `bank_coherence.py` (cross-SOURCE agreement
+within one bank). T-C1 is the per-model decomposition below; the coherence MEASURE is T-C2.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass, field
+
+from .cell import NEG, POS, SILENT, ZERO, is_residual
+from .contract import Bank
+from .db_queries import (
+    batch_get_anchor_sets,
+    batch_get_position_cells,
+    batch_get_position_signals,
+    is_trusted,
+)
+
+CONFIDENCE_FLOOR = 0.05
+
+
+def presence_state(
+    has_trusted_position: bool, mask: int, low_confidence: bool, layer: str
+) -> str:
+    """A bank's presence state for the decomposition. Pure bool, int, bool, str -> str (R10/R21).
+
+    'absent' — no trusted position (missing coverage, or a legacy row the trust fence excludes).
+    'no_opinion' — a present row at/under the confidence floor; carries no implication.
+    'conflict' — the empty mask (no state remains), or any unexpected mask that is no recognised
+    state. 'unsettled' — a residual cell (>1 state open).
+    'silent' — the bank does not apply. 'zero' — a warranted explicit neutral. A decided POS/NEG cell
+    is 'known' (layer 'known') or 'interpolated' (otherwise) — the spec's KNOWN-present vs
+    INTERPOLATED distinction. Never conflates missing coverage ('absent') with 'zero'/'silent'."""
+    if not has_trusted_position:
+        return "absent"
+    if low_confidence:
+        return "no_opinion"
+    if mask == 0:
+        return "conflict"
+    if is_residual(mask):
+        return "unsettled"
+    if mask == SILENT:
+        return "silent"
+    if mask == ZERO:
+        return "zero"
+    if mask in (POS, NEG):
+        return "known" if layer == "known" else "interpolated"
+    return "conflict"
+
+
+def _sign_to_mask(sign: int) -> int:
+    """Fallback mask from a position's path_sign when the position has no cell row: +1->POS,
+    -1->NEG, 0->ZERO."""
+    if sign == 1:
+        return POS
+    if sign == -1:
+        return NEG
+    return ZERO
+
+
+@dataclass(frozen=True)
+class BankCell:
+    bank: str
+    presence: str
+    sign: int
+    depth: int
+    confidence: float
+    layer: str          # 'known' | 'interpolated' | '' when absent
+    anchors: tuple[str, ...]
+    warrant: str
+
+
+@dataclass(frozen=True)
+class BankDecomposition:
+    model_id: str
+    cells: dict[str, BankCell] = field(default_factory=dict)   # one per Bank, all eight present
+
+
+def decompose(conn: sqlite3.Connection, model_id: str) -> BankDecomposition:
+    """A model's eight-bank configuration, trust-gated (T-A3). A position whose reader_version is not
+    trusted (legacy NULL) reads 'absent' — so on the all-legacy corpus the decomposition is empty
+    until the re-read. Every Bank still gets a BankCell (absent, never dropped)."""
+    signals = batch_get_position_signals(conn, [model_id]).get(model_id, {})
+    cells_raw = batch_get_position_cells(conn, [model_id]).get(model_id, {})
+    anchors = tuple(sorted(a for a in batch_get_anchor_sets(conn, [model_id]).get(model_id, set()) if a))
+    out: dict[str, BankCell] = {}
+    for bank in (b.value for b in Bank):
+        sig = signals.get(bank)
+        trusted = sig is not None and is_trusted(sig[4])
+        cell = cells_raw.get(bank)
+        if sig is not None and trusted:
+            sign, depth, confidence = sig[0], sig[1], sig[2]
+            mask = cell[0] if cell is not None else _sign_to_mask(sign)
+            layer = cell[1] if cell is not None else sig[3]  # fall back to the row's status
+            warrant = cell[2] if cell is not None else ""
+        else:
+            sign = depth = 0
+            confidence = 0.0
+            mask = 0
+            layer = ""
+            warrant = ""
+        low_conf = trusted and confidence <= CONFIDENCE_FLOOR
+        out[bank] = BankCell(
+            bank=bank,
+            presence=presence_state(trusted, mask, low_conf, layer),
+            sign=sign,
+            depth=depth,
+            confidence=confidence,
+            layer=layer,
+            anchors=anchors,
+            warrant=warrant,
+        )
+    return BankDecomposition(model_id=model_id, cells=out)

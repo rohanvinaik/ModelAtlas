@@ -199,6 +199,47 @@ def batch_get_positions(
     return result
 
 
+def batch_get_position_signals(
+    conn: sqlite3.Connection, model_ids: list[str]
+) -> dict[str, dict[str, tuple[int, int, float, str, str | None]]]:
+    """Returns {model_id: {bank: (sign, depth, confidence, status, reader_version)}}."""
+    if not model_ids:
+        return {}
+    result: dict[str, dict[str, tuple[int, int, float, str, str | None]]] = {}
+    for chunk in chunked(model_ids):
+        sql = (
+            "SELECT model_id, bank, path_sign, path_depth, confidence, status, reader_version "
+            "FROM model_positions WHERE model_id IN (%s)" % _in_clause(len(chunk))
+        )
+        for r in conn.execute(sql, chunk).fetchall():
+            result.setdefault(r["model_id"], {})[r["bank"]] = (
+                r["path_sign"], r["path_depth"], r["confidence"], r["status"], r["reader_version"],
+            )
+    return result
+
+
+def batch_get_position_cells(
+    conn: sqlite3.Connection, model_ids: list[str]
+) -> dict[str, dict[str, tuple[int, str, str]]]:
+    """Returns {model_id: {bank: (mask_int, layer, warrant)}}. The 'known' layer wins over
+    'interpolated' for one bank. `mask` is parsed from its hex storage into an int."""
+    if not model_ids:
+        return {}
+    result: dict[str, dict[str, tuple[int, str, str]]] = {}
+    for chunk in chunked(model_ids):
+        sql = (
+            "SELECT model_id, bank, layer, mask, warrant FROM model_position_cells "
+            "WHERE model_id IN (%s)" % _in_clause(len(chunk))
+        )
+        for r in conn.execute(sql, chunk).fetchall():
+            banks = result.setdefault(r["model_id"], {})
+            if r["bank"] in banks and banks[r["bank"]][1] == "known":
+                continue
+            if r["bank"] not in banks or r["layer"] == "known":
+                banks[r["bank"]] = (int(r["mask"], 16), r["layer"], r["warrant"] or "")
+    return result
+
+
 def batch_get_anchor_sets(
     conn: sqlite3.Connection, model_ids: list[str]
 ) -> dict[str, set[str]]:
