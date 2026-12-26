@@ -208,3 +208,99 @@ def spread_expected(
             if act > cur.get(bank, 0.0):
                 cur[bank] = act
     return expected
+
+
+def known_signed_seeds(
+    decompositions: dict[str, "BankDecomposition"],
+) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """Per bank, the KNOWN present seeds split by sign: (positive, negative). Only a 'known' present
+    cell seeds the neighbourhood consensus — an interpolated position is too weak to defeat (R23)."""
+    pos: dict[str, set[str]] = {}
+    neg: dict[str, set[str]] = {}
+    for model_id, decomp in decompositions.items():
+        for bank, cell in decomp.cells.items():
+            if cell.presence != "known":
+                continue
+            if cell.sign == 1:
+                pos.setdefault(bank, set()).add(model_id)
+            elif cell.sign == -1:
+                neg.setdefault(bank, set()).add(model_id)
+    return pos, neg
+
+
+def coherence_relation(
+    own_present: bool,
+    own_positive: bool,
+    nbr_pos: bool,
+    nbr_neg: bool,
+    own_known: bool,
+) -> str:
+    """A bank's relation to its known neighbourhood (R19/R23). Pure bool×5 -> str.
+
+    'none' — the model does not assert this bank. 'additive' — the known neighbourhood is silent on it
+    (a standout; the valuable disagreement). 'agree' — the neighbourhood's sign matches own
+    (corroborated; exactly one of nbr_pos/nbr_neg is set here). A contradiction (opposite sign) is
+    'overruled' when own is interpolated (the known neighbourhood defeats the weak claim), else
+    'unsettled'. A neighbourhood split both ways is 'unsettled'."""
+    if not own_present:
+        return "none"
+    if not nbr_pos and not nbr_neg:
+        return "additive"
+    if nbr_pos and nbr_neg:
+        return "unsettled"
+    if nbr_pos == own_positive:
+        return "agree"
+    if not own_known:
+        return "overruled"
+    return "unsettled"
+
+
+@dataclass(frozen=True)
+class CoherenceReading:
+    model_id: str
+    relations: dict[str, str]   # bank -> relation (agree/additive/overruled/unsettled/none)
+    config_surprise: float
+
+
+def coherence_reading(
+    decomp: "BankDecomposition",
+    expected_pos: dict[str, float],
+    expected_neg: dict[str, float],
+    surprise: float,
+) -> CoherenceReading:
+    """One model's coherence: each bank's relation to its known neighbourhood + the config surprise.
+    `expected_pos`/`expected_neg` are this model's known-seeded signed spreads (self-excluded).
+    A neighbourhood is 'present' in a bank when it passed any signed activation (> 0)."""
+    relations: dict[str, str] = {}
+    for bank, cell in decomp.cells.items():
+        relations[bank] = coherence_relation(
+            cell.presence in ("known", "interpolated"),
+            cell.sign == 1,
+            expected_pos.get(bank, 0.0) > 0.0,
+            expected_neg.get(bank, 0.0) > 0.0,
+            cell.presence == "known",
+        )
+    return CoherenceReading(
+        model_id=decomp.model_id, relations=relations, config_surprise=surprise
+    )
+
+
+def coherence_readings(
+    graph: ModelGraph, decompositions: dict[str, BankDecomposition]
+) -> dict[str, CoherenceReading]:
+    """The whole-corpus coherence: known-seeded signed spreads, config_surprise frequencies, then a
+    reading per model. The primary cross-bank coherence value (R20/R23). Dormant until the re-read
+    (no known positions -> every relation 'none'/'additive', surprise over the all-absent pattern)."""
+    pos_seeds, neg_seeds = known_signed_seeds(decompositions)
+    expected_pos = spread_expected(graph, pos_seeds)
+    expected_neg = spread_expected(graph, neg_seeds)
+    counts, total = corpus_patterns(decompositions)
+    out: dict[str, CoherenceReading] = {}
+    for model_id, decomp in decompositions.items():
+        out[model_id] = coherence_reading(
+            decomp,
+            expected_pos.get(model_id, {}),
+            expected_neg.get(model_id, {}),
+            config_surprise(presence_pattern(decomp), counts, total),
+        )
+    return out

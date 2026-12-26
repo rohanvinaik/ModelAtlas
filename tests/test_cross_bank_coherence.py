@@ -1,5 +1,5 @@
-"""Tests for the cross-bank decomposition (T-C1, R10/R19/R21), the presence measures and the
-self-excluded spread built on it (T-C2a).
+"""Tests for the cross-bank decomposition (T-C1, R10/R19/R21), the presence measures, the
+self-excluded spread (T-C2a), and the four-way coherence reading built on them (T-C2b).
 
 `presence_state` is the pure decision. The readers and `decompose` run on the in-memory
 `conn` fixture. A legacy position (reader_version NULL) is not trusted evidence, so an
@@ -9,6 +9,7 @@ all-legacy model decomposes to all "absent"; the trusted cases stamp a reader_ve
 from __future__ import annotations
 
 import math
+from itertools import product
 
 import pytest
 
@@ -19,9 +20,13 @@ from model_atlas.cross_bank_coherence import (
     BankCell,
     BankDecomposition,
     _sign_to_mask,
+    coherence_reading,
+    coherence_readings,
+    coherence_relation,
     config_surprise,
     corpus_patterns,
     decompose,
+    known_signed_seeds,
     present_by_bank,
     presence_pattern,
     presence_state,
@@ -542,3 +547,215 @@ def test_expected_is_the_best_origin_not_a_sum():
     assert result["N"]["B"] == pytest.approx(0.7)  # the best single origin, not 1.4
     assert result["P1"]["B"] == pytest.approx(0.49)  # P2's origin, through N
     assert result["P2"]["B"] == pytest.approx(0.49)  # P1's origin, through N
+
+
+# ── the coherence reading (T-C2b): hand-built signed decompositions ───
+
+
+def _signed(model_id: str, cells: dict[str, tuple[str, int]]) -> BankDecomposition:
+    """A BankDecomposition whose named banks carry (presence, sign); every other bank is absent."""
+
+    def cell_for(bank: str) -> BankCell:
+        presence, sign = cells.get(bank, ("absent", 0))
+        return BankCell(
+            bank=bank,
+            presence=presence,
+            sign=sign,
+            depth=0,
+            confidence=0.0,
+            layer="",
+            anchors=(),
+            warrant="",
+        )
+
+    return BankDecomposition(
+        model_id=model_id, cells={b.value: cell_for(b.value) for b in Bank}
+    )
+
+
+# ── coherence_relation: the four-way relation, every branch (R19/R23) ─
+
+
+def test_a_bank_the_model_does_not_assert_is_none_whatever_the_neighbourhood():
+    assert coherence_relation(False, True, True, False, True) == "none"
+    assert coherence_relation(False, False, False, True, False) == "none"
+    assert coherence_relation(False, True, True, True, True) == "none"
+
+
+def test_a_present_bank_with_a_silent_neighbourhood_is_additive():
+    assert coherence_relation(True, True, False, False, True) == "additive"
+    assert coherence_relation(True, False, False, False, False) == "additive"
+
+
+def test_a_neighbourhood_with_the_same_sign_agrees_for_either_sign_and_either_layer():
+    assert coherence_relation(True, True, True, False, True) == "agree"    # both +, own known
+    assert coherence_relation(True, True, True, False, False) == "agree"   # both +, own interpolated
+    assert coherence_relation(True, False, False, True, True) == "agree"   # both -, own known
+    assert coherence_relation(True, False, False, True, False) == "agree"  # both -, own interpolated
+
+
+def test_an_opposite_sign_neighbourhood_overrules_an_interpolated_own_position():
+    assert coherence_relation(True, True, False, True, False) == "overruled"   # own +, known -
+    assert coherence_relation(True, False, True, False, False) == "overruled"  # own -, known +
+
+
+def test_an_opposite_sign_neighbourhood_leaves_a_known_own_position_unsettled():
+    assert coherence_relation(True, True, False, True, True) == "unsettled"
+    assert coherence_relation(True, False, True, False, True) == "unsettled"
+
+
+def test_a_neighbourhood_split_both_ways_is_unsettled_whatever_own_is():
+    for own_positive in (True, False):
+        for own_known in (True, False):
+            assert coherence_relation(True, own_positive, True, True, own_known) == "unsettled"
+
+
+def test_coherence_relation_returns_one_of_the_five_relations_for_every_input():
+    relations = {"none", "additive", "agree", "overruled", "unsettled"}
+    for args in product((False, True), repeat=5):
+        assert coherence_relation(*args) in relations
+
+
+# ── known_signed_seeds: only known present cells seed, split by sign ──
+
+
+def test_only_a_known_present_cell_seeds_and_it_seeds_by_its_sign():
+    decomps = {
+        "m1": _signed("m1", {"LINEAGE": ("known", 1), "DOMAIN": ("known", 1)}),
+        "m2": _signed("m2", {"LINEAGE": ("known", -1)}),
+        "m3": _signed("m3", {"DOMAIN": ("known", -1)}),
+    }
+    pos, neg = known_signed_seeds(decomps)
+    assert pos == {"LINEAGE": {"m1"}, "DOMAIN": {"m1"}}
+    assert neg == {"LINEAGE": {"m2"}, "DOMAIN": {"m3"}}
+
+
+def test_an_interpolated_zero_absent_or_unsettled_cell_does_not_seed():
+    decomps = {
+        "m1": _signed(
+            "m1",
+            {
+                "QUALITY": ("interpolated", 1),
+                "TRAINING": ("interpolated", -1),
+                "CAPABILITY": ("zero", 0),
+                "EFFICIENCY": ("unsettled", 1),
+                "COMPATIBILITY": ("no_opinion", 1),
+            },
+        ),
+    }
+    assert known_signed_seeds(decomps) == ({}, {})
+
+
+def test_the_empty_corpus_seeds_nothing():
+    assert known_signed_seeds({}) == ({}, {})
+
+
+# ── coherence_reading: one model's relations and its carried surprise ─
+
+
+def test_a_model_reads_each_bank_against_its_known_neighbourhood():
+    decomp = _signed(
+        "m",
+        {
+            "QUALITY": ("known", 1),
+            "LINEAGE": ("known", 1),
+            "DOMAIN": ("interpolated", 1),
+        },
+    )
+    reading = coherence_reading(
+        decomp,
+        expected_pos={"QUALITY": 0.7, "TRAINING": 0.3},  # TRAINING: not asserted, so none
+        expected_neg={"DOMAIN": 0.5},
+        surprise=1.25,
+    )
+    assert reading.model_id == "m"
+    assert reading.config_surprise == 1.25
+    assert reading.relations == {
+        "ARCHITECTURE": "none",
+        "CAPABILITY": "none",
+        "EFFICIENCY": "none",
+        "COMPATIBILITY": "none",
+        "LINEAGE": "additive",   # a standout: no known neighbourhood
+        "DOMAIN": "overruled",   # interpolated own against a known opposite neighbourhood
+        "QUALITY": "agree",      # corroborated by a known same-sign neighbourhood
+        "TRAINING": "none",
+    }
+
+
+def test_a_split_known_neighbourhood_reads_unsettled_at_the_reading_level():
+    decomp = _signed("m", {"QUALITY": ("interpolated", 1)})
+    reading = coherence_reading(decomp, {"QUALITY": 0.7}, {"QUALITY": 0.7}, 0.0)
+    assert reading.relations["QUALITY"] == "unsettled"
+
+
+# ── coherence_readings: end to end through decompose and spread_expected ──
+
+
+def test_a_corpus_with_only_legacy_positions_is_dormant_all_none_with_no_surprise(conn):
+    db.insert_model(conn, "m1")
+    db.insert_model(conn, "m2")
+    db.set_position(conn, "m1", "QUALITY", 1, 1, status="known")  # legacy: no reader_version
+    graph = _graph([("m1", "m2", 1.0)], {"m1": "model", "m2": "model"})
+    readings = coherence_readings(graph, {m: decompose(conn, m) for m in ("m1", "m2")})
+    for model_id in ("m1", "m2"):
+        assert set(readings[model_id].relations.values()) == {"none"}
+        assert readings[model_id].config_surprise == 0.0
+
+
+def test_an_interpolated_position_with_no_known_neighbourhood_is_additive_not_agreeing(conn):
+    db.insert_model(conn, "m1")
+    db.insert_model(conn, "m2")
+    db.set_position(conn, "m1", "QUALITY", 1, 1, status="interpolated")
+    _stamp(conn, "m1", "QUALITY")
+    graph = _graph([("m1", "m2", 1.0)], {"m1": "model", "m2": "model"})
+    readings = coherence_readings(graph, {m: decompose(conn, m) for m in ("m1", "m2")})
+    assert readings["m1"].relations["QUALITY"] == "additive"
+    relations = [r for reading in readings.values() for r in reading.relations.values()]
+    assert "agree" not in relations
+    assert "overruled" not in relations
+
+
+def test_a_known_neighbour_sharing_a_bank_agrees_and_a_lone_known_position_is_additive(conn):
+    for model_id in ("m1", "n1", "lone"):
+        db.insert_model(conn, model_id)
+    db.set_position(conn, "m1", "LINEAGE", 1, 1, status="known")
+    _stamp(conn, "m1", "LINEAGE")
+    db.set_position(conn, "n1", "LINEAGE", 1, 1, status="known")
+    _stamp(conn, "n1", "LINEAGE")
+    db.set_position(conn, "lone", "CAPABILITY", -1, 2, status="known")
+    _stamp(conn, "lone", "CAPABILITY")
+    graph = _graph([("m1", "n1", 1.0)], {"m1": "model", "n1": "model", "lone": "model"})
+    decomps = {m: decompose(conn, m) for m in ("m1", "n1", "lone")}
+
+    pos, neg = known_signed_seeds(decomps)
+    assert pos == {"LINEAGE": {"m1", "n1"}}
+    assert neg == {"CAPABILITY": {"lone"}}
+    expected = spread_expected(graph, pos)
+    assert set(expected) == {"m1", "n1"}
+    assert expected["m1"]["LINEAGE"] == pytest.approx(0.7)  # n1's origin, one hop
+    assert expected["n1"]["LINEAGE"] == pytest.approx(0.7)  # m1's origin, one hop
+
+    counts, total = corpus_patterns(decomps)
+    assert total == 3
+    assert sorted(counts.values()) == [1, 2]
+
+    readings = coherence_readings(graph, decomps)
+    assert readings["m1"].relations["LINEAGE"] == "agree"
+    assert readings["n1"].relations["LINEAGE"] == "agree"
+    assert readings["lone"].relations["CAPABILITY"] == "additive"  # never agrees with itself
+    assert readings["m1"].config_surprise == pytest.approx(-math.log(2 / 3))
+    assert readings["lone"].config_surprise == pytest.approx(-math.log(1 / 3))
+
+
+def test_an_interpolated_model_is_overruled_by_a_known_neighbourhood_that_opposes_it(conn):
+    db.insert_model(conn, "m1")
+    db.insert_model(conn, "n1")
+    db.set_position(conn, "m1", "TRAINING", 1, 1, status="interpolated")
+    _stamp(conn, "m1", "TRAINING")
+    db.set_position(conn, "n1", "TRAINING", -1, 1, status="known")
+    _stamp(conn, "n1", "TRAINING")
+    graph = _graph([("m1", "n1", 1.0)], {"m1": "model", "n1": "model"})
+    readings = coherence_readings(graph, {m: decompose(conn, m) for m in ("m1", "n1")})
+    assert readings["m1"].relations["TRAINING"] == "overruled"
+    # n1's known - stands alone: the interpolated + neighbour does not seed, so nothing opposes it.
+    assert readings["n1"].relations["TRAINING"] == "additive"

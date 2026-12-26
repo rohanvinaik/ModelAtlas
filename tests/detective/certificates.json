@@ -187,6 +187,16 @@
     "refusal": "",
     "standing": "complete"
   },
+  "src/model_atlas/cross_bank_coherence.py::coherence_relation": {
+    "cut_reasons": [],
+    "function_digest": "8cce03b8c89bb880",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/cross_bank_coherence.py::presence_state": {
     "cut_reasons": [],
     "function_digest": "b721037eef7a9c72",
