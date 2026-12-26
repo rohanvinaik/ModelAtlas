@@ -364,6 +364,21 @@ def surprise(warranted_anchors: set[str], idf: dict[str, float]) -> float:
     return float(sum(idf.get(a, 0.0) for a in warranted_anchors))
 
 
+def kappa_sem(present_weight: float, total_weight: float) -> float:
+    """The information gain of a binary question over the residual (R25, SIGNIFICANCE_WEIGHTING): the
+    binary entropy of the significance-weighted proportion of the residual carrying the anchor,
+    `H(p)` with `p = present_weight / total_weight`. Maximal (1 bit) at the balanced split p=0.5, and
+    0 for a universal (p=1) or absent (p=0) anchor — no choice, no information. This is what CHOOSES
+    the question; surprise (−log P) RANKS the models, a separate quantity (T-G1). v1 callers pass
+    uniform weights (counts), so p = c/n; significance-weighting the mass is a refinement."""
+    if total_weight <= 0.0:
+        return 0.0
+    p = present_weight / total_weight
+    if p <= 0.0 or p >= 1.0:
+        return 0.0
+    return -p * _math.log2(p) - (1.0 - p) * _math.log2(1.0 - p)
+
+
 def _mark_tie_clusters(
     results: list[NavigationResult],
     epsilon: float = 0.05,
@@ -515,11 +530,13 @@ def _anchor_hints(
     already: set[str],
     limit: int = 5,
 ) -> list[AnchorHint]:
-    """Anchors that split the window, ranked by information carried.
+    """Anchors that split the window, ranked by κ_sem — the information gain of
+    asking about each (T-G2/R25).
 
-    Balance term `present*(n-present)` peaks at a 50/50 split and is zero when
-    an anchor covers the whole window (or none of it) — those carry no choice.
-    IDF weights the split so a rare discriminator outranks a common one.
+    `kappa_sem(c, n) = H(c/n)` is the binary entropy of the split: maximal at a
+    50/50 split (most information) and 0 when an anchor covers the whole window
+    or none of it (no choice). idf is NO LONGER a ranking factor — it is reported
+    on the hint only; surprise (−log P), not idf, ranks the models (T-G1).
     """
     n = len(results)
     if n < 2:
@@ -531,14 +548,14 @@ def _anchor_hints(
                 counts[a] = counts.get(a, 0) + 1
     scored: list[tuple[float, AnchorHint]] = []
     for a, c in counts.items():
-        if c == n:  # universal — no choice to offer
+        if c == n:  # universal — no choice to offer (kappa_sem would be 0 anyway)
             continue
-        balance = c * (n - c)
-        if balance == 0:
+        gain = kappa_sem(float(c), float(n))   # uniform weights: p = c/n, the information gain
+        if gain <= 0.0:
             continue
-        w = idf.get(a, 0.0)
+        w = idf.get(a, 0.0)   # reported only — NOT in the ranking (idf is surprise's, T-G1)
         scored.append((
-            balance * (w if w > 0 else 1.0),
+            gain,
             AnchorHint(
                 anchor=a, present_in=c, out_of=n, idf=round(w, 4),
                 options=[

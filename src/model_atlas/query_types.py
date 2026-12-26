@@ -255,8 +255,9 @@ class AnchorHint:
     present_in: int
     out_of: int
     idf: float
-    """Rarity weight. A rare anchor splitting the window is a sharper question
-    than a common one, because committing to it excludes more of the corpus."""
+    """Reported rarity (−log P) of the anchor. NOT the question-ranking key —
+    that is κ_sem, the information gain of asking (T-G2); idf is surfaced only as
+    context, and surprise (−log P), not idf, ranks the models (T-G1)."""
     options: list[RefinementOption] = field(default_factory=list)
     """Ready-to-merge answers: "yes" → require it, "no" → avoid it."""
 
@@ -277,9 +278,10 @@ class RefinementGuidance:
     the first entry is the single most informative thing the caller could add.
     Banks where the window is uniform are omitted: asking about them is noise."""
     splitting_anchors: list[AnchorHint] = field(default_factory=list)
-    """Anchors present on some but not all results, ranked by how evenly they
-    split the window (weighted by IDF). A 50/50 split carries the most
-    information; a 7-of-8 split barely narrows anything."""
+    """Anchors present on some but not all results, ranked by κ_sem — the
+    information gain of the question (how evenly they split the window; T-G2).
+    A 50/50 split carries the most information; a 7-of-8 split barely narrows
+    anything. idf is reported on each hint but is not the ranking key."""
     ranking_degraded: bool = False
     """True when the query supplied no `prefer_anchors`. Three of the five
     soft signals (PMI-match, rare-boost, superadditive) score identically for

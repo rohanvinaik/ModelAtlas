@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from model_atlas import db
@@ -12,7 +14,7 @@ from model_atlas.query import (
     invalidate_idf_cache,
     navigate,
 )
-from model_atlas.query_navigate import surprise
+from model_atlas.query_navigate import _anchor_hints, kappa_sem, surprise
 
 # ---------------------------------------------------------------------------
 # Unit tests for _bank_score_single
@@ -449,3 +451,107 @@ class TestNavigateSurprise:
                 * r.coherence * r.soft_combined
             )
             assert r.score == pytest.approx(expected)
+
+
+# ---------------------------------------------------------------------------
+# T-G2: kappa_sem, the information gain of a question (R25). It CHOOSES the
+# anchor question; surprise (T-G1) only RANKS models.
+# ---------------------------------------------------------------------------
+
+
+def _window(*label_sets):
+    """A returned window: one NavigationResult per label set, in the order given."""
+    return [
+        NavigationResult(model_id=f"m{i}", score=1.0, anchor_labels=list(labels))
+        for i, labels in enumerate(label_sets)
+    ]
+
+
+class TestKappaSem:
+    def test_balanced_split_is_one_bit(self):
+        assert kappa_sem(0.5, 1.0) == pytest.approx(1.0)
+        assert kappa_sem(5.0, 10.0) == pytest.approx(1.0)
+
+    def test_absent_or_universal_anchor_carries_no_information(self):
+        assert kappa_sem(0.0, 10.0) == 0.0
+        assert kappa_sem(10.0, 10.0) == 0.0
+
+    def test_nonpositive_total_weight_is_zero(self):
+        assert kappa_sem(0.0, 0.0) == 0.0
+        assert kappa_sem(1.0, 0.0) == 0.0
+        assert kappa_sem(1.0, -2.0) == 0.0
+
+    def test_more_balanced_split_scores_higher(self):
+        assert kappa_sem(5.0, 10.0) > kappa_sem(1.0, 10.0) > kappa_sem(0.0, 10.0)
+
+    def test_matches_the_binary_entropy_formula(self):
+        p = 0.3
+        expected = -p * math.log2(p) - (1 - p) * math.log2(1 - p)
+        assert kappa_sem(3.0, 10.0) == pytest.approx(expected)
+
+
+class TestAnchorHintsChooseByGain:
+    def test_balanced_common_anchor_outranks_rare_one(self):
+        """The discriminating case. "common" covers 2 of 4 (a 50/50 split, one bit); "rare"
+        covers 1 of 4 (about 0.81 bits). The rare anchor has the larger idf, so the superseded
+        balance x idf key would have ranked it first. The information gain ranks the balanced
+        split first."""
+        results = _window(
+            ["common", "rare", "universal"],
+            ["common", "universal"],
+            ["universal"],
+            ["universal"],
+        )
+        idf = {"common": math.log(2), "rare": math.log(100), "universal": 0.0}
+        superseded = {"common": 2 * (4 - 2) * idf["common"], "rare": 1 * (4 - 1) * idf["rare"]}
+        assert superseded["rare"] > superseded["common"]  # the old key would have picked "rare"
+        hints = _anchor_hints(results, idf, already=set())
+        assert [h.anchor for h in hints] == ["common", "rare"]
+        assert (hints[0].present_in, hints[0].out_of) == (2, 4)
+
+    def test_universal_anchor_is_dropped(self):
+        results = _window(["chat", "x"], ["chat"])
+        hints = _anchor_hints(results, {"chat": 2.0, "x": 1.0}, already=set())
+        assert [h.anchor for h in hints] == ["x"]
+
+    def test_already_constrained_anchor_is_skipped(self):
+        results = _window(
+            ["common", "rare", "universal"],
+            ["common", "universal"],
+            ["universal"],
+            ["universal"],
+        )
+        idf = {"common": math.log(2), "rare": math.log(100), "universal": 0.0}
+        hints = _anchor_hints(results, idf, already={"common"})
+        assert [h.anchor for h in hints] == ["rare"]
+
+    def test_reported_idf_is_populated(self):
+        results = _window(
+            ["common", "rare", "universal"],
+            ["common", "universal"],
+            ["universal"],
+            ["universal"],
+        )
+        idf = {"common": math.log(2), "rare": math.log(100)}
+        hints = _anchor_hints(results, idf, already=set())
+        assert [h.idf for h in hints] == [round(idf["common"], 4), round(idf["rare"], 4)]
+
+    def test_limit_caps_the_list(self):
+        results = _window(
+            ["common", "rare", "universal"],
+            ["common", "universal"],
+            ["universal"],
+            ["universal"],
+        )
+        idf = {"common": math.log(2), "rare": math.log(100), "universal": 0.0}
+        hints = _anchor_hints(results, idf, already=set(), limit=1)
+        assert [h.anchor for h in hints] == ["common"]
+
+    def test_equal_gain_ties_break_by_name_not_idf(self):
+        """Both anchors cover 2 of 4, so their gains are equal. The tie breaks on the anchor
+        name, not on idf (0.1 vs 5.0), and the order is the same for a reversed window."""
+        results = _window(["b-anchor"], ["b-anchor"], ["a-anchor"], ["a-anchor"])
+        idf = {"a-anchor": 0.1, "b-anchor": 5.0}
+        forward = [h.anchor for h in _anchor_hints(results, idf, already=set())]
+        backward = [h.anchor for h in _anchor_hints(list(reversed(results)), idf, already=set())]
+        assert forward == backward == ["a-anchor", "b-anchor"]
