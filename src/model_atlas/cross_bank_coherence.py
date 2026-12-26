@@ -17,6 +17,7 @@ from .db_queries import (
     batch_get_position_signals,
     is_trusted,
 )
+from .graph import ModelGraph
 
 CONFIDENCE_FLOOR = 0.05
 
@@ -157,3 +158,53 @@ def config_surprise(
     if count == 0 or total == 0:
         return 0.0
     return -math.log(count / total)
+
+
+def spread_expected(
+    graph: ModelGraph,
+    seeds_by_bank: dict[str, set[str]],
+    decay: float = 0.7,
+    threshold: float = 0.15,
+    max_depth: int = 3,
+) -> dict[str, dict[str, float]]:
+    """Per bank, the SELF-EXCLUDED neighbourhood field via a source-tracking spread (R22).
+
+    Each activation carries the seed it originated from. Best-first per (node, origin), with the same
+    decay / threshold / max_depth shape as `spread_from_core` (which stays unchanged — this is the
+    coherence variant). A model's expected-B is the best activation that reaches it from an origin
+    OTHER than itself, so its own seed (and the reflections of its own seed, which carry its origin)
+    never corroborate its own position — the bounce-back is excluded exactly. Only 'model' nodes get
+    an expected entry (org/anchor nodes are the bipartite path between models, not subjects).
+    Returns {model_id: {bank: expected}}."""
+    import heapq
+
+    adj = graph.adjacency
+    w_max = max((w for outs in adj.values() for w in outs.values()), default=1.0) or 1.0
+    expected: dict[str, dict[str, float]] = {}
+    for bank, seed in seeds_by_bank.items():
+        if not seed:
+            continue
+        best: dict[tuple[str, str], float] = {}
+        heap: list[tuple[float, int, str, str]] = []
+        for s in seed:
+            best[(s, s)] = 1.0
+            heapq.heappush(heap, (-1.0, 0, s, s))
+        while heap:
+            neg_act, depth, node, origin = heapq.heappop(heap)
+            act = -neg_act
+            if act < best.get((node, origin), 0.0) or depth >= max_depth:
+                continue
+            for nbr, w in adj.get(node, {}).items():
+                nxt = act * decay * (w / w_max)
+                if nxt < threshold:
+                    continue
+                if nxt > best.get((nbr, origin), 0.0):
+                    best[(nbr, origin)] = nxt
+                    heapq.heappush(heap, (-nxt, depth + 1, nbr, origin))
+        for (node, origin), act in best.items():
+            if origin == node or graph.node_kind.get(node) != "model":
+                continue
+            cur = expected.setdefault(node, {})
+            if act > cur.get(bank, 0.0):
+                cur[bank] = act
+    return expected

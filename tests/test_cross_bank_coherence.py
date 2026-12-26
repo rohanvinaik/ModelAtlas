@@ -1,4 +1,5 @@
-"""Tests for the cross-bank decomposition (T-C1, R10/R19/R21) and the presence measures on it (T-C2a).
+"""Tests for the cross-bank decomposition (T-C1, R10/R19/R21), the presence measures and the
+self-excluded spread built on it (T-C2a).
 
 `presence_state` is the pure decision. The readers and `decompose` run on the in-memory
 `conn` fixture. A legacy position (reader_version NULL) is not trusted evidence, so an
@@ -24,8 +25,10 @@ from model_atlas.cross_bank_coherence import (
     present_by_bank,
     presence_pattern,
     presence_state,
+    spread_expected,
 )
 from model_atlas.db_queries import batch_get_position_cells, batch_get_position_signals
+from model_atlas.graph import ModelGraph
 
 
 def _stamp(conn, model_id, bank):
@@ -410,3 +413,132 @@ def test_corpus_patterns_feed_config_surprise_so_the_rarer_configuration_reads_l
     rare = presence_pattern(decomps["m3"])
     assert config_surprise(common, counts, total) == pytest.approx(-math.log(0.5))
     assert config_surprise(rare, counts, total) == pytest.approx(-math.log(0.25))
+
+
+# ── spread_expected: the self-excluded, source-tracking field (R22) ───
+
+
+def _graph(edges: list[tuple[str, str, float]], kinds: dict[str, str]) -> ModelGraph:
+    """An undirected ModelGraph: each (a, b, weight) edge is stored in both directions, as
+    build_graph stores membership and anchor edges. `kinds` names every node and its kind."""
+    adjacency: dict[str, dict[str, float]] = {}
+    for a, b, w in edges:
+        adjacency.setdefault(a, {})[b] = w
+        adjacency.setdefault(b, {})[a] = w
+    return ModelGraph(nodes=frozenset(kinds), adjacency=adjacency, node_kind=dict(kinds))
+
+
+def test_a_model_whose_only_path_runs_through_a_non_present_neighbour_gets_no_expected():
+    """The bounce-back case. Only A seeds B. A's seed reaches X at 0.7 and returns to A, but it
+    carries origin A, so A gets no expected-B. X, a non-seed neighbour, gets A's origin at 0.7."""
+    graph = _graph([("A", "X", 1.0)], {"A": "model", "X": "model"})
+    result = spread_expected(graph, {"B": {"A"}})
+    assert "A" not in result
+    assert set(result) == {"X"}
+    assert result["X"]["B"] == pytest.approx(0.7)
+
+
+def test_a_present_neighbour_of_the_neighbour_reaches_the_model_from_its_own_origin():
+    graph = _graph(
+        [("A", "X", 1.0), ("C", "X", 1.0)],
+        {"A": "model", "X": "model", "C": "model"},
+    )
+    result = spread_expected(graph, {"B": {"A", "C"}})
+    assert set(result) == {"A", "C", "X"}
+    assert result["A"]["B"] == pytest.approx(0.49)  # C's origin, through X: 0.7 * 0.7
+    assert result["C"]["B"] == pytest.approx(0.49)  # A's origin, through X
+    assert result["X"]["B"] == pytest.approx(0.7)   # either seed, one hop
+
+
+def test_a_present_model_gets_expected_from_a_present_neighbour_but_not_from_itself():
+    graph = _graph([("A", "X", 1.0)], {"A": "model", "X": "model"})
+    result = spread_expected(graph, {"B": {"A", "X"}})
+    assert set(result) == {"A", "X"}
+    assert result["A"]["B"] == pytest.approx(0.7)  # X's origin
+    assert result["X"]["B"] == pytest.approx(0.7)  # A's origin
+
+
+def test_a_non_seed_neighbour_of_a_present_model_gets_a_positive_expected():
+    graph = _graph([("P", "N", 1.0)], {"P": "model", "N": "model"})
+    result = spread_expected(graph, {"B": {"P"}})
+    assert set(result) == {"N"}
+    assert result["N"]["B"] == pytest.approx(0.7)
+
+
+def test_the_edge_weight_scales_the_contribution_by_w_over_w_max():
+    graph = _graph(
+        [("P", "N1", 1.0), ("P", "N2", 0.5)],
+        {"P": "model", "N1": "model", "N2": "model"},
+    )
+    result = spread_expected(graph, {"B": {"P"}})
+    assert "P" not in result
+    assert result["N1"]["B"] == pytest.approx(0.7)   # w / w_max = 1.0
+    assert result["N2"]["B"] == pytest.approx(0.35)  # w / w_max = 0.5
+
+
+def test_a_path_under_the_threshold_contributes_nothing():
+    graph = _graph(
+        [("P", "N1", 1.0), ("P", "N2", 0.2), ("P", "N3", 0.25)],
+        {"P": "model", "N1": "model", "N2": "model", "N3": "model"},
+    )
+    result = spread_expected(graph, {"B": {"P"}})
+    assert result["N1"]["B"] == pytest.approx(0.7)
+    assert "N2" not in result                         # 0.7 * 0.2 = 0.14, under 0.15
+    assert result["N3"]["B"] == pytest.approx(0.175)  # 0.7 * 0.25 = 0.175, over 0.15
+
+
+def test_max_depth_stops_a_long_path_before_the_threshold_does():
+    names = ["P", "N1", "N2", "N3", "N4"]
+    graph = _graph(
+        [("P", "N1", 1.0), ("N1", "N2", 1.0), ("N2", "N3", 1.0), ("N3", "N4", 1.0)],
+        {name: "model" for name in names},
+    )
+    result = spread_expected(graph, {"B": {"P"}})
+    assert result["N3"]["B"] == pytest.approx(0.7**3)  # three hops
+    assert "N4" not in result                          # four hops: cut by max_depth=3
+    deeper = spread_expected(graph, {"B": {"P"}}, max_depth=4)
+    assert deeper["N4"]["B"] == pytest.approx(0.7**4)  # 0.2401, still over the threshold
+
+
+def test_only_model_nodes_get_an_expected_entry():
+    graph = _graph(
+        [
+            ("M1", "org:Acme", 1.0),
+            ("M2", "org:Acme", 1.0),
+            ("M1", "anchor:X", 1.0),
+            ("M2", "anchor:X", 1.0),
+        ],
+        {"M1": "model", "M2": "model", "org:Acme": "org", "anchor:X": "anchor"},
+    )
+    result = spread_expected(graph, {"B": {"M1"}})
+    assert set(result) == {"M2"}
+    assert result["M2"]["B"] == pytest.approx(0.49)  # M1 -> org or anchor -> M2: 0.7 * 0.7
+
+
+def test_an_empty_seed_set_contributes_nothing():
+    graph = _graph([("P", "N", 1.0)], {"P": "model", "N": "model"})
+    assert spread_expected(graph, {"B": set()}) == {}
+    result = spread_expected(graph, {"B": set(), "Q": {"P"}})
+    assert set(result) == {"N"}
+    assert set(result["N"]) == {"Q"}
+
+
+def test_each_bank_is_spread_separately_and_excludes_its_own_seed():
+    graph = _graph([("P", "N", 1.0)], {"P": "model", "N": "model"})
+    result = spread_expected(graph, {"B": {"P"}, "Q": {"N"}})
+    assert set(result) == {"N", "P"}
+    assert result["N"]["B"] == pytest.approx(0.7)  # P's B-seed reaches N
+    assert "Q" not in result["N"]                  # N's own Q-seed never returns to N
+    assert result["P"]["Q"] == pytest.approx(0.7)  # N's Q-seed reaches P
+    assert "B" not in result["P"]                  # P's own B-seed never returns to P
+
+
+def test_expected_is_the_best_origin_not_a_sum():
+    graph = _graph(
+        [("P1", "N", 1.0), ("P2", "N", 1.0)],
+        {"P1": "model", "P2": "model", "N": "model"},
+    )
+    result = spread_expected(graph, {"B": {"P1", "P2"}})
+    assert result["N"]["B"] == pytest.approx(0.7)  # the best single origin, not 1.4
+    assert result["P1"]["B"] == pytest.approx(0.49)  # P2's origin, through N
+    assert result["P2"]["B"] == pytest.approx(0.49)  # P1's origin, through N
