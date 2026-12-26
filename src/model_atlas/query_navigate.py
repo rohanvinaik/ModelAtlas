@@ -399,6 +399,41 @@ def kappa_sem(present_weight: float, total_weight: float) -> float:
     return -p * _math.log2(p) - (1.0 - p) * _math.log2(1.0 - p)
 
 
+COHERENCE_LIFT_STEP = 0.1
+COHERENCE_PENALTY_STEP = 0.1
+COHERENCE_FLOOR = 0.5
+COHERENCE_CEILING = 1.5
+
+
+def coherence_contribution(relation: str, query_relevant: bool) -> str:
+    """One bank's contribution to the coherence factor (R27). Pure str, bool -> str.
+    A query-relevant 'additive' lifts (coherent disagreement raising the model, R13); a query-relevant
+    'overruled'/'unsettled' penalises; 'agree', 'none', and anything not query-relevant are neutral."""
+    if not query_relevant:
+        return "neutral"
+    if relation == "additive":
+        return "lift"
+    if relation in ("overruled", "unsettled"):
+        return "penalty"
+    return "neutral"
+
+
+def coherence_factor(relations: dict[str, str], query_banks: set[str]) -> float:
+    """The bounded coherence contribution of C2's reading (R27). `relations` is {bank: relation};
+    `query_banks` are the banks the query asked about (query-relevant). neutral at 1.0, bounded to
+    [COHERENCE_FLOOR, COHERENCE_CEILING]; empty relations → 1.0 (dormant)."""
+    n_lift = 0
+    n_penalty = 0
+    for bank, relation in relations.items():
+        c = coherence_contribution(relation, bank in query_banks)
+        if c == "lift":
+            n_lift += 1
+        elif c == "penalty":
+            n_penalty += 1
+    raw = 1.0 + COHERENCE_LIFT_STEP * n_lift - COHERENCE_PENALTY_STEP * n_penalty
+    return max(COHERENCE_FLOOR, min(COHERENCE_CEILING, raw))
+
+
 def _mark_tie_clusters(
     results: list[NavigationResult],
     epsilon: float = 0.05,
@@ -1105,9 +1140,9 @@ def navigate(
         final_score = bank_alignment * anchor_relevance * seed_similarity
                       * coherence * context_bias * epa_alignment * soft_combined
 
-    `coherence` comes from the certifier's per-model certification_score
-    (Phase 6 of the audit pipeline). It defaults to 1.0 when unpopulated so
-    pre-recert data continues to work.
+    `coherence` is the bounded contribution of the stored coherence reading (T-G3b/R27): a
+    query-relevant additive relation lifts it, a query-relevant overruled or unsettled relation
+    lowers it, and it is neutral (1.0) while no reading is stored.
 
     `soft_combined` folds the v0.4.1 information-theoretic signals (PageRank,
     PMI match, IDF rarity, absence bonus, superadditive PR x rarity) together
@@ -1148,6 +1183,8 @@ def navigate(
     }
     all_anchors = db.batch_get_anchor_sets(conn, candidate_ids)
     warranted_anchors = db.batch_get_warranted_anchor_sets(conn, candidate_ids)
+    coherence_relations = db.fetch_coherence_relations(conn, candidate_ids)
+    query_banks = set(directions)
     seed_anchors = (
         db.get_anchor_set(conn, query.similar_to) if query.similar_to else set()
     )
@@ -1161,12 +1198,10 @@ def navigate(
         ).fetchall():
             authors[r["model_id"]] = r["author"] or ""
 
-    # Batch-fetch certification scores (Phase 6 coherence). Missing = 1.0.
-    # Also pull pagerank + EPA in the SAME query — one round-trip for every
+    # Batch-fetch pagerank + EPA in the SAME query — one round-trip for every
     # per-model soft signal navigate consumes. Adding another metadata read
     # per key would N+1 the score loop; one IN + WHERE key IN (...) per
     # candidate CHUNK stays independent of how many soft signals we wire in.
-    coherence_by_id: dict[str, float] = {}
     pagerank_by_id: dict[str, float] = {}
     epa_by_id: dict[str, tuple[float, float, float]] = {}
     _epa_tmp: dict[str, dict[str, float]] = {}
@@ -1176,7 +1211,7 @@ def navigate(
         meta_rows.extend(
             conn.execute(
                 f"""SELECT model_id, key, value FROM model_metadata
-                    WHERE key IN ('certification_score', 'pagerank', 'vibe_e', 'vibe_p', 'vibe_a')
+                    WHERE key IN ('pagerank', 'vibe_e', 'vibe_p', 'vibe_a')
                       AND model_id IN ({ph})""",
                 chunk,
             ).fetchall()
@@ -1188,9 +1223,7 @@ def navigate(
             continue
         key = row["key"]
         mid = row["model_id"]
-        if key == "certification_score":
-            coherence_by_id[mid] = v
-        elif key == "pagerank":
+        if key == "pagerank":
             pagerank_by_id[mid] = v
         elif key in ("vibe_e", "vibe_p", "vibe_a"):
             _epa_tmp.setdefault(mid, {})[key] = v
@@ -1233,7 +1266,7 @@ def navigate(
             model_anchor_set, prefer_set, avoid_set, idf, prefer_idf_total, has_anchor_constraints,
         )
         seed_similarity = _nav_seed_similarity(model_anchor_set, seed_anchors, idf)
-        coherence = coherence_by_id.get(mid, 1.0)
+        coherence = coherence_factor(coherence_relations.get(mid, {}), query_banks)
         context_bias = _nav_context_bias(model_anchor_set, context_set, idf)
         epa_alignment = _nav_epa_alignment(
             epa_by_id.get(mid), (query.vibe_e, query.vibe_p, query.vibe_a)

@@ -283,6 +283,31 @@ def batch_get_warranted_anchor_sets(
     return result
 
 
+def fetch_coherence_relations(
+    conn: sqlite3.Connection, model_ids: list[str]
+) -> dict[str, dict[str, str]]:
+    """{model_id: {bank: relation}} from model_coherence. Empty until the re-read populates it.
+
+    A database that has not been migrated yet has no model_coherence table; it reads as empty
+    (neutral coherence), not as an error. Any other operational error still propagates."""
+    if not model_ids:
+        return {}
+    result: dict[str, dict[str, str]] = {}
+    try:
+        for chunk in chunked(model_ids):
+            sql = (
+                "SELECT model_id, bank, relation FROM model_coherence WHERE model_id IN (%s)"
+                % _in_clause(len(chunk))
+            )
+            for r in conn.execute(sql, chunk).fetchall():
+                result.setdefault(r["model_id"], {})[r["bank"]] = r["relation"]
+    except sqlite3.OperationalError as exc:
+        if "no such table: model_coherence" not in str(exc):
+            raise
+        return {}
+    return result
+
+
 def network_stats(conn: sqlite3.Connection) -> dict:
     """Get summary statistics about the network."""
     model_count = conn.execute("SELECT COUNT(*) FROM models").fetchone()[0]

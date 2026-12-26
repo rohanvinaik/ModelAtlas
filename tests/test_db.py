@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 
+import pytest
+
 from model_atlas import db
 
 
@@ -538,3 +540,67 @@ class TestInsertCorrectionEvent:
             "SELECT COUNT(*) FROM correction_events WHERE run_id = ?", (run_id,)
         ).fetchone()[0]
         assert count == 2
+
+
+# ---------------------------------------------------------------------------
+# T-G3b: the stored coherence relations (R27). Written by the re-read, read by navigate.
+# ---------------------------------------------------------------------------
+
+
+class TestCoherenceRelations:
+    def test_round_trip(self, conn):
+        db.insert_model(conn, "org/m1", author="org")
+        db.record_coherence_reading(conn, "org/m1", {"EFFICIENCY": "additive", "DOMAIN": "agree"})
+        assert db.fetch_coherence_relations(conn, ["org/m1"]) == {
+            "org/m1": {"EFFICIENCY": "additive", "DOMAIN": "agree"}
+        }
+
+    def test_none_relation_is_not_stored(self, conn):
+        db.insert_model(conn, "org/m2", author="org")
+        db.record_coherence_reading(conn, "org/m2", {"EFFICIENCY": "none", "DOMAIN": "agree"})
+        assert db.fetch_coherence_relations(conn, ["org/m2"]) == {"org/m2": {"DOMAIN": "agree"}}
+
+    def test_the_same_model_and_bank_is_replaced(self, conn):
+        db.insert_model(conn, "org/m3", author="org")
+        db.record_coherence_reading(conn, "org/m3", {"EFFICIENCY": "additive"})
+        db.record_coherence_reading(conn, "org/m3", {"EFFICIENCY": "overruled"})
+        assert db.fetch_coherence_relations(conn, ["org/m3"]) == {"org/m3": {"EFFICIENCY": "overruled"}}
+
+    def test_empty_or_unknown_input_is_empty(self, conn):
+        assert db.fetch_coherence_relations(conn, []) == {}
+        assert db.fetch_coherence_relations(conn, ["no/such-model"]) == {}
+
+    def test_a_new_reading_replaces_the_whole_set(self, conn):
+        db.insert_model(conn, "org/m4", author="org")
+        db.record_coherence_reading(conn, "org/m4", {"EFFICIENCY": "additive"})
+        db.record_coherence_reading(conn, "org/m4", {"EFFICIENCY": "none", "DOMAIN": "additive"})
+        assert db.fetch_coherence_relations(conn, ["org/m4"]) == {"org/m4": {"DOMAIN": "additive"}}
+
+    def test_a_reading_replaces_only_its_own_model(self, conn):
+        db.insert_model(conn, "org/m5", author="org")
+        db.insert_model(conn, "org/m6", author="org")
+        db.record_coherence_reading(conn, "org/m5", {"EFFICIENCY": "additive"})
+        db.record_coherence_reading(conn, "org/m6", {"DOMAIN": "overruled"})
+        db.record_coherence_reading(conn, "org/m5", {"QUALITY": "unsettled"})
+        assert db.fetch_coherence_relations(conn, ["org/m5", "org/m6"]) == {
+            "org/m5": {"QUALITY": "unsettled"},
+            "org/m6": {"DOMAIN": "overruled"},
+        }
+
+    def test_a_database_without_the_table_reads_as_empty(self):
+        """A snapshot that predates model_coherence (not yet migrated) reads as neutral, not an error."""
+        bare = sqlite3.connect(":memory:")
+        try:
+            assert db.fetch_coherence_relations(bare, ["org/m1"]) == {}
+        finally:
+            bare.close()
+
+    def test_other_operational_errors_still_propagate(self):
+        """Only a missing table is tolerated: a model_coherence without its `relation` column is an error."""
+        broken = sqlite3.connect(":memory:")
+        broken.execute("CREATE TABLE model_coherence (model_id TEXT, bank TEXT)")
+        try:
+            with pytest.raises(sqlite3.OperationalError, match="no such column"):
+                db.fetch_coherence_relations(broken, ["org/m1"])
+        finally:
+            broken.close()

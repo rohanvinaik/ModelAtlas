@@ -173,12 +173,11 @@ class NavigationResult:
     from `anchor_relevance`. 0.0 when the model has no warranted anchors (missing evidence, not a no).
     Stored here; folded into the score as a bounded factor only at T-G3."""
     coherence: float = 1.0
-    """Multiplicative coherence factor. 1.0 = no known internal contradictions;
-    0.5 = half of proposed anchors were rejected/demoted by the certifier.
-    Populated per-model into `model_metadata.certification_score` by
-    scripts/recertify_corpus.py; navigate() reads it as a soft tiebreaker
-    so candidates that all match the constraint set are ranked by how
-    well their internal evidence hangs together."""
+    """Multiplicative cross-bank coherence factor (T-G3b/R27), bounded to [0.5, 1.5], neutral at 1.0.
+    From C's stored per-model coherence reading: a query-relevant ADDITIVE implication lifts it above
+    1.0 (coherent disagreement raising the model, R13); a query-relevant overruled/unsettled
+    contradiction lowers it; mere disagreement stays neutral. 1.0 until the re-read populates the
+    store (dormant). Replaces the old certifier `certification_score` soft tiebreaker."""
     positions: dict[str, dict] = field(default_factory=dict)
     anchor_labels: list[str] = field(default_factory=list)
     vibe_summary: str = ""

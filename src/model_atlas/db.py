@@ -128,6 +128,13 @@ CREATE TABLE IF NOT EXISTS model_metric_history (
     PRIMARY KEY (model_id, metric, captured_at)
 );
 
+CREATE TABLE IF NOT EXISTS model_coherence (
+    model_id TEXT REFERENCES models(model_id),
+    bank     TEXT,
+    relation TEXT,
+    PRIMARY KEY (model_id, bank)
+);
+
 CREATE INDEX IF NOT EXISTS idx_positions_bank ON model_positions(bank);
 CREATE INDEX IF NOT EXISTS idx_links_source ON model_links(source_id);
 CREATE INDEX IF NOT EXISTS idx_links_target ON model_links(target_id);
@@ -291,6 +298,15 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
                value       REAL,
                captured_at TEXT,
                PRIMARY KEY (model_id, metric, captured_at)
+           )"""
+    )
+    # model_coherence (T-G3b): the same DDL as the _SCHEMA entry.
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS model_coherence (
+               model_id TEXT REFERENCES models(model_id),
+               bank     TEXT,
+               relation TEXT,
+               PRIMARY KEY (model_id, bank)
            )"""
     )
 
@@ -497,6 +513,23 @@ def fetch_metric_history(conn: sqlite3.Connection, model_id: str, metric: str) -
     return [(r[0], r[1]) for r in rows]
 
 
+def record_coherence_reading(
+    conn: sqlite3.Connection, model_id: str, relations: dict[str, str]
+) -> None:
+    """Store one model's per-bank coherence relations (T-G3b/R27). Element P calls this from the
+    re-read's `coherence_readings`; `navigate` reads it back. A relation of 'none' is not stored.
+    The reading replaces the model's whole set: the model's earlier rows are cleared first, so a
+    bank the new reading no longer relates is not left holding its old relation."""
+    conn.execute("DELETE FROM model_coherence WHERE model_id = ?", (model_id,))
+    for bank, relation in relations.items():
+        if relation == "none":
+            continue
+        conn.execute(
+            "INSERT OR REPLACE INTO model_coherence (model_id, bank, relation) VALUES (?, ?, ?)",
+            (model_id, bank, relation),
+        )
+
+
 # --- Phase D Helpers ---
 
 
@@ -654,6 +687,7 @@ from .db_queries import (  # noqa: E402
     batch_get_warranted_anchor_sets,
     chunked,
     compute_anchor_idf,
+    fetch_coherence_relations,
     find_models_by_anchor,
     find_models_by_bank_range,
     get_anchor_set,
@@ -675,11 +709,13 @@ __all__ = [
     "set_metadata",
     "record_metric_snapshot",
     "fetch_metric_history",
+    "record_coherence_reading",
     "get_model",
     "get_anchor_set",
     "find_models_by_anchor",
     "find_models_by_bank_range",
     "compute_anchor_idf",
+    "fetch_coherence_relations",
     "batch_get_positions",
     "batch_get_anchor_sets",
     "batch_get_warranted_anchor_sets",

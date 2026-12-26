@@ -16,10 +16,14 @@ from model_atlas.query import (
     navigate,
 )
 from model_atlas.query_navigate import (
+    COHERENCE_CEILING,
+    COHERENCE_FLOOR,
     _anchor_hints,
     _nav_bank_alignment,
     _nav_bank_alignment_weighted,
     bank_score_case,
+    coherence_contribution,
+    coherence_factor,
     kappa_sem,
     surprise,
 )
@@ -681,3 +685,84 @@ class TestNavigateBankThreeWay:
         results = navigate(populated_conn, StructuredQuery(training=1))
         assert results
         assert all(r.bank_alignment == 1.0 for r in results)
+
+
+# ---------------------------------------------------------------------------
+# T-G3b: the coherence factor (R27). Stored relations become a bounded contribution;
+# with no stored reading the factor is neutral (1.0).
+# ---------------------------------------------------------------------------
+
+
+class TestCoherenceContribution:
+    def test_query_relevant_additive_lifts(self):
+        assert coherence_contribution("additive", True) == "lift"
+
+    def test_query_relevant_overruled_or_unsettled_penalises(self):
+        assert coherence_contribution("overruled", True) == "penalty"
+        assert coherence_contribution("unsettled", True) == "penalty"
+
+    def test_agree_and_none_are_neutral(self):
+        assert coherence_contribution("agree", True) == "neutral"
+        assert coherence_contribution("none", True) == "neutral"
+
+    def test_a_query_irrelevant_relation_is_neutral_whatever_it_says(self):
+        for relation in ("additive", "overruled", "unsettled", "agree", "none"):
+            assert coherence_contribution(relation, False) == "neutral"
+
+
+class TestCoherenceFactor:
+    def test_empty_relations_are_neutral(self):
+        assert coherence_factor({}, {"EFFICIENCY"}) == 1.0
+
+    def test_query_relevant_additive_is_one_point_one(self):
+        assert coherence_factor({"EFFICIENCY": "additive"}, {"EFFICIENCY"}) == pytest.approx(1.1)
+
+    def test_query_relevant_overruled_is_point_nine(self):
+        assert coherence_factor({"EFFICIENCY": "overruled"}, {"EFFICIENCY"}) == pytest.approx(0.9)
+
+    def test_a_lift_and_a_penalty_net_out(self):
+        relations = {"EFFICIENCY": "additive", "DOMAIN": "overruled"}
+        assert coherence_factor(relations, {"EFFICIENCY", "DOMAIN"}) == pytest.approx(1.0)
+
+    def test_a_bank_outside_the_query_contributes_nothing(self):
+        assert coherence_factor({"DOMAIN": "additive"}, {"EFFICIENCY"}) == 1.0
+
+    def test_clamped_at_the_ceiling_under_many_lifts(self):
+        relations = {f"B{i}": "additive" for i in range(12)}
+        assert coherence_factor(relations, set(relations)) == pytest.approx(COHERENCE_CEILING)
+
+    def test_clamped_at_the_floor_under_many_penalties(self):
+        relations = {f"B{i}": "overruled" for i in range(12)}
+        assert coherence_factor(relations, set(relations)) == pytest.approx(COHERENCE_FLOOR)
+
+
+class TestNavigateCoherence:
+    def setup_method(self):
+        invalidate_idf_cache()
+
+    def test_empty_store_is_neutral_on_today_s_corpus(self, populated_conn):
+        results = navigate(populated_conn, StructuredQuery(efficiency=-1))
+        assert results
+        assert all(r.coherence == 1.0 for r in results)
+
+    def test_query_relevant_additive_lifts_the_model_and_keeps_it_first(self, populated_conn):
+        before = navigate(populated_conn, StructuredQuery(efficiency=-1))
+        db.record_coherence_reading(populated_conn, "Qwen/Qwen2.5-Coder-1.5B", {"EFFICIENCY": "additive"})
+        after = navigate(populated_conn, StructuredQuery(efficiency=-1))
+        qwen_before = next(r for r in before if r.model_id == "Qwen/Qwen2.5-Coder-1.5B")
+        qwen_after = next(r for r in after if r.model_id == "Qwen/Qwen2.5-Coder-1.5B")
+        assert qwen_after.coherence == pytest.approx(1.1)
+        assert qwen_after.score == pytest.approx(qwen_before.score * 1.1)
+        assert after[0].model_id == "Qwen/Qwen2.5-Coder-1.5B"
+
+    def test_a_certifier_score_no_longer_moves_the_factor(self, populated_conn):
+        db.set_metadata(populated_conn, "Qwen/Qwen2.5-Coder-1.5B", "certification_score", "0.5", "float")
+        results = navigate(populated_conn, StructuredQuery(efficiency=-1))
+        qwen = next(r for r in results if r.model_id == "Qwen/Qwen2.5-Coder-1.5B")
+        assert qwen.coherence == 1.0
+
+    def test_a_database_without_the_table_degrades_to_neutral(self, populated_conn):
+        populated_conn.execute("DROP TABLE model_coherence")
+        results = navigate(populated_conn, StructuredQuery(efficiency=-1))
+        assert results
+        assert all(r.coherence == 1.0 for r in results)

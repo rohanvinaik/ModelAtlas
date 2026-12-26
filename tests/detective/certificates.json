@@ -301,6 +301,16 @@
     "refusal": "",
     "standing": "complete"
   },
+  "src/model_atlas/query_navigate.py::coherence_contribution": {
+    "cut_reasons": [],
+    "function_digest": "5cdb7617340c064c",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/significance.py::significance_band": {
     "cut_reasons": [],
     "function_digest": "4ed0505aca517402",
