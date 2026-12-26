@@ -219,9 +219,15 @@ class AxisHint:
 
     bank: str
     spread: float
-    """Population variance of `sign * (1 + depth)` across the returned window.
-    0.0 = every result sits at the same position on this bank, so naming a
-    direction would not narrow anything."""
+    """Population variance of `sign * (1 + depth)` across the results that carry a position on this
+    bank. 0.0 = they all sit at the same position, so naming a direction would not narrow anything.
+    Kept for display; not the ranking key."""
+    kappa_sem: float
+    """The information gain of asking this axis question (R25, T-G4): κ_sem = Σ −p·log2 p over the
+    two direction buckets the question's options name (ruling A) — negative and positive when the
+    window straddles zero, otherwise the zero state and the side the window reaches. Only results
+    carrying a position on the bank are counted. The axis questions are ranked by it, and the top
+    one competes with the top anchor by κ_sem."""
     range_low: int
     range_high: int
     """Min/max signed position observed in the window, e.g. -2..+3."""
@@ -258,9 +264,10 @@ class RefinementGuidance:
     """
 
     unspecified_axes: list[AxisHint] = field(default_factory=list)
-    """Banks with no direction in the query, ranked by `spread` descending —
-    the first entry is the single most informative thing the caller could add.
-    Banks where the window is uniform are omitted: asking about them is noise."""
+    """Banks with no direction in the query, ranked by `kappa_sem` descending (T-G4) —
+    the first entry is the question whose answer most collapses the window's uncertainty.
+    Banks whose counted results all fall in one named bucket (κ = 0) are omitted: asking
+    about them gains nothing."""
     splitting_anchors: list[AnchorHint] = field(default_factory=list)
     """Anchors present on some but not all results, ranked by κ_sem — the
     information gain of the question (how evenly they split the window; T-G2).

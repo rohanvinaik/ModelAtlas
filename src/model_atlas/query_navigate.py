@@ -296,6 +296,24 @@ def kappa_sem(present_weight: float, total_weight: float) -> float:
     return -p * _math.log2(p) - (1.0 - p) * _math.log2(1.0 - p)
 
 
+def kappa_sem_buckets(weights: list[float]) -> float:
+    """Information gain of a multi-way split — Σ −p·log2 p over the bucket distribution (R25). The
+    binary `kappa_sem(present, total)` is the two-bucket case. Fewer than two non-empty buckets, or
+    total ≤ 0, carries no information → 0.0. An axis question passes the two buckets its options
+    name (see `_axis_hints`)."""
+    total = sum(w for w in weights if w > 0)
+    if total <= 0.0:
+        return 0.0
+    nonempty = [w for w in weights if w > 0]
+    if len(nonempty) < 2:
+        return 0.0
+    gain = 0.0
+    for w in nonempty:
+        p = w / total
+        gain -= p * _math.log2(p)
+    return gain
+
+
 COHERENCE_LIFT_STEP = 0.1
 COHERENCE_PENALTY_STEP = 0.1
 COHERENCE_FLOOR = 0.5
@@ -403,10 +421,6 @@ _AXIS_ANSWERS: dict[str, tuple[str, str]] = {
     "TRAINING": ("simpler (SFT)", "complex (RLHF, DPO)"),
 }
 
-# A bank whose window variance is below this is treated as uniform — naming a
-# direction on it would not narrow the result set, so it is not worth asking.
-_AXIS_SPREAD_FLOOR = 1e-9
-
 
 def _signed(pos: dict | None) -> float:
     """Signed position as a scalar: sign * (1 + depth). Absent bank → 0.0."""
@@ -445,34 +459,51 @@ def _axis_options(bank: str, lo: int, hi: int) -> list[RefinementOption]:
 def _axis_hints(
     results: list[NavigationResult], specified: set[str]
 ) -> list[AxisHint]:
-    """Rank unconstrained banks by how much they vary across the window.
+    """Rank unconstrained banks by the information gain of asking about their direction (R25).
 
-    High variance ⇒ the window straddles that axis ⇒ the caller naming a
-    direction would genuinely split these results. Zero variance ⇒ every
-    result agrees ⇒ asking would be noise, so the bank is dropped.
+    κ_sem over the two direction buckets the bank's question names (ruling A), matching
+    `_axis_options`: a window straddling zero splits negative from positive; one wholly at or above
+    zero splits the zero state from positive; one wholly at or below zero splits negative from the
+    zero state. Only results carrying a position on the bank are counted; a result with none is not
+    on the axis (ruling 2). A bank with κ = 0 — every counted result in one named bucket, so the
+    question gains nothing — is dropped (ruling B). A split that is even across its buckets ranks
+    above a lean, even when the lean has the larger variance.
     """
     hints: list[AxisHint] = []
     for bank in _ALL_BANKS:
         if bank in specified:
             continue
-        vals = [_signed(r.positions.get(bank)) for r in results]
-        if not vals:
+        # Present positions only (ruling 2): a result with no position on the bank is not on the axis.
+        signed_present = [_signed(r.positions[bank]) for r in results if r.positions.get(bank) is not None]
+        if not signed_present:
             continue
-        m = sum(vals) / len(vals)
-        var = sum((v - m) ** 2 for v in vals) / len(vals)
-        if var <= _AXIS_SPREAD_FLOOR:
+        neg = sum(1 for s in signed_present if s < 0)
+        zero = sum(1 for s in signed_present if s == 0)
+        pos = sum(1 for s in signed_present if s > 0)
+        lo, hi = int(min(signed_present)), int(max(signed_present))
+        # The two buckets the options name (ruling A), matching `_axis_options`:
+        if lo < 0 and hi > 0:
+            buckets = [float(neg), float(pos)]
+        elif lo >= 0:
+            buckets = [float(zero), float(pos)]
+        else:  # hi <= 0
+            buckets = [float(neg), float(zero)]
+        ksem = kappa_sem_buckets(buckets)
+        if ksem == 0.0:  # ruling B: no information to gain — drop
             continue
-        lo, hi = int(min(vals)), int(max(vals))
+        m = sum(signed_present) / len(signed_present)
+        var = sum((s - m) ** 2 for s in signed_present) / len(signed_present)  # spread: display only
         hints.append(AxisHint(
             bank=bank,
             spread=var,
+            kappa_sem=ksem,
             range_low=lo,
             range_high=hi,
-            distinct=len({int(v) for v in vals}),
+            distinct=len({int(s) for s in signed_present}),
             options=_axis_options(bank, lo, hi),
         ))
-    # spread desc, then bank name for deterministic ties
-    hints.sort(key=lambda h: (-h.spread, h.bank))
+    # κ_sem desc (the information gain of the question), then bank name for deterministic ties
+    hints.sort(key=lambda h: (-h.kappa_sem, h.bank))
     return hints
 
 
@@ -579,8 +610,11 @@ def _phrase_question(
     Ordering is deliberate, and it follows the pipeline: an unfiltered scope
     is reported first because no amount of ordering repairs a candidate set
     that was never narrowed; then a degraded ranking, because no axis answer
-    fixes THAT; then the widest unconstrained axis; then the sharpest
-    splitting anchor. Returns ('', '', []) when nothing would help.
+    fixes THAT. Then the discriminating question is the one with the greater
+    information gain (R25, T-G4): the top axis (`AxisHint.kappa_sem`, the κ over
+    the two buckets its options name) or the top anchor (the binary κ_sem of its
+    split), with the axis winning an exact tie.
+    Returns ('', '', []) when nothing would help.
     """
     if unfiltered:
         scope = f"all {corpus_total:,} models" if corpus_total else "the entire corpus"
@@ -613,8 +647,14 @@ def _phrase_question(
                 for h in anchors[:3]
             ],
         )
-    if axes:
-        a = axes[0]
+    best_axis = axes[0] if axes else None
+    best_anchor = anchors[0] if anchors else None
+    # The greater information gain surfaces; the axis wins an exact tie (T-G4).
+    if best_axis is not None and (
+        best_anchor is None
+        or best_axis.kappa_sem >= kappa_sem(float(best_anchor.present_in), float(best_anchor.out_of))
+    ):
+        a = best_axis
         return (
             "unconstrained_axis",
             render_question("unconstrained_axis", {
@@ -626,8 +666,8 @@ def _phrase_question(
             }),
             a.options,
         )
-    if anchors:
-        h = anchors[0]
+    if best_anchor is not None:
+        h = best_anchor
         return (
             "splitting_anchor",
             render_question("splitting_anchor", {

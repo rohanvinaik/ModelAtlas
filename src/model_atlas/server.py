@@ -537,6 +537,7 @@ def _refine_payload(g: RefinementGuidance) -> dict:
             {
                 "bank": a.bank,
                 "range": f"{a.range_low:+d}..{a.range_high:+d}",
+                "kappa_sem": round(a.kappa_sem, 3),
                 "spread": round(a.spread, 3),
                 "distinct": a.distinct,
                 "options": [

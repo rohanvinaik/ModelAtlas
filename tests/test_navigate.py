@@ -26,6 +26,7 @@ from model_atlas.query_navigate import (
     coherence_contribution,
     coherence_factor,
     kappa_sem,
+    kappa_sem_buckets,
     surprise,
     surprise_factor,
 )
@@ -501,6 +502,30 @@ class TestKappaSem:
         p = 0.3
         expected = -p * math.log2(p) - (1 - p) * math.log2(1 - p)
         assert kappa_sem(3.0, 10.0) == pytest.approx(expected)
+
+
+class TestKappaSemBuckets:
+    """The multi-way κ (R25): Σ −p·log2 p over the bucket distribution. The binary `kappa_sem` is
+    its two-bucket case."""
+
+    def test_even_two_way_split_is_one_bit(self):
+        assert kappa_sem_buckets([5.0, 5.0]) == pytest.approx(1.0)
+
+    def test_even_three_way_split_is_log2_three(self):
+        assert kappa_sem_buckets([1.0, 1.0, 1.0]) == pytest.approx(math.log2(3))
+
+    def test_single_bucket_carries_no_information(self):
+        assert kappa_sem_buckets([7.0]) == 0.0
+
+    def test_empty_is_zero(self):
+        assert kappa_sem_buckets([]) == 0.0
+
+    def test_all_empty_buckets_are_zero(self):
+        assert kappa_sem_buckets([0.0, 0.0]) == 0.0
+
+    @pytest.mark.parametrize(("c", "n"), [(0.0, 10.0), (3.0, 10.0), (5.0, 10.0), (10.0, 10.0)])
+    def test_binary_case_is_kappa_sem(self, c, n):
+        assert kappa_sem_buckets([c, n - c]) == pytest.approx(kappa_sem(c, n))
 
 
 class TestAnchorHintsChooseByGain:

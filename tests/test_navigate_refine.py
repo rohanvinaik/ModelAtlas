@@ -7,6 +7,8 @@ arguments the caller already sent. Nothing here may guess.
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from model_atlas.query_navigate import (
@@ -78,14 +80,37 @@ def test_uniform_axis_is_dropped():
     assert _axis_hints(results, specified=set()) == []
 
 
-def test_axes_ranked_by_spread():
+def test_axes_ranked_by_kappa_sem():
+    """κ_sem orders the axes (T-G4). EFFICIENCY splits evenly across the negative and positive
+    buckets it names (one bit); QUALITY leans to the zero state, three results there and one
+    positive (H(1/4), about 0.81 bits). Both survive, and EFFICIENCY ranks first."""
     results = [
-        _r("a", {"EFFICIENCY": (-1, 2), "QUALITY": (1, 0)}),
-        _r("b", {"EFFICIENCY": (1, 3), "QUALITY": (1, 1)}),
+        _r("a", {"EFFICIENCY": (-1, 2), "QUALITY": (0, 0)}),
+        _r("b", {"EFFICIENCY": (-1, 0), "QUALITY": (0, 0)}),
+        _r("c", {"EFFICIENCY": (1, 0), "QUALITY": (0, 0)}),
+        _r("d", {"EFFICIENCY": (1, 3), "QUALITY": (1, 2)}),
     ]
     hints = _axis_hints(results, specified=set())
-    assert hints[0].bank == "EFFICIENCY"  # wider spread ranks first
-    assert hints[0].spread > hints[1].spread
+    assert [h.bank for h in hints] == ["EFFICIENCY", "QUALITY"]
+    assert hints[0].kappa_sem == pytest.approx(1.0)
+    assert hints[1].kappa_sem == pytest.approx(-0.25 * math.log2(0.25) - 0.75 * math.log2(0.75))
+
+
+def test_an_even_split_outranks_a_lean_with_larger_variance():
+    """κ_sem, not spread (T-G4): DOMAIN has the larger variance but leans one way (three at
+    zero, one positive: H(1/4), about 0.81 bits); EFFICIENCY splits evenly across the
+    directions (one bit), so it ranks first."""
+    results = [
+        _r("a", {"EFFICIENCY": (-1, 0), "DOMAIN": (0, 0)}),
+        _r("b", {"EFFICIENCY": (-1, 0), "DOMAIN": (0, 0)}),
+        _r("c", {"EFFICIENCY": (1, 0), "DOMAIN": (0, 0)}),
+        _r("d", {"EFFICIENCY": (1, 0), "DOMAIN": (1, 2)}),
+    ]
+    hints = _axis_hints(results, specified=set())
+    assert [h.bank for h in hints] == ["EFFICIENCY", "DOMAIN"]
+    assert hints[0].kappa_sem == pytest.approx(1.0)
+    assert hints[1].kappa_sem == pytest.approx(-0.25 * math.log2(0.25) - 0.75 * math.log2(0.75))
+    assert hints[1].spread > hints[0].spread  # by spread alone, DOMAIN would have come first
 
 
 def test_axis_option_applies_to_the_right_query_field():
@@ -107,6 +132,55 @@ def test_options_split_a_wholly_negative_window():
     h = _axis_hints(results, specified=set())[0]
     assert h.range_low == -3 and h.range_high == 0
     assert [o.apply["quality"] for o in h.options] == [-1, 0]
+
+
+def test_all_nonnegative_window_still_offers_its_axis():
+    """Ruling A: a window at or above zero is split by the zero state against the positive side.
+    Three results at the zero state and one at +3 give κ = H(1/4), about 0.81 bits, over [zero, pos]."""
+    results = [
+        _r("a", {"DOMAIN": (0, 0)}),
+        _r("b", {"DOMAIN": (0, 0)}),
+        _r("c", {"DOMAIN": (0, 0)}),
+        _r("d", {"DOMAIN": (1, 2)}),
+    ]
+    hints = _axis_hints(results, specified=set())
+    assert [h.bank for h in hints] == ["DOMAIN"]
+    assert hints[0].kappa_sem == pytest.approx(-0.25 * math.log2(0.25) - 0.75 * math.log2(0.75))
+    assert [o.apply for o in hints[0].options] == [{"domain": 0}, {"domain": 1}]
+
+
+def test_bank_whose_counted_results_sit_in_one_bucket_is_not_offered():
+    """Ruling B: DOMAIN is all positive, so its counted results all sit in one named bucket
+    ([zero=0, pos=2]). The question gains nothing, so the bank is not offered."""
+    results = [
+        _r("a", {"DOMAIN": (1, 1), "EFFICIENCY": (-1, 1)}),
+        _r("b", {"DOMAIN": (1, 2), "EFFICIENCY": (1, 2)}),
+    ]
+    hints = _axis_hints(results, specified=set())
+    assert [h.bank for h in hints] == ["EFFICIENCY"]
+
+
+def test_bank_absent_on_every_result_is_not_offered():
+    """Ruling 2: no result carries a position on DOMAIN, so none is on that axis and there is
+    nothing to ask about it."""
+    results = [
+        _r("a", {"EFFICIENCY": (-1, 1)}),
+        _r("b", {"EFFICIENCY": (1, 2)}),
+    ]
+    hints = _axis_hints(results, specified=set())
+    assert [h.bank for h in hints] == ["EFFICIENCY"]
+
+
+def test_absent_results_are_not_counted_as_zero():
+    """Ruling 2: a result with no position on the bank is not a zero-state count. DOMAIN is
+    positive on both results that carry it and absent on the third, so all counted results sit in
+    one bucket and the bank is dropped. Counting the absent result as zero would give it κ > 0."""
+    results = [
+        _r("a", {"DOMAIN": (1, 1)}),
+        _r("b", {"DOMAIN": (1, 2)}),
+        _r("c", {"EFFICIENCY": (1, 0)}),
+    ]
+    assert _axis_hints(results, specified=set()) == []
 
 
 # ─── Anchor hints ─────────────────────────────────────────────────
@@ -145,7 +219,7 @@ def test_no_prefer_anchors_flags_degraded_ranking():
     assert g.question_id == "ranking_degraded"
 
 
-def test_prefer_anchors_present_asks_about_widest_axis():
+def test_prefer_anchors_present_asks_about_top_axis():
     results = [_r("a", {"EFFICIENCY": (-1, 1)}), _r("b", {"EFFICIENCY": (1, 2)})]
     q = StructuredQuery(require_anchors=["code-generation"], prefer_anchors=["chat"])
     g = build_refinement_guidance(results, q, idf={})
@@ -153,6 +227,57 @@ def test_prefer_anchors_present_asks_about_widest_axis():
     assert g.question_id == "unconstrained_axis"
     assert g.unspecified_axes[0].bank == "EFFICIENCY"
     assert g.options[0].apply == {"efficiency": -1}
+
+
+def test_top_anchor_above_top_axis_surfaces_the_anchor():
+    """κ chooses the question (T-G4). 'chat' covers two of four (κ = 1 bit); the top axis, DOMAIN,
+    splits three to one (κ = H(1/4), about 0.81 bits). The anchor's gain is greater, so it surfaces."""
+    results = [
+        _r("a", {"DOMAIN": (0, 0)}, ["chat"]),
+        _r("b", {"DOMAIN": (0, 0)}, ["chat"]),
+        _r("c", {"DOMAIN": (0, 0)}),
+        _r("d", {"DOMAIN": (1, 2)}),
+    ]
+    q = StructuredQuery(require_anchors=["code-generation"], prefer_anchors=["x"])
+    g = build_refinement_guidance(results, q, idf={"chat": 2.0})
+    assert g.unspecified_axes[0].bank == "DOMAIN"
+    assert g.question_id == "splitting_anchor"
+    assert g.options[0].apply == {"require_anchors": ["chat"]}
+
+
+def test_exact_tie_surfaces_the_axis():
+    """An exact tie goes to the axis (T-G4). EFFICIENCY splits two to two across negative and
+    positive (κ = 1 bit exactly), and 'chat' covers two of four (κ = 1 bit exactly)."""
+    results = [
+        _r("a", {"EFFICIENCY": (-1, 0)}, ["chat"]),
+        _r("b", {"EFFICIENCY": (-1, 0)}, ["chat"]),
+        _r("c", {"EFFICIENCY": (1, 0)}),
+        _r("d", {"EFFICIENCY": (1, 0)}),
+    ]
+    q = StructuredQuery(require_anchors=["code-generation"], prefer_anchors=["x"])
+    g = build_refinement_guidance(results, q, idf={"chat": 2.0})
+    assert g.unspecified_axes[0].kappa_sem == pytest.approx(1.0)
+    assert g.question_id == "unconstrained_axis"
+    assert [o.apply for o in g.options] == [{"efficiency": -1}, {"efficiency": 1}]
+
+
+def test_pre_cases_win_over_a_high_kappa_axis_and_anchor():
+    """The scope and ordering pre-cases come first (T-G4). This window has a top axis and a top
+    anchor both at one bit, and the question is still the unfiltered-scope one, or the
+    degraded-ranking one when the scope is narrowed."""
+    results = [
+        _r("a", {"EFFICIENCY": (-1, 0)}, ["chat"]),
+        _r("b", {"EFFICIENCY": (-1, 0)}, ["chat"]),
+        _r("c", {"EFFICIENCY": (1, 0)}),
+        _r("d", {"EFFICIENCY": (1, 0)}),
+    ]
+    idf = {"chat": 2.0}
+    unfiltered = build_refinement_guidance(results, StructuredQuery(), idf=idf)
+    assert unfiltered.question_id == "unconstrained_query"
+    degraded = build_refinement_guidance(
+        results, StructuredQuery(require_anchors=["code-generation"]), idf=idf
+    )
+    assert degraded.question_id == "ranking_degraded"
 
 
 def test_empty_results_yield_no_guidance():
