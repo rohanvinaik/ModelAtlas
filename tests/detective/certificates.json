@@ -246,6 +246,26 @@
     "refusal": "",
     "standing": "complete"
   },
+  "src/model_atlas/quality.py::quality_depth_layer": {
+    "cut_reasons": [],
+    "function_digest": "25fb5fa6315c4cff",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
+  "src/model_atlas/quality.py::quality_position_codes": {
+    "cut_reasons": [],
+    "function_digest": "879c70d6a2a16a63",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/significance.py::significance_band": {
     "cut_reasons": [],
     "function_digest": "4ed0505aca517402",
