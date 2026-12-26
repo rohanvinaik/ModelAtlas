@@ -89,6 +89,17 @@ def test_batch_get_anchor_sets_over_the_cap(big_conn):
     assert out[ids[-1]] == {"chat"}
 
 
+def test_batch_get_warranted_anchor_sets_over_the_cap(big_conn):
+    """Every model over the cap carries a trusted anchor row (T-A3), so the warranted reader
+    admits all of them: the chunked IN-set has to round-trip the whole corpus."""
+    conn, ids = big_conn
+    conn.execute("UPDATE model_anchors SET reader_version = 'card_reader:1'")
+    out = db.batch_get_warranted_anchor_sets(conn, ids)
+    assert len(out) == OVER_CAP
+    assert set(out) == set(ids)
+    assert out[ids[-1]] == {"chat"}
+
+
 def test_anchor_counts_sum_correctly_across_chunks(big_conn):
     """The aggregating path: per-chunk COUNT(DISTINCT model_id) summed must
     equal what one unchunked GROUP BY would have returned."""

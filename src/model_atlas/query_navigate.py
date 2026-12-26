@@ -357,6 +357,13 @@ def _nav_seed_similarity(
     return sum(idf.get(a, 0.0) for a in shared) / idf_union
 
 
+def surprise(warranted_anchors: set[str], idf: dict[str, float]) -> float:
+    """−log P of a model's warranted anchors under the corpus path law (SIGNIFICANCE_WEIGHTING §1).
+    `idf(a) = log(N/df) = −log P(a)`, so under anchor-independence the surprise is the sum. Over
+    WARRANTED anchors only (T-A3); 0.0 for a model with none (missing evidence is not a 'no')."""
+    return float(sum(idf.get(a, 0.0) for a in warranted_anchors))
+
+
 def _mark_tie_clusters(
     results: list[NavigationResult],
     epsilon: float = 0.05,
@@ -1092,6 +1099,7 @@ def navigate(
     # Step 2: Batch-fetch positions, anchors, authors
     all_positions = db.batch_get_positions(conn, candidate_ids)
     all_anchors = db.batch_get_anchor_sets(conn, candidate_ids)
+    warranted_anchors = db.batch_get_warranted_anchor_sets(conn, candidate_ids)
     seed_anchors = (
         db.get_anchor_set(conn, query.similar_to) if query.similar_to else set()
     )
@@ -1223,6 +1231,7 @@ def navigate(
                 bank_alignment=bank_alignment,
                 anchor_relevance=anchor_relevance,
                 seed_similarity=seed_similarity,
+                surprise=surprise(warranted_anchors.get(mid, set()), idf),
                 coherence=coherence,
                 pagerank_boost=pagerank_boost_alone,
                 soft_combined=soft_combined,

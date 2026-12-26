@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from model_atlas import db
 from model_atlas.query import (
     NavigationResult,
@@ -10,6 +12,7 @@ from model_atlas.query import (
     invalidate_idf_cache,
     navigate,
 )
+from model_atlas.query_navigate import surprise
 
 # ---------------------------------------------------------------------------
 # Unit tests for _bank_score_single
@@ -345,3 +348,104 @@ class TestBatchPerformance:
         """Empty model list returns empty dicts."""
         assert db.batch_get_positions(populated_conn, []) == {}
         assert db.batch_get_anchor_sets(populated_conn, []) == {}
+
+
+# ---------------------------------------------------------------------------
+# T-G1: surprise as its own named factor (SIGNIFICANCE_WEIGHTING §1)
+# ---------------------------------------------------------------------------
+
+
+def _stamp_trusted(conn, model_id: str, label: str) -> None:
+    """Re-link one existing anchor on one model as trusted (reader_version non-NULL)."""
+    aid = db.get_or_create_anchor(conn, label, "CAPABILITY")
+    db.link_anchor(conn, model_id, aid, reader_version="card_reader:1")
+
+
+class TestSurpriseFunction:
+    def test_rare_anchor_set_outscores_common_anchor_set(self):
+        idf = {"rare-anchor": 4.0, "common-anchor": 0.5}
+        assert surprise({"rare-anchor"}, idf) > surprise({"common-anchor"}, idf)
+
+    def test_surprise_is_the_sum_of_idf(self):
+        idf = {"a": 4.0, "b": 0.5}
+        assert surprise({"a", "b"}, idf) == pytest.approx(4.5)
+
+    def test_empty_set_is_zero_float(self):
+        """No warranted anchors: 0.0, neutral rather than a penalty."""
+        result = surprise(set(), {"a": 4.0})
+        assert result == 0.0
+        assert isinstance(result, float)
+
+    def test_anchor_absent_from_idf_contributes_zero(self):
+        assert surprise({"unknown"}, {}) == 0.0
+        assert surprise({"known", "unknown"}, {"known": 2.0}) == pytest.approx(2.0)
+
+
+class TestWarrantedAnchorSets:
+    def test_trusted_row_returned_legacy_row_excluded(self, conn):
+        db.insert_model(conn, "org/trusted", author="org")
+        db.insert_model(conn, "org/legacy", author="org")
+        trusted_aid = db.get_or_create_anchor(conn, "trusted-label", "CAPABILITY")
+        legacy_aid = db.get_or_create_anchor(conn, "legacy-label", "CAPABILITY")
+        db.link_anchor(conn, "org/trusted", trusted_aid, reader_version="card_reader:1")
+        db.link_anchor(conn, "org/legacy", legacy_aid)
+        out = db.batch_get_warranted_anchor_sets(conn, ["org/trusted", "org/legacy"])
+        assert out == {"org/trusted": {"trusted-label"}}
+
+    def test_mixed_model_keeps_only_trusted_labels(self, conn):
+        db.insert_model(conn, "org/mixed", author="org")
+        trusted_aid = db.get_or_create_anchor(conn, "trusted-label", "CAPABILITY")
+        legacy_aid = db.get_or_create_anchor(conn, "legacy-label", "CAPABILITY")
+        db.link_anchor(conn, "org/mixed", trusted_aid, reader_version="card_reader:1")
+        db.link_anchor(conn, "org/mixed", legacy_aid)
+        out = db.batch_get_warranted_anchor_sets(conn, ["org/mixed"])
+        assert out == {"org/mixed": {"trusted-label"}}
+
+    def test_no_models_gives_empty_dict(self, conn):
+        assert db.batch_get_warranted_anchor_sets(conn, []) == {}
+
+    def test_unknown_model_gives_empty_dict(self, conn):
+        assert db.batch_get_warranted_anchor_sets(conn, ["no/such-model"]) == {}
+
+
+class TestNavigateSurprise:
+    def setup_method(self):
+        invalidate_idf_cache()
+
+    def test_every_result_carries_a_float_surprise(self, populated_conn):
+        results = navigate(populated_conn, StructuredQuery())
+        assert results
+        assert all(isinstance(r.surprise, float) for r in results)
+
+    def test_all_legacy_corpus_has_zero_surprise(self, populated_conn):
+        """populated_conn links every anchor with reader_version NULL: no warranted anchors."""
+        results = navigate(populated_conn, StructuredQuery())
+        assert results
+        assert all(r.surprise == 0.0 for r in results)
+
+    def test_trusted_anchor_gives_positive_surprise_apart_from_anchor_relevance(
+        self, populated_conn
+    ):
+        _stamp_trusted(populated_conn, "Qwen/Qwen2.5-Coder-1.5B", "code-generation")
+        idf = db.compute_anchor_idf(populated_conn)
+        results = navigate(populated_conn, StructuredQuery())
+        qwen = next(r for r in results if r.model_id == "Qwen/Qwen2.5-Coder-1.5B")
+        assert qwen.surprise == pytest.approx(idf["code-generation"])
+        assert qwen.surprise > 0
+        assert qwen.anchor_relevance == 1.0  # no anchor constraints: relevance is neutral
+        for r in results:
+            if r.model_id != "Qwen/Qwen2.5-Coder-1.5B":
+                assert r.surprise == 0.0
+
+    def test_score_is_unchanged_surprise_not_folded_in(self, populated_conn):
+        """With no context or vibe target, the score is the product of the stored factors.
+        If surprise were folded in, Qwen's score would no longer equal that product."""
+        _stamp_trusted(populated_conn, "Qwen/Qwen2.5-Coder-1.5B", "code-generation")
+        results = navigate(populated_conn, StructuredQuery())
+        assert any(r.surprise > 0 for r in results)
+        for r in results:
+            expected = (
+                r.bank_alignment * r.anchor_relevance * r.seed_similarity
+                * r.coherence * r.soft_combined
+            )
+            assert r.score == pytest.approx(expected)

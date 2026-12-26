@@ -167,6 +167,11 @@ class NavigationResult:
     bank_alignment: float = 0.0
     anchor_relevance: float = 0.0
     seed_similarity: float = 0.0
+    surprise: float = 0.0
+    """−log P of this model's WARRANTED anchors under the corpus path law (Σ idf over admitted
+    anchors) — SIGNIFICANCE_WEIGHTING §1 (T-G1). Its own factor: it RANKS (higher = rarer), separate
+    from `anchor_relevance`. 0.0 when the model has no warranted anchors (missing evidence, not a no).
+    Stored here; folded into the score as a bounded factor only at T-G3."""
     coherence: float = 1.0
     """Multiplicative coherence factor. 1.0 = no known internal contradictions;
     0.5 = half of proposed anchors were rejected/demoted by the certifier.

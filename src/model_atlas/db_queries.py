@@ -263,6 +263,26 @@ def batch_get_anchor_sets(
     return result
 
 
+def batch_get_warranted_anchor_sets(
+    conn: sqlite3.Connection, model_ids: list[str]
+) -> dict[str, set[str]]:
+    """Like `batch_get_anchor_sets`, but only anchors whose row `is_trusted` (T-A3): a legacy
+    (reader_version NULL) anchor is not admitted evidence. Returns {model_id: {label, ...}}."""
+    if not model_ids:
+        return {}
+    result: dict[str, set[str]] = {}
+    for chunk in chunked(model_ids):
+        sql = (
+            "SELECT ma.model_id, a.label, ma.reader_version "
+            "FROM model_anchors ma JOIN anchors a ON ma.anchor_id = a.anchor_id "
+            "WHERE ma.model_id IN (%s)" % _in_clause(len(chunk))
+        )
+        for r in conn.execute(sql, chunk).fetchall():
+            if is_trusted(r["reader_version"]):
+                result.setdefault(r["model_id"], set()).add(r["label"])
+    return result
+
+
 def network_stats(conn: sqlite3.Connection) -> dict:
     """Get summary statistics about the network."""
     model_count = conn.execute("SELECT COUNT(*) FROM models").fetchone()[0]
