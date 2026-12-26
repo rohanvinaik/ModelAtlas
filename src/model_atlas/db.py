@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS model_positions (
     evidence    TEXT DEFAULT '',
     status      TEXT DEFAULT 'known',
     resolution  TEXT DEFAULT 'resolved',
+    reader_version TEXT,
     PRIMARY KEY (model_id, bank)
 );
 
@@ -236,6 +237,10 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         conn.execute("SELECT resolution FROM model_positions LIMIT 1")
     except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
         conn.execute("ALTER TABLE model_positions ADD COLUMN resolution TEXT DEFAULT 'resolved'")
+    try:
+        conn.execute("SELECT reader_version FROM model_positions LIMIT 1")
+    except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
+        conn.execute("ALTER TABLE model_positions ADD COLUMN reader_version TEXT")
     # model_links / model_anchors standing columns. `warrant` and `reader_version`
     # have no default, so legacy rows read NULL.
     try:

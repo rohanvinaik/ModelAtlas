@@ -250,3 +250,13 @@ def network_stats(conn: sqlite3.Connection) -> dict:
         "models_per_bank": bank_counts,
         "models_per_source": source_counts,
     }
+
+
+def is_trusted(reader_version: str | None) -> bool:
+    """Whether a position/link/anchor row is trusted as evidence on the new path.
+
+    A row stamped by the new reader (non-NULL `reader_version`) is trusted; a legacy row
+    (NULL) is NOT — its standing came from the old guesswork and must be re-read before it
+    counts as evidence (T-A3). The standing-blind search is unaffected until migrated.
+    """
+    return reader_version is not None
