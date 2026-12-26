@@ -219,24 +219,29 @@ def _estimate_params_billions(
     model_id: str,
     tags: list[str],
     safetensors_info: dict | None,
-) -> float | None:
-    """Estimate parameter count in billions from safetensors or model name."""
+) -> tuple[float, str] | None:
+    """Estimate parameter count in billions, and the basis it came from.
+
+    Returns `(value, "safetensors")` when the count came from `safetensors_info`,
+    `(value, "name_parse")` when it was parsed from `model_id` or a tag, and None
+    when no size is found.
+    """
     # 1. Safetensors metadata (most accurate)
     if safetensors_info:
         params = safetensors_info.get("parameters")
         if isinstance(params, dict):
-            return sum(params.values()) / 1e9
+            return sum(params.values()) / 1e9, "safetensors"
         if isinstance(params, (int, float)):
-            return params / 1e9
+            return params / 1e9, "safetensors"
         total = safetensors_info.get("total")
         if isinstance(total, (int, float)):
-            return total / 2 / 1e9  # ~2 bytes per param (float16)
+            return total / 2 / 1e9, "safetensors"  # ~2 bytes per param (float16)
 
     # 2. Parse from model name (7B, 1.5B, 70b, 0.5b)
     for text in [model_id, *tags]:
         val = _parse_param_from_text(text)
         if val is not None:
-            return val
+            return val, "name_parse"
     return None
 
 
@@ -334,11 +339,21 @@ def _extract_architecture(
         sign, depth, nodes = _PIPELINE_TAG_ARCH_MAP[pipeline_tag]
         return BankPosition(sign=sign, depth=depth, nodes=list(nodes))
 
-    return BankPosition(sign=0, depth=0, nodes=["unknown"])
+    # No basis for an architecture: leave the position ABSENT rather than write
+    # a default as a fact. See BankPosition.known.
+    return BankPosition(confidence=0.0, evidence="architecture=unknown")
 
 
-def _extract_efficiency(param_b: float | None) -> tuple[BankPosition, list[str]]:
-    """Map parameter count to EFFICIENCY bank position and size anchors."""
+def _extract_efficiency(
+    param_b: float | None,
+    status: Status = Status.KNOWN,
+) -> tuple[BankPosition, list[str]]:
+    """Map parameter count to EFFICIENCY bank position and size anchors.
+
+    `status` is the standing of the size: KNOWN for a count from safetensors,
+    INTERPOLATED for one parsed from a name. It is carried on the positioned
+    return only; an absent position keeps the default.
+    """
     anchors: list[str] = []
     if param_b is None:
         # No size fact — leave the bank UNPOSITIONED rather than asserting the
@@ -356,6 +371,7 @@ def _extract_efficiency(param_b: float | None) -> tuple[BankPosition, list[str]]
                 sign=sign,
                 depth=depth,
                 evidence=f"parameter_count_b={param_b:g}",
+                status=status,
             ), anchors
     # A count we could not place on the bank is still a position we do not
     # know, even though we know the number.
@@ -672,8 +688,10 @@ def extract(inp: ModelInput) -> DeterministicResult:
     cfg_anchors = _config_anchors(cfg)
 
     # Efficiency
-    param_b = _estimate_params_billions(inp.model_id, inp.tags, inp.safetensors_info)
-    efficiency, eff_anchors = _extract_efficiency(param_b)
+    est = _estimate_params_billions(inp.model_id, inp.tags, inp.safetensors_info)
+    param_b = est[0] if est is not None else None
+    eff_status = Status.KNOWN if (est is None or est[1] == "safetensors") else Status.INTERPOLATED
+    efficiency, eff_anchors = _extract_efficiency(param_b, status=eff_status)
 
     # Quality
     quality, qual_anchors = _extract_quality(inp.likes, inp.downloads, inp.created_at)

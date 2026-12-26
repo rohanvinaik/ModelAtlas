@@ -66,20 +66,23 @@ class TestExtractArchitecture:
         pos = _extract_architecture(None, pipeline_tag="text2text-generation")
         assert pos.nodes == ["encoder-decoder"]
 
-    def test_no_config_no_pipeline_returns_unknown(self):
-        """No config, no pipeline_tag → unknown (not decoder-only)."""
+    def test_no_config_no_pipeline_is_absent(self):
+        """No config, no pipeline_tag → ABSENT, not a written ['unknown'] default (T-A2b)."""
         pos = _extract_architecture(None)
-        assert pos.nodes == ["unknown"]
+        assert pos.known is False
+        assert pos.nodes == []
 
-    def test_empty_config_returns_unknown(self):
-        """Empty config dict → unknown."""
+    def test_empty_config_is_absent(self):
+        """Empty config dict → ABSENT (T-A2b)."""
         pos = _extract_architecture({})
-        assert pos.nodes == ["unknown"]
+        assert pos.known is False
+        assert pos.nodes == []
 
-    def test_config_none_returns_unknown(self):
-        """config=None → unknown."""
+    def test_config_none_is_absent(self):
+        """config=None, no pipeline_tag → ABSENT (T-A2b)."""
         pos = _extract_architecture(None, pipeline_tag="", library_name="")
-        assert pos.nodes == ["unknown"]
+        assert pos.known is False
+        assert pos.nodes == []
 
     def test_config_takes_priority_over_pipeline_tag(self):
         """Config architectures take priority over pipeline_tag."""
@@ -116,10 +119,10 @@ class TestExtractIntegration:
         arch_labels = [a.label for a in result.anchors if a.bank == "ARCHITECTURE"]
         assert "encoder-only" in arch_labels
 
-    def test_extract_no_config_no_pipeline_gives_unknown(self):
-        """Full extract() with nothing → unknown architecture."""
+    def test_extract_no_config_no_pipeline_is_absent(self):
+        """Full extract() with nothing → ABSENT architecture, no anchor emitted (T-A2b)."""
         inp = ModelInput(model_id="test/bare-model")
         result = extract(inp)
         arch_labels = [a.label for a in result.anchors if a.bank == "ARCHITECTURE"]
-        assert "unknown" in arch_labels
-        assert "decoder-only" not in arch_labels
+        assert arch_labels == []
+        assert result.architecture.known is False

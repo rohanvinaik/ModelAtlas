@@ -17,7 +17,15 @@ cost something; it should not masquerade as a match.
 
 from __future__ import annotations
 
-from model_atlas.extraction.deterministic import BankPosition, _extract_efficiency
+from model_atlas.extraction.deterministic import (
+    BankPosition,
+    ModelInput,
+    _estimate_params_billions,
+    _extract_architecture,
+    _extract_efficiency,
+    extract,
+)
+from model_atlas.standing import Status
 
 
 def test_a_known_size_is_positioned():
@@ -70,3 +78,89 @@ def test_unknown_positions_are_skipped_by_the_write_path():
     src = inspect.getsource(pipeline)
     assert "if not pos.known:" in src
     assert "continue" in src
+
+
+# --- A2b: an estimate is INTERPOLATED; a no-basis architecture is ABSENT ---
+
+
+def test_a_name_parsed_size_reports_the_name_parse_basis():
+    """A size read from the model ID is an estimate, and the basis says so."""
+    assert _estimate_params_billions("meta/Llama-7B", [], None) == (7.0, "name_parse")
+
+
+def test_a_safetensors_size_reports_the_safetensors_basis():
+    result = _estimate_params_billions("x/y", [], {"total": 14_000_000_000})
+    assert result is not None
+    assert result[1] == "safetensors"
+
+
+def test_no_size_in_the_name_or_safetensors_is_none():
+    assert _estimate_params_billions("x/y", [], None) is None
+
+
+def test_a_name_parsed_size_is_interpolated():
+    pos, _ = _extract_efficiency(7.0, Status.INTERPOLATED)
+    assert pos.status is Status.INTERPOLATED
+    assert pos.known is True
+
+
+def test_a_safetensors_size_is_known():
+    pos, _ = _extract_efficiency(7.0, Status.KNOWN)
+    assert pos.status is Status.KNOWN
+
+
+def test_a_size_passed_without_a_status_is_known():
+    pos, _ = _extract_efficiency(7.0)
+    assert pos.status is Status.KNOWN
+
+
+def test_the_no_basis_architecture_is_absent_with_no_nodes():
+    """The old default wrote ['unknown'] as a KNOWN fact; now it is absent."""
+    pos = _extract_architecture(None, "", "")
+    assert pos.known is False
+    assert pos.nodes == []
+
+
+def test_a_config_architecture_stays_known():
+    pos = _extract_architecture({"architectures": ["LlamaForCausalLM"]})
+    assert pos.known is True
+    assert pos.status is Status.KNOWN
+    assert pos.nodes == ["decoder-only"]
+
+
+def test_a_pipeline_tag_architecture_stays_known():
+    pos = _extract_architecture(None, "object-detection", "")
+    assert pos.known is True
+    assert pos.status is Status.KNOWN
+    assert (pos.sign, pos.depth) == (1, 1)
+
+
+def test_extract_names_a_name_parsed_size_interpolated():
+    result = extract(ModelInput(model_id="meta/Llama-7B"))
+    assert result.efficiency.status is Status.INTERPOLATED
+    assert result.efficiency.known is True
+    assert "7B-class" in [a.label for a in result.anchors if a.bank == "EFFICIENCY"]
+
+
+def test_extract_keeps_a_safetensors_size_known():
+    result = extract(ModelInput(model_id="x/y", safetensors_info={"total": 14_000_000_000}))
+    assert result.efficiency.status is Status.KNOWN
+    assert result.efficiency.known is True
+
+
+def test_extract_with_no_size_leaves_efficiency_absent():
+    result = extract(ModelInput(model_id="x/y"))
+    assert result.efficiency.known is False
+
+
+def test_extract_with_no_basis_architecture_emits_no_unknown_anchor():
+    result = extract(ModelInput(model_id="test/bare-model"))
+    assert result.architecture.known is False
+    assert [a for a in result.anchors if a.bank == "ARCHITECTURE"] == []
+
+
+def test_extract_keeps_a_pipeline_tag_architecture_known():
+    result = extract(ModelInput(model_id="test/fill-mask-model", pipeline_tag="fill-mask"))
+    assert result.architecture.known is True
+    assert result.architecture.status is Status.KNOWN
+    assert result.architecture.nodes == ["encoder-only"]

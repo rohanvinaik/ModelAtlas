@@ -127,11 +127,11 @@ Three tiers of increasing complexity extract structure from raw model data.
 Pure arithmetic on structured API fields. No ambiguity.
 
 - `parameter_count` → EFFICIENCY sign and depth (log-scale bucketing: <0.5B=−3, 0.5-1.5B=−2, 1.5-5B=−1, 5-10B=0, 10-20B=+1, 20-50B=+2, 50-100B=+3, 100B+=+4)
-- `architecture_type` from config.json → ARCHITECTURE position (three-tier fallback: config `architectures` → config `model_type` → `pipeline_tag` heuristic → `unknown`)
+- `architecture_type` from config.json → ARCHITECTURE position (three-tier fallback: config `architectures` → config `model_type` → `pipeline_tag` heuristic → ABSENT when none has a basis)
 - `downloads`, `likes`, `created_at` → QUALITY position (velocity-aware: high recent downloads on a new model = trending)
 - `license`, `sha`, `context_length` → overflow metadata
 
-Models with no config, no recognized `model_type`, and no informative `pipeline_tag` receive architecture `["unknown"]` rather than a false `decoder-only` default. The zero state "transformer decoder" still applies to models whose config confirms decoder-only architecture.
+Models with no config, no recognized `model_type`, and no informative `pipeline_tag` receive **no ARCHITECTURE position at all** (absent, `confidence=0.0`, no anchor) rather than a written `["unknown"]` or a false `decoder-only` default — a no-basis default is a guess, and absence is not the zero state (T-A2b). The zero state "transformer decoder" still applies only to models whose config confirms decoder-only architecture.
 
 **Input:** `ModelInput` dataclass (model_id, author, tags, pipeline_tag, parameter_count, config, etc.)
 **Output:** `DeterministicResult` with `BankPosition` objects and metadata key-value pairs.
