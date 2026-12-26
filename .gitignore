@@ -40,3 +40,6 @@ _site/
 
 # Large generated data artifact (not backed up in Git)
 data/patches.jsonl
+
+# Internal design docs — kept local, never published (scrubbed from history 2026-12-26)
+docs/internal/
