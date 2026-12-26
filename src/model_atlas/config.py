@@ -44,7 +44,7 @@ LINK_WEIGHTS: dict[str, float] = {
 }
 
 # Navigate (structured scoring) constants
-NAVIGATE_MISSING_BANK_PENALTY = 0.3  # Score for a bank when model has no position
+NAVIGATE_MISSING_BANK_PENALTY = 0.3  # Absent-bank penalty, applied only where the candidate set has evidence for that bank (T-G3a); absence in a bank no candidate has is neutral
 NAVIGATE_AVOID_DECAY = 0.5  # Each avoided anchor multiplies score by this
 
 # Ingest daemon settings

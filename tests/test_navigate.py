@@ -7,6 +7,7 @@ import math
 import pytest
 
 from model_atlas import db
+from model_atlas.config import NAVIGATE_MISSING_BANK_PENALTY
 from model_atlas.query import (
     NavigationResult,
     StructuredQuery,
@@ -14,7 +15,14 @@ from model_atlas.query import (
     invalidate_idf_cache,
     navigate,
 )
-from model_atlas.query_navigate import _anchor_hints, kappa_sem, surprise
+from model_atlas.query_navigate import (
+    _anchor_hints,
+    _nav_bank_alignment,
+    _nav_bank_alignment_weighted,
+    bank_score_case,
+    kappa_sem,
+    surprise,
+)
 
 # ---------------------------------------------------------------------------
 # Unit tests for _bank_score_single
@@ -24,35 +32,35 @@ from model_atlas.query_navigate import _anchor_hints, kappa_sem, surprise
 class TestBankScoreSingle:
     def test_direction_zero_at_origin(self):
         """Wanting zero, model at zero → perfect score."""
-        assert _bank_score_single(0, 0) == 1.0
+        assert _bank_score_single(True, 0, 0, True) == 1.0
 
     def test_direction_zero_penalizes_distance(self):
         """Wanting zero, model far away → decayed score."""
-        score = _bank_score_single(3, 0)
+        score = _bank_score_single(True, 3, 0, True)
         assert score == 1.0 / (1.0 + 3)
 
     def test_direction_positive_aligned(self):
         """Wanting +1, model on positive side → 1.0."""
-        assert _bank_score_single(2, 1) == 1.0
+        assert _bank_score_single(True, 2, 1, True) == 1.0
 
     def test_direction_positive_at_zero(self):
         """Wanting +1, model at zero → 0.5 (neutral)."""
-        assert _bank_score_single(0, 1) == 0.5
+        assert _bank_score_single(True, 0, 1, True) == 0.5
 
     def test_direction_positive_opposed(self):
         """Wanting +1, model on negative side → Monty Hall (near-zero)."""
         from model_atlas.query_navigate import NAVIGATE_OPPOSITION_PENALTY
-        score = _bank_score_single(-2, 1)
+        score = _bank_score_single(True, -2, 1, True)
         assert score == NAVIGATE_OPPOSITION_PENALTY
 
     def test_direction_negative_aligned(self):
         """Wanting -1, model on negative side → 1.0."""
-        assert _bank_score_single(-3, -1) == 1.0
+        assert _bank_score_single(True, -3, -1, True) == 1.0
 
     def test_direction_negative_opposed(self):
         """Wanting -1, model on positive side → Monty Hall (near-zero)."""
         from model_atlas.query_navigate import NAVIGATE_OPPOSITION_PENALTY
-        score = _bank_score_single(1, -1)
+        score = _bank_score_single(True, 1, -1, True)
         assert score == NAVIGATE_OPPOSITION_PENALTY
 
 
@@ -555,3 +563,121 @@ class TestAnchorHintsChooseByGain:
         forward = [h.anchor for h in _anchor_hints(results, idf, already=set())]
         backward = [h.anchor for h in _anchor_hints(list(reversed(results)), idf, already=set())]
         assert forward == backward == ["a-anchor", "b-anchor"]
+
+
+# ---------------------------------------------------------------------------
+# T-G3a: the bank-scoring three-way (R26). Presence-based, not trust-gated:
+# bank scoring reads positions from batch_get_positions and works on legacy rows.
+# ---------------------------------------------------------------------------
+
+
+class TestBankScoreCase:
+    def test_absent_is_absent_at_every_direction_including_zero(self):
+        for direction in (-1, 0, 1):
+            assert bank_score_case(False, 0, direction) == "absent"
+
+    def test_present_at_direction_zero_wants_zero(self):
+        assert bank_score_case(True, 2, 0) == "want_zero"
+        assert bank_score_case(True, 0, 0) == "want_zero"
+
+    def test_aligned_position(self):
+        assert bank_score_case(True, 2, 1) == "aligned"
+        assert bank_score_case(True, -3, -1) == "aligned"
+        # boundary: |signed_pos * dir| == 1 is still aligned (kills a `> 1` vs `> 0` mutant)
+        assert bank_score_case(True, 1, 1) == "aligned"
+        assert bank_score_case(True, -1, -1) == "aligned"
+
+    def test_zero_position_against_a_nonzero_direction_is_warranted_zero(self):
+        assert bank_score_case(True, 0, 1) == "warranted_zero"
+        assert bank_score_case(True, 0, -1) == "warranted_zero"
+
+    def test_opposed_position(self):
+        assert bank_score_case(True, -2, 1) == "opposed"
+        assert bank_score_case(True, 1, -1) == "opposed"
+
+
+class TestBankScoreSingleThreeWay:
+    def test_warranted_zero_scores_half(self):
+        assert _bank_score_single(True, 0, 1, True) == 0.5
+        assert _bank_score_single(True, 0, 1, False) == 0.5
+
+    def test_absent_in_an_evidence_present_bank_takes_the_penalty(self):
+        assert _bank_score_single(False, 0, 1, True) == NAVIGATE_MISSING_BANK_PENALTY
+
+    def test_absent_in_a_bank_no_candidate_has_is_neutral(self):
+        assert _bank_score_single(False, 0, 1, False) == 1.0
+
+    def test_absent_at_direction_zero_takes_the_penalty_when_evidence_present(self):
+        assert _bank_score_single(False, 0, 0, True) == NAVIGATE_MISSING_BANK_PENALTY
+
+    def test_absent_at_direction_zero_is_neutral_when_no_candidate_has_the_bank(self):
+        assert _bank_score_single(False, 0, 0, False) == 1.0
+
+    def test_aligned_is_one(self):
+        assert _bank_score_single(True, 2, 1, True) == 1.0
+
+    def test_opposed_takes_the_opposition_penalty(self):
+        from model_atlas.query_navigate import NAVIGATE_OPPOSITION_PENALTY
+
+        assert _bank_score_single(True, -2, 1, True) == NAVIGATE_OPPOSITION_PENALTY
+
+    def test_want_zero_decays_with_distance(self):
+        near = _bank_score_single(True, 1, 0, True)
+        far = _bank_score_single(True, 3, 0, True)
+        assert near > far
+        assert far == 1.0 / (1.0 + 3)
+
+
+class TestBankAlignmentWiring:
+    def test_absent_evidence_present_bank_takes_the_penalty(self):
+        assert _nav_bank_alignment({}, {"EFFICIENCY": -1}, {"EFFICIENCY"}) == NAVIGATE_MISSING_BANK_PENALTY
+
+    def test_absent_bank_no_candidate_has_is_neutral(self):
+        assert _nav_bank_alignment({}, {"EFFICIENCY": -1}, set()) == 1.0
+
+    def test_warranted_zero_position_scores_half(self):
+        assert _nav_bank_alignment({"EFFICIENCY": (0, 0)}, {"EFFICIENCY": -1}, {"EFFICIENCY"}) == 0.5
+
+    def test_weighted_absent_bank_no_candidate_has_is_neutral_at_any_weight(self):
+        assert _nav_bank_alignment_weighted({}, {"EFFICIENCY": 0}, {"EFFICIENCY": 1.0}, set()) == 1.0
+
+    def test_weighted_absent_evidence_present_bank_at_direction_zero_takes_the_penalty(self):
+        assert (
+            _nav_bank_alignment_weighted({}, {"EFFICIENCY": 0}, {"EFFICIENCY": 1.0}, {"EFFICIENCY"})
+            == NAVIGATE_MISSING_BANK_PENALTY
+        )
+
+
+class TestNavigateBankThreeWay:
+    def setup_method(self):
+        invalidate_idf_cache()
+
+    def test_bank_constraints_still_discriminate_on_legacy_positions(self, populated_conn):
+        """populated_conn is all-legacy: set_position never writes reader_version. With GGUF's
+        EFFICIENCY row removed, three candidates still carry the bank, so it is evidence-present and
+        GGUF takes the absence penalty; Llama (0,0) is a warranted zero; Qwen (-1,2) aligns."""
+        populated_conn.execute(
+            "DELETE FROM model_positions WHERE model_id = ? AND bank = 'EFFICIENCY'",
+            ("TheBloke/Llama-3.1-8B-Instruct-GGUF",),
+        )
+        results = navigate(populated_conn, StructuredQuery(efficiency=-1))
+        by_id = {r.model_id: r for r in results}
+        assert by_id["Qwen/Qwen2.5-Coder-1.5B"].bank_alignment == 1.0
+        assert by_id["meta-llama/Llama-3.1-8B-Instruct"].bank_alignment == 0.5
+        assert by_id["TheBloke/Llama-3.1-8B-Instruct-GGUF"].bank_alignment == NAVIGATE_MISSING_BANK_PENALTY
+
+    def test_absent_at_direction_zero_is_still_penalised_when_evidence_present(self, populated_conn):
+        populated_conn.execute(
+            "DELETE FROM model_positions WHERE model_id = ? AND bank = 'EFFICIENCY'",
+            ("TheBloke/Llama-3.1-8B-Instruct-GGUF",),
+        )
+        results = navigate(populated_conn, StructuredQuery(efficiency=0))
+        by_id = {r.model_id: r for r in results}
+        assert by_id["TheBloke/Llama-3.1-8B-Instruct-GGUF"].bank_alignment == NAVIGATE_MISSING_BANK_PENALTY
+        assert by_id["meta-llama/Llama-3.1-8B-Instruct"].bank_alignment == 1.0
+
+    def test_a_bank_no_candidate_has_penalises_nobody(self, populated_conn):
+        populated_conn.execute("DELETE FROM model_positions WHERE bank = 'TRAINING'")
+        results = navigate(populated_conn, StructuredQuery(training=1))
+        assert results
+        assert all(r.bank_alignment == 1.0 for r in results)

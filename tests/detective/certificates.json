@@ -289,6 +289,18 @@
     "refusal": "",
     "standing": "complete"
   },
+  "src/model_atlas/query_navigate.py::bank_score_case": {
+    "cut_reasons": [],
+    "function_digest": "8dc0b2ea02e84f39",
+    "modulo": {
+      "candidate_equivalent": [
+        "ARITHMETIC_57f00c1d"
+      ],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/significance.py::significance_band": {
     "cut_reasons": [],
     "function_digest": "4ed0505aca517402",

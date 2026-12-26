@@ -242,7 +242,7 @@ def test_nav_bank_alignment_weighted_zero_weight_neutralizes(conn):
     positions = {"CAPABILITY": (-1, 2)}  # opposed to query direction
     dirs = {"CAPABILITY": 1}
     # Full weight → Monty Hall penalty applies
-    with_weight = _nav_bank_alignment_weighted(positions, dirs, {"CAPABILITY": 1.0})
-    without_weight = _nav_bank_alignment_weighted(positions, dirs, {"CAPABILITY": 0.0})
+    with_weight = _nav_bank_alignment_weighted(positions, dirs, {"CAPABILITY": 1.0}, {"CAPABILITY"})
+    without_weight = _nav_bank_alignment_weighted(positions, dirs, {"CAPABILITY": 0.0}, {"CAPABILITY"})
     assert without_weight == 1.0
     assert with_weight < 1.0  # penalty applied

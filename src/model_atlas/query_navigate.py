@@ -53,21 +53,41 @@ out of the top-N unless every other signal saturates. Not literal zero —
 they remain visible in longer result sets, and MMR can still redistribute."""
 
 
-def _bank_score_single(model_signed_pos: int, query_direction: int) -> float:
-    """Score a single bank alignment.
+def bank_score_case(has_position: bool, signed_pos: int, query_direction: int) -> str:
+    """The bank-alignment case for one queried bank (R26, T-G3a). Pure bool, int, int -> str.
 
-    direction == 0: want near zero, penalize distance.
-    direction == +1/-1: reward alignment, near-zero-out on opposition
-    (Monty Hall — opposed models are confidently NOT the answer).
-    """
+    `signed_pos = sign * depth`. 'absent' — no position row (missing coverage); checked first so an
+    absent bank is penalised at every direction, including 0. 'want_zero' — a present position and
+    the query wants the zero-state. 'aligned' — the position agrees with the non-zero direction.
+    'warranted_zero' — a present position at the zero-state, half-credit against a non-zero
+    direction. 'opposed' — the position is on the opposite side."""
+    if not has_position:
+        return "absent"
     if query_direction == 0:
-        return 1.0 / (1.0 + abs(model_signed_pos))
-    alignment = model_signed_pos * query_direction
-    if alignment > 0:
+        return "want_zero"
+    if signed_pos * query_direction > 0:
+        return "aligned"
+    if signed_pos == 0:
+        return "warranted_zero"
+    return "opposed"
+
+
+def _bank_score_single(
+    has_position: bool, signed_pos: int, query_direction: int, bank_evidenced: bool
+) -> float:
+    """Score one bank alignment from its case (T-G3a). The absent penalty applies only when the bank
+    is evidence-present among the candidates (`bank_evidenced`); absence in a bank no candidate has
+    is neutral (1.0), not penalised."""
+    case = bank_score_case(has_position, signed_pos, query_direction)
+    if case == "absent":
+        return NAVIGATE_MISSING_BANK_PENALTY if bank_evidenced else 1.0
+    if case == "want_zero":
+        return 1.0 / (1.0 + abs(signed_pos))
+    if case == "aligned":
         return 1.0
-    if alignment == 0:
+    if case == "warranted_zero":
         return 0.5
-    return NAVIGATE_OPPOSITION_PENALTY
+    return NAVIGATE_OPPOSITION_PENALTY  # opposed
 
 
 def _depth_constrained_ids(
@@ -188,17 +208,17 @@ def _nav_candidates(
 def _nav_bank_alignment(
     positions: dict[str, tuple[int, int]],
     directions: dict[str, int],
+    evidenced: set[str],
 ) -> float:
-    """Multiplicative bank alignment score across all queried banks."""
+    """Multiplicative bank alignment score across all queried banks. `evidenced` is the set of
+    queried banks some candidate has a position in: absence is penalised only there (T-G3a)."""
     if not directions:
         return 1.0
     result = 1.0
     for bank_name, direction in directions.items():
-        pos = positions.get(bank_name)
-        if pos is None:
-            result *= NAVIGATE_MISSING_BANK_PENALTY
-        else:
-            result *= _bank_score_single(pos[0] * pos[1], direction)
+        has_position = bank_name in positions
+        signed_pos = positions[bank_name][0] * positions[bank_name][1] if has_position else 0
+        result *= _bank_score_single(has_position, signed_pos, direction, bank_name in evidenced)
     return result
 
 
@@ -1040,15 +1060,18 @@ def _nav_bank_alignment_weighted(
     positions: dict[str, tuple[int, int]],
     directions: dict[str, int],
     bank_weights: dict[str, float],
+    evidenced: set[str],
 ) -> float:
     """Bank alignment product with per-bank exponent weights. Bank with
-    weight 0 becomes `x^0 = 1` (neutralized, no contribution)."""
+    weight 0 becomes `x^0 = 1` (neutralized, no contribution). `evidenced` is the set of
+    queried banks some candidate has a position in: absence is penalised only there (T-G3a)."""
     if not directions:
         return 1.0
     result = 1.0
     for bank_name, direction in directions.items():
-        pos = positions.get(bank_name)
-        base = NAVIGATE_MISSING_BANK_PENALTY if pos is None else _bank_score_single(pos[0] * pos[1], direction)
+        has_position = bank_name in positions
+        signed_pos = positions[bank_name][0] * positions[bank_name][1] if has_position else 0
+        base = _bank_score_single(has_position, signed_pos, direction, bank_name in evidenced)
         w = bank_weights.get(bank_name, 1.0)
         if w > 0:
             result *= base ** w
@@ -1115,6 +1138,14 @@ def navigate(
 
     # Step 2: Batch-fetch positions, anchors, authors
     all_positions = db.batch_get_positions(conn, candidate_ids)
+    # T-G3a: the evidence-present banks — the queried banks some candidate has a position in.
+    # Absence is penalised only there; a bank no candidate has is neutral, not penalised.
+    evidenced = {
+        bank
+        for mid in candidate_ids
+        for bank in all_positions.get(mid, {})
+        if bank in directions
+    }
     all_anchors = db.batch_get_anchor_sets(conn, candidate_ids)
     warranted_anchors = db.batch_get_warranted_anchor_sets(conn, candidate_ids)
     seed_anchors = (
@@ -1197,7 +1228,7 @@ def navigate(
         model_anchor_set = all_anchors.get(mid, set())
 
         # ── Bank alignment with per-bank weight exponents (bank_weights) ──
-        bank_alignment = _nav_bank_alignment_weighted(positions, directions, bank_exp)
+        bank_alignment = _nav_bank_alignment_weighted(positions, directions, bank_exp, evidenced)
         anchor_relevance = _nav_anchor_relevance(
             model_anchor_set, prefer_set, avoid_set, idf, prefer_idf_total, has_anchor_constraints,
         )
