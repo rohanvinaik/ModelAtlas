@@ -8,6 +8,8 @@ the edge weights. There is no database and no I/O here, and this module does not
 
 from __future__ import annotations
 
+from collections.abc import Collection, Mapping
+
 
 def reachable(adj: dict[str, dict[str, float]], start: str) -> set[str]:
     """Forward-reachable set of `start`, excluding `start` itself. Iterative, cycle-safe (the
@@ -24,7 +26,7 @@ def reachable(adj: dict[str, dict[str, float]], start: str) -> set[str]:
     return seen
 
 
-def _all_nodes(adj: dict[str, dict[str, float]]) -> set[str]:
+def _all_nodes(adj: Mapping[str, Collection[str]]) -> set[str]:
     return set(adj) | {t for outs in adj.values() for t in outs}
 
 
@@ -75,3 +77,110 @@ def is_bridge(adj: dict[str, dict[str, float]], source: str, target: str) -> boo
     home = {n: i for i, c in enumerate(comps) for n in c}
     a, b = home.get(source), home.get(target)
     return a is not None and b is not None and a != b
+
+
+def pagerank(
+    adj: dict[str, dict[str, float]],
+    damping: float = 0.85,
+    max_iter: int = 100,
+    tol: float = 1e-6,
+) -> dict[str, float]:
+    """Weighted PageRank by power iteration. A node whose out-weights sum to 0 is dangling
+    (its mass is redistributed uniformly), never a division by zero."""
+    nodes = _all_nodes(adj)
+    n = len(nodes)
+    if n == 0:
+        return {}
+    out_w: dict[str, float] = {}
+    for m, outs in adj.items():
+        s = sum(outs.values())
+        if s > 0:
+            out_w[m] = s
+    pr = {x: 1.0 / n for x in nodes}
+    for _ in range(max_iter):
+        new = {x: (1.0 - damping) / n for x in nodes}
+        dangling = damping * sum(pr[m] for m in nodes if m not in out_w) / n
+        for x in nodes:
+            new[x] += dangling
+        for m, outs in adj.items():
+            if m in out_w:
+                share = damping * pr[m] / out_w[m]
+                for nbr, w in outs.items():
+                    new[nbr] += share * w
+        delta = sum(abs(new[x] - pr[x]) for x in nodes)
+        pr = new
+        if delta < tol:
+            break
+    return pr
+
+
+def articulation_points(adj: Mapping[str, Collection[str]]) -> set[str]:
+    """Cut vertices of `adj` read UNDIRECTED: a node whose removal disconnects part of its
+    neighbourhood. Self-loops are not neighbours. A node with <2 neighbours is never a cut vertex.
+    The verdict is independent of which neighbour the reach starts from, so the result is
+    deterministic."""
+    nodes = _all_nodes(adj)
+    g: dict[str, set[str]] = {x: set() for x in nodes}
+    for u, outs in adj.items():
+        for v in outs:
+            if v != u:  # a self-loop is not a neighbour
+                g[u].add(v)
+                g[v].add(u)
+
+    def reach_without(start: str, removed: str) -> set[str]:
+        seen = {start}
+        stack = [start]
+        while stack:
+            x = stack.pop()
+            for y in g[x]:
+                if y != removed and y not in seen:
+                    seen.add(y)
+                    stack.append(y)
+        return seen
+
+    aps: set[str] = set()
+    for node, nbrs in g.items():
+        if len(nbrs) < 2:
+            continue
+        nbr_list = list(nbrs)
+        reach0 = reach_without(nbr_list[0], node)
+        if any(m not in reach0 for m in nbr_list[1:]):
+            aps.add(node)
+    return aps
+
+
+def spread_from_core(
+    adj: dict[str, dict[str, float]],
+    seed: set[str],
+    decay: float = 0.7,
+    threshold: float = 0.15,
+    max_depth: int = 3,
+) -> dict[str, float]:
+    """Best-first decayed spread from `seed` (each seeded at 1.0). The per-hop transfer is
+    `current * decay * (edge_weight / w_max)`, where `w_max` is the largest edge weight in the
+    graph — so the transfer multiplier is at most `decay < 1` and activation STRICTLY decays
+    (a seed is never lifted above its 1.0). Keeps the MAX activation per node, cuts below
+    `threshold`, stops a path at `max_depth` hops. `decay^hops`-style degrees-to-the-core."""
+    import heapq
+
+    w_max = max((w for outs in adj.values() for w in outs.values()), default=1.0)
+    if w_max <= 0:
+        w_max = 1.0
+    activation: dict[str, float] = {}
+    heap: list[tuple[float, int, str]] = []
+    for s in seed:
+        activation[s] = 1.0
+        heapq.heappush(heap, (-1.0, 0, s))
+    while heap:
+        neg_act, depth, node = heapq.heappop(heap)
+        act = -neg_act
+        if act < activation.get(node, 0.0) or depth >= max_depth:
+            continue
+        for nbr, w in adj.get(node, {}).items():
+            nxt = act * decay * (w / w_max)
+            if nxt < threshold:
+                continue
+            if nxt > activation.get(nbr, 0.0):
+                activation[nbr] = nxt
+                heapq.heappush(heap, (-nxt, depth + 1, nbr))
+    return activation

@@ -5,12 +5,21 @@ These return int, set, list and bool, so they are pinned by hand tests, not by D
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+
+import pytest
+
 from model_atlas.significance import (
+    articulation_points,
     components,
     coverage,
     is_bridge,
     marginal_coverage,
+    pagerank,
     reachable,
+    spread_from_core,
 )
 
 
@@ -154,3 +163,136 @@ def test_is_bridge_is_false_when_either_node_is_absent():
 
 def test_a_node_is_not_a_bridge_to_itself():
     assert is_bridge({"a": {"b": 1.0}, "c": {"d": 1.0}}, "a", "a") is False
+
+
+# --- pagerank -------------------------------------------------------------------
+
+
+def test_pagerank_of_a_two_cycle_is_uniform_and_sums_to_one():
+    pr = pagerank({"a": {"b": 1.0}, "b": {"a": 1.0}})
+    assert pr["a"] == pytest.approx(0.5)
+    assert pr["b"] == pytest.approx(0.5)
+    assert sum(pr.values()) == pytest.approx(1.0)
+
+
+def test_pagerank_gives_a_hub_pointed_to_by_many_the_highest_value():
+    pr = pagerank({"x1": {"hub": 1.0}, "x2": {"hub": 1.0}, "x3": {"hub": 1.0}})
+    assert pr["hub"] > max(value for node, value in pr.items() if node != "hub")
+
+
+def test_pagerank_keeps_total_mass_when_a_node_has_no_out_edges():
+    pr = pagerank({"a": {"b": 1.0}})
+    assert set(pr) == {"a", "b"}
+    assert sum(pr.values()) == pytest.approx(1.0)
+
+
+def test_pagerank_of_a_zero_out_weight_node_is_dangling_and_does_not_raise():
+    pr = pagerank({"a": {"b": 0.0}})
+    assert pr["a"] == pytest.approx(0.5)
+    assert pr["b"] == pytest.approx(0.5)
+    assert sum(pr.values()) == pytest.approx(1.0)
+
+
+def test_a_zero_out_weight_edge_scores_the_same_as_no_out_edge():
+    with_zero_weight = pagerank({"a": {"b": 0.0}, "c": {"a": 1.0}})
+    with_no_edge = pagerank({"a": {}, "b": {}, "c": {"a": 1.0}})
+    assert with_zero_weight.keys() == with_no_edge.keys()
+    for node in with_no_edge:
+        assert with_zero_weight[node] == pytest.approx(with_no_edge[node])
+
+
+def test_pagerank_of_an_empty_graph_is_empty():
+    assert pagerank({}) == {}
+
+
+# --- articulation_points --------------------------------------------------------
+
+
+def test_two_triangles_sharing_one_node_have_that_node_as_cut_vertex():
+    adj = {"a": {"b", "c"}, "b": {"c"}, "c": {"d", "e"}, "d": {"e"}}
+    assert articulation_points(adj) == {"c"}
+
+
+def test_a_cycle_has_no_cut_vertex():
+    assert articulation_points({"a": {"b"}, "b": {"c"}, "c": {"a"}}) == set()
+
+
+def test_a_path_has_its_middle_node_as_cut_vertex():
+    assert articulation_points({"a": {"b"}, "b": {"c"}}) == {"b"}
+
+
+def test_a_pendant_leaf_is_never_a_cut_vertex():
+    aps = articulation_points({"a": {"b", "c", "d"}, "b": {"c"}})
+    assert "d" not in aps
+    assert aps == {"a"}
+
+
+def test_a_self_loop_does_not_make_a_single_neighbour_node_a_cut_vertex():
+    assert articulation_points({"a": {"a", "b"}}) == set()
+
+
+# A self-loop on a, whose only real neighbour is b, beside two triangles sharing m. The only cut
+# vertex is m. Before self-loops were excluded, a was reported under some hash seeds (2, 3, 4, 7).
+_HASH_SEED_PROGRAM = """
+from model_atlas.significance import articulation_points
+
+adj = {
+    "a": {"a", "b"},
+    "x": {"y", "m"},
+    "y": {"m"},
+    "m": {"d", "e"},
+    "d": {"e"},
+}
+print(sorted(articulation_points(adj)))
+"""
+
+
+def _articulation_points_under_hash_seed(seed: str) -> str:
+    env = {**os.environ, "PYTHONHASHSEED": seed}
+    run = subprocess.run(
+        [sys.executable, "-c", _HASH_SEED_PROGRAM],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return run.stdout
+
+
+def test_articulation_points_are_identical_across_hash_seeds_0_and_2():
+    expected = "['m']\n"
+    assert _articulation_points_under_hash_seed("0") == expected
+    assert _articulation_points_under_hash_seed("2") == expected
+
+
+# --- spread_from_core -----------------------------------------------------------
+
+
+def test_spread_decays_by_decay_per_hop_along_a_chain():
+    activation = spread_from_core({"s": {"a": 1.0}, "a": {"b": 1.0}}, {"s"})
+    assert activation == pytest.approx({"s": 1.0, "a": 0.7, "b": 0.49})
+
+
+def test_a_seed_is_not_lifted_above_one_by_a_cycle_of_heavy_edges():
+    activation = spread_from_core({"s": {"t": 2.0}, "t": {"s": 2.0}}, {"s"})
+    assert activation["s"] == 1.0
+    assert activation["t"] == pytest.approx(0.7)
+
+
+def test_a_transfer_below_threshold_drops_its_node():
+    # w_max is the graph's largest weight (1.0, on the x edge), so a's transfer is
+    # 0.7 * 0.2 = 0.14, below the 0.15 threshold.
+    activation = spread_from_core({"s": {"a": 0.2, "x": 1.0}}, {"s"})
+    assert "a" not in activation
+    assert activation["x"] == pytest.approx(0.7)
+
+
+def test_a_node_beyond_max_depth_is_dropped_and_within_it_is_kept():
+    chain = {"s": {"a": 1.0}, "a": {"b": 1.0}, "b": {"c": 1.0}}
+    assert "c" not in spread_from_core(chain, {"s"}, max_depth=2)
+    assert spread_from_core(chain, {"s"}, max_depth=3)["c"] == pytest.approx(0.7**3)
+
+
+def test_two_seeds_reaching_a_node_keep_the_larger_activation():
+    activation = spread_from_core({"s1": {"m": 1.0}, "s2": {"m": 0.5}}, {"s1", "s2"})
+    assert activation == pytest.approx({"s1": 1.0, "s2": 1.0, "m": 0.7})
