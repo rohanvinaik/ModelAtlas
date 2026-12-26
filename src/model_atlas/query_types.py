@@ -101,10 +101,9 @@ class StructuredQuery:
     vibe_p: float | None = None
     vibe_a: float | None = None
 
-    # Query mode — shifts the weight of soft signals (PageRank vs
-    # rare-anchor specificity vs absence-bonus). `auto` derives from the
-    # query's mechanical vs semantic bank mix; `canonical` favours popular
-    # incumbents; `niche` favours specialists; `balanced` uses defaults.
+    # Query mode — INERT since the five-factor refactor (T-G3c): accepted
+    # for input-contract compatibility but no longer affects scoring (the
+    # tuned soft-signal weights it steered were removed).
     mode: str = "auto"
 
     # Optional per-bank weight overrides. Missing bank → weight 1.0
@@ -171,7 +170,7 @@ class NavigationResult:
     """−log P of this model's WARRANTED anchors under the corpus path law (Σ idf over admitted
     anchors) — SIGNIFICANCE_WEIGHTING §1 (T-G1). Its own factor: it RANKS (higher = rarer), separate
     from `anchor_relevance`. 0.0 when the model has no warranted anchors (missing evidence, not a no).
-    Stored here; folded into the score as a bounded factor only at T-G3."""
+    Stored here; folded into the score as the bounded `surprise_factor` (T-G3c)."""
     coherence: float = 1.0
     """Multiplicative cross-bank coherence factor (T-G3b/R27), bounded to [0.5, 1.5], neutral at 1.0.
     From C's stored per-model coherence reading: a query-relevant ADDITIVE implication lifts it above
@@ -182,20 +181,6 @@ class NavigationResult:
     anchor_labels: list[str] = field(default_factory=list)
     vibe_summary: str = ""
     author: str = ""
-    pagerank_boost: float = 1.0
-    """Multiplicative boost applied from this model's PageRank score
-    (normalized against the candidate set's max). 1.0 = no PR data or
-    lowest-in-set; up to 1.4× when this model is the top-PR candidate
-    AND the mode weights favour PR. Surfaced so callers can see how
-    much popularity is doing vs constraint-fit."""
-    soft_combined: float = 1.0
-    """Multiplicative product of the submodular-combined soft signals
-    (PMI-match, rare-anchor boost, absence-bonus, superadditive PR×rare).
-    1.0 = no soft signal fired (basic query with no rare/absent anchors);
-    up to ~1.5× when specialist signals concentrate. Callers seeing this
-    close to 1.0 on an esoteric query know the scoring layer wasn't given
-    enough anchor context to differentiate; close to 1.5 means the
-    specialist signals cleanly identified this result as the specific fit."""
     tie_cluster_id: int | None = None
     """When a run of top results falls within `epsilon` (default 0.05) of
     each other on `score`, they form a tie-cluster: the ordering inside

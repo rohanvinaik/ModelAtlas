@@ -29,6 +29,7 @@ from .query_navigate import (
     RefinementGuidance,
     _get_idf,
     build_refinement_guidance,
+    surprise_factor,
 )
 from .search import fuzzy, structured
 
@@ -267,18 +268,11 @@ def navigate_models(
         MLX/GGUF-Metal without excluding CUDA-only models from the ranking.
 
     QUERY MODE:
-      mode: How aggressively to weight the soft signals.
-        - "auto" (default) — derives from the query's mechanical (size,
-          format, structure) vs semantic (capability, domain, quality)
-          character. Mechanical-heavy queries let PageRank dominate;
-          semantic-heavy queries let rare-anchor / absence-bonus signals
-          dominate. Sensible default for most callers.
-        - "canonical" — amps PageRank. Established mainstream models rise.
-          Use for "give me the well-known thing that matches."
-        - "niche" — amps rare-match, absence-bonus, superadditive signals.
-          Specialists rise over popular near-misses. Use for
-          "find the specific specialist, not the popular generalist."
-        - "balanced" — fixed default weights (no auto-adaptation).
+      mode: Accepted for input-contract compatibility, but INERT — it no
+        longer affects scoring. The tuned soft-signal weights it steered
+        (PageRank / rare-match / absence-bonus) were removed in the
+        five-factor refactor (T-G3c); significance now rides the `surprise`
+        factor and lights up only once the corpus is re-read.
 
     DEPTH — HOW FAR, NOT JUST WHICH WAY:
       min_depth: {BANK: minimum steps from the zero state}, e.g.
@@ -321,11 +315,14 @@ def navigate_models(
 
     SCORING:
       score = bank_alignment * anchor_relevance * seed_similarity * coherence
-              * context_bias * epa_alignment * soft_combined
-      Multiplicative, so any zero factor kills the result. The first six are
-      ≤ 1.0 and filter; `soft_combined` REWARDS (PageRank, PMI-match, rare
-      boost, absence bonus, folded submodularly), so scores are NOT bounded
-      at 1.0. Every factor is returned in `score_breakdown`.
+              * surprise
+      Five factors, each neutral at 1.0 and multiplicative, so any zero
+      factor kills the result. bank_alignment, anchor_relevance and
+      seed_similarity are ≤ 1.0 and filter. coherence (bounded to [0.5, 1.5])
+      can lower or lift the score, and surprise (bounded to [1.0, 1.5)) only
+      lifts it, so a score can exceed 1.0. surprise is 1.0 for a model with no
+      warranted anchors and rises toward 1.5 as its warranted anchors become
+      rarer. Every factor is returned in `score_breakdown`.
 
     THE REFINEMENT LOOP — read this before reporting results to a user:
 
@@ -352,9 +349,11 @@ def navigate_models(
 
       `refine.ranking_degraded: true` means you passed no `prefer_anchors`.
       The results are correctly FILTERED but not meaningfully ORDERED —
-      three of five soft signals score identically for every candidate that
-      clears the `require` filter. Treat the window as a SET, not a ranking,
-      and do not tell the user result #1 beats result #2. Add prefer_anchors.
+      without prefer_anchors, `anchor_relevance` is neutral for every
+      candidate that clears the `require` filter (and on a not-yet-re-read
+      corpus `surprise`/`coherence` are neutral too). Treat the window as a
+      SET, not a ranking, and do not tell the user result #1 beats #2. Add
+      prefer_anchors.
 
       `tie_cluster_id` on a result means the same thing locally: those
       results are indistinguishable given the constraints, and
@@ -372,8 +371,10 @@ def navigate_models(
         require_anchors: Anchors the model MUST have (hard filter)
         prefer_anchors: Anchors that boost score (soft, IDF-weighted)
         avoid_anchors: Anchors that penalize score
-        context_anchors: Ambient-context anchors (soft bias, ≤ 1.5× boost)
-        mode: Query mode — "auto" | "canonical" | "niche" | "balanced"
+        context_anchors: Ambient-context anchors. Echoed in the response; they
+            no longer bias the score (R28).
+        mode: Query mode — "auto" | "canonical" | "niche" | "balanced". Echoed
+            in the response; it no longer changes the score (R28).
         bank_weights: Optional {bank: exponent} per-bank weight overrides
         min_depth: Optional {bank: minimum depth} hard filter, e.g.
             {"EFFICIENCY": 3}. Needs that bank's direction set to +1/-1.
@@ -462,8 +463,7 @@ def navigate_models(
                             "anchor_relevance": round(r.anchor_relevance, 4),
                             "seed_similarity": round(r.seed_similarity, 4),
                             "coherence": round(r.coherence, 4),
-                            "pagerank_boost": round(r.pagerank_boost, 4),
-                            "soft_combined": round(r.soft_combined, 4),
+                            "surprise": round(surprise_factor(r.surprise), 4),
                         },
                         "positions": r.positions,
                         "anchors": r.anchor_labels[:15],

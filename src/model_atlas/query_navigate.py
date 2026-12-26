@@ -244,123 +244,6 @@ def _nav_anchor_relevance(
 
 
 
-def _nav_context_bias(
-    model_anchor_set: set[str],
-    context_set: set[str],
-    idf: dict[str, float],
-) -> float:
-    """Multiplicative bias in `[1.0, 1 + max_boost]` from context-anchor intersection.
-
-    The IDF-weighted fraction of `context_set` this model already carries is
-    added on top of 1.0 — so a model matching the whole context gets a modest
-    boost (up to ~1.5×), while a model matching zero context gets 1.0
-    (neutral, not penalised). Absent context is neutral — the field is
-    additive information, never a filter. Sparse-wiki's "same mention,
-    different context" applied at scoring time: `jordan` next to
-    `basketball` biases toward the basketball-player anchor set without
-    excluding country / river / professor from the ranking.
-    """
-    if not context_set:
-        return 1.0
-    matched = context_set & model_anchor_set
-    if not matched:
-        return 1.0
-    ctx_idf_total = sum(idf.get(a, 0.0) for a in context_set)
-    if ctx_idf_total <= 0:
-        return 1.0
-    matched_idf = sum(idf.get(a, 0.0) for a in matched)
-    # Cap the boost at 1.5× — a soft bias, not a hard override; keeps
-    # context from steamrolling the rest of the constraint stack when a
-    # caller happens to pass a well-covered context set.
-    return 1.0 + 0.5 * (matched_idf / ctx_idf_total)
-
-
-
-NAVIGATE_PAGERANK_MAX_BOOST = 0.2
-"""Cap on the PageRank multiplier. `1 + this` is what a top-PR candidate can
-gain over a zero-PR one — kept small so PageRank is a soft prior (a nudge
-between two nearly-tied candidates), never enough to invert a bank/anchor
-mismatch. 0.2 = up to 1.2×, matching the coherence/context bias scale so no
-single soft signal steamrolls the others."""
-
-
-def _pagerank_fractions(
-    pagerank_by_id: dict[str, float], candidate_ids: list[str]
-) -> dict[str, float]:
-    """Map each candidate's PageRank onto a rank percentile in [0, 1].
-
-    Replaces `pr / max(pr)`, which is the wrong transform for this data.
-    PageRank over a lineage graph is power-law: on the v0.4.0 corpus the
-    median equals the minimum (most models are dangling nodes at the
-    baseline), while the maximum is ~647x the median. Dividing by the maximum
-    therefore pinned 96.9% of models below 0.01 — under 0.2% of final score —
-    so the one term in the whole product that could ORDER candidates was
-    flattened into silence. See `docs/scoring-dynamic-range.md`.
-
-    Percentile is scale-free, so it survives that shape: the spread is uniform
-    by construction no matter how skewed the underlying values are.
-
-    Percentile is computed over the CANDIDATE SET, not the corpus, so it reads
-    as "among the models that actually qualify, how central is this one" —
-    which is the question the ranking is asking. It is `fraction of candidates
-    scoring strictly LOWER`, so the large mass sitting at the baseline value
-    all lands at 0.0 rather than being spread across the bottom half. Those
-    models genuinely carry no centrality signal, and inventing an ordering
-    among them is what the old transform effectively did.
-
-    A candidate with no stored PageRank scores 0.0 — absent is not central.
-    Deterministic: a pure function of the value multiset.
-    """
-    scored = [pagerank_by_id.get(mid, 0.0) for mid in candidate_ids]
-    distinct = sorted({v for v in scored if v > 0})
-    if len(distinct) < 2:
-        # Nothing to separate — one value (or none) means no ordering signal.
-        return dict.fromkeys(candidate_ids, 0.0)
-    # For each distinct value, how many distinct values sit strictly below it,
-    # normalised to [0, 1]. Ties collapse to one percentile, as they should.
-    span = len(distinct) - 1
-    pct_of_value = {v: i / span for i, v in enumerate(distinct)}
-    return {
-        mid: pct_of_value.get(pagerank_by_id.get(mid, 0.0), 0.0)
-        for mid in candidate_ids
-    }
-
-
-NAVIGATE_EPA_HALF_LIFE = 0.6
-"""Distance in EPA-space at which similarity drops to 0.5. Chosen so a
-candidate 0.6 away on ONE requested axis reads as "notably off" (0.5),
-and 1.2 away reads as "clearly wrong" (0.25). Full EPA range on one axis
-is 2 (±1), so this puts the 50% mark at ~30% of the range — a
-recognizable qualitative gap."""
-
-
-def _nav_epa_alignment(
-    model_epa: tuple[float, float, float] | None,
-    target: tuple[float | None, float | None, float | None],
-) -> float:
-    """Similarity between candidate EPA and target axes. Returns [0, 1].
-
-    Uses per-axis absolute distance with a soft half-life decay. Only the
-    axes the caller specified count — an unrestricted axis contributes
-    nothing (positive or negative) to the score. Candidate with no stored
-    EPA returns 1.0 (neutral) — abstention is symmetric: the tool doesn't
-    penalize a model for lacking a vibe_summary any more than it rewards
-    a false-neutral (0, 0, 0) reading.
-    """
-    te, tp, ta = target
-    specified = [(t, i) for i, t in enumerate((te, tp, ta)) if t is not None]
-    if not specified:
-        return 1.0
-    if model_epa is None:
-        return 1.0  # abstention is symmetric — see docstring
-    # Half-life decay: score = 0.5 ** (|dist| / half_life), product across axes
-    score = 1.0
-    for target_val, axis_idx in specified:
-        dist = abs(model_epa[axis_idx] - target_val)
-        score *= 0.5 ** (dist / NAVIGATE_EPA_HALF_LIFE)
-    return score
-
-
 def _nav_seed_similarity(
     model_anchor_set: set[str],
     seed_anchors: set[str],
@@ -382,6 +265,20 @@ def surprise(warranted_anchors: set[str], idf: dict[str, float]) -> float:
     `idf(a) = log(N/df) = −log P(a)`, so under anchor-independence the surprise is the sum. Over
     WARRANTED anchors only (T-A3); 0.0 for a model with none (missing evidence is not a 'no')."""
     return float(sum(idf.get(a, 0.0) for a in warranted_anchors))
+
+
+SURPRISE_FACTOR_K = 0.5   # max lift (1 + K); §13-recalibrated on the re-read corpus
+SURPRISE_FACTOR_C = 5.0   # half-saturation surprise
+
+
+def surprise_factor(surprise: float) -> float:
+    """The bounded navigate factor from the raw −log P surprise (T-G1/T-G3c). A saturating lift:
+    1.0 at surprise 0 (neutral/dormant), rising toward 1+K but never reaching it, so a rare model
+    lifts without a probability-near-zero model erasing the other factors. `surprise` is the value
+    stored on the NavigationResult by T-G1."""
+    if surprise <= 0.0:
+        return 1.0
+    return 1.0 + SURPRISE_FACTOR_K * surprise / (surprise + SURPRISE_FACTOR_C)
 
 
 def kappa_sem(present_weight: float, total_weight: float) -> float:
@@ -815,95 +712,6 @@ def _discriminating_axis(positions_list: list[dict[str, dict]]) -> str | None:
     return best_bank
 
 
-# ─────────────────────────────────────────────────────────────────────
-# Structural additions — the "big blast" of principled scoring signals
-# ─────────────────────────────────────────────────────────────────────
-
-# Bank-family classification (dual where the bank carries both mechanical
-# and semantic weight). Used by mechanical_fraction below.
-_BANK_MECH_SEM: dict[str, tuple[float, float]] = {
-    "EFFICIENCY": (1.0, 0.0),
-    "COMPATIBILITY": (1.0, 0.0),
-    "LINEAGE": (1.0, 0.0),
-    "ARCHITECTURE": (1.0, 1.0),  # both — measured structure + intent
-    "CAPABILITY": (0.0, 1.0),
-    "DOMAIN": (0.0, 1.0),
-    "QUALITY": (0.0, 1.0),
-    "TRAINING": (0.0, 1.0),
-}
-
-NAVIGATE_STANDARDS_THRESHOLD = 0.40
-"""An anchor present in > this fraction of the query's candidate sub-corpus
-is a "standard" for that query context — the default state, whose absence
-carries information (a specialist is CONSPICUOUSLY missing it)."""
-
-NAVIGATE_SUBMODULAR_DECAY = 0.7
-"""Sorted-descending signals combine with each successive one × decay.
-The strongest signal counts fully; the second × 0.7; the third × 0.49.
-Prevents flat multiplicative compounding when multiple signals point the
-same way (submodular / diminishing returns)."""
-
-NAVIGATE_MMR_LAMBDA = 0.7
-"""MMR trade-off: higher = relevance-heavy, lower = diversity-heavy."""
-
-
-def _mechanical_fraction(
-    query: "StructuredQuery", idf: dict[str, float], conn: sqlite3.Connection
-) -> float:
-    """Query's mechanical vs semantic character in [0, 1]. 1.0 = pure
-    mechanical (size/format), 0.0 = pure semantic (capability/domain).
-    Drives mode='auto' weight selection. Anchor contributions are IDF-
-    weighted so a rare semantic anchor pushes semantic-side harder than
-    a common one would."""
-    mech = sem = 0.0
-    for bank in query.bank_directions().keys():
-        m, s = _BANK_MECH_SEM.get(bank, (0.5, 0.5))
-        mech += m
-        sem += s
-    for anchor in list(query.require_anchors) + list(query.prefer_anchors):
-        row = conn.execute(
-            "SELECT bank FROM anchors WHERE label = ?", (anchor,)
-        ).fetchone()
-        if row:
-            m, s = _BANK_MECH_SEM.get(row["bank"], (0.5, 0.5))
-            w = idf.get(anchor, 1.0)
-            mech += m * w
-            sem += s * w
-    total = mech + sem
-    return mech / total if total > 0 else 0.5
-
-
-def _mode_weights(mode: str, mech_frac: float) -> dict[str, float]:
-    """Weight multipliers for each soft signal, driven by query mode.
-
-    * canonical → PageRank dominates (mechanical/basic query pattern)
-    * niche → rare/absence/super dominate (specialist search)
-    * balanced → fixed defaults
-    * auto → linearly interpolate based on mechanical_fraction
-
-    Return keys: K_PMI, K_RARE, K_ABS, K_SUPER, K_PR, MMR_LAMBDA.
-    """
-    if mode == "canonical":
-        return {"K_PMI": 0.10, "K_RARE": 0.10, "K_ABS": 0.10,
-                "K_SUPER": 0.10, "K_PR": 0.30, "MMR_LAMBDA": 0.9}
-    if mode == "niche":
-        return {"K_PMI": 0.40, "K_RARE": 0.50, "K_ABS": 0.40,
-                "K_SUPER": 0.30, "K_PR": 0.05, "MMR_LAMBDA": 0.5}
-    if mode == "balanced":
-        return {"K_PMI": 0.25, "K_RARE": 0.25, "K_ABS": 0.25,
-                "K_SUPER": 0.20, "K_PR": 0.20, "MMR_LAMBDA": 0.7}
-    # auto — derive from mechanical fraction
-    sem_frac = 1.0 - mech_frac
-    return {
-        "K_PMI": 0.20 + 0.20 * sem_frac,
-        "K_RARE": 0.20 + 0.30 * sem_frac,
-        "K_ABS": 0.15 + 0.25 * sem_frac,
-        "K_SUPER": 0.15 + 0.15 * sem_frac,
-        "K_PR": NAVIGATE_PAGERANK_MAX_BOOST + 0.20 * mech_frac,
-        "MMR_LAMBDA": 0.85 - 0.35 * sem_frac,
-    }
-
-
 def _anchor_counts_over(
     conn: sqlite3.Connection, candidate_ids: list[str]
 ) -> dict[str, int]:
@@ -927,144 +735,6 @@ def _anchor_counts_over(
         for r in rows:
             counts[r["label"]] = counts.get(r["label"], 0) + int(r["n"])
     return counts
-
-
-def _pmi_map(
-    conn: sqlite3.Connection, candidate_ids: list[str], corpus_total: int
-) -> dict[str, float]:
-    """`{anchor: PMI(anchor, candidates)}` for anchors positively correlated
-    with the query's candidate set relative to the corpus."""
-    if not candidate_ids:
-        return {}
-    cand_counts = _anchor_counts_over(conn, candidate_ids)
-    if not cand_counts:
-        return {}
-    corpus_rows = conn.execute(
-        """SELECT a.label, COUNT(DISTINCT ma.model_id) as n
-             FROM anchors a JOIN model_anchors ma ON a.anchor_id = ma.anchor_id
-             GROUP BY a.anchor_id"""
-    ).fetchall()
-    corpus = {r["label"]: int(r["n"]) for r in corpus_rows}
-    cand_total = len(candidate_ids)
-    out: dict[str, float] = {}
-    for label, n_c in cand_counts.items():
-        n_g = corpus.get(label, 0)
-        if n_g == 0:
-            continue
-        pmi = _math.log((n_c / cand_total) / (n_g / corpus_total))
-        if pmi > 0:
-            out[label] = pmi
-    return out
-
-
-def _standards_and_probs(
-    conn: sqlite3.Connection,
-    candidate_ids: list[str],
-    exclude: set[str],
-    threshold: float = NAVIGATE_STANDARDS_THRESHOLD,
-) -> dict[str, float]:
-    """Anchors present in > `threshold` of the candidate sub-corpus, excluding
-    `exclude` (typically the require_anchors, whose absence is impossible).
-    Returned as `{anchor: P(anchor | sub-corpus)}` — the P value drives the
-    absence-bonus (-log(P) is the surprise mass of being missing)."""
-    if not candidate_ids:
-        return {}
-    counts = _anchor_counts_over(conn, candidate_ids)
-    cand_total = len(candidate_ids)
-    return {
-        label: n / cand_total
-        for label, n in counts.items()
-        if label not in exclude and n / cand_total > threshold
-    }
-
-
-def _nav_rare_boost(
-    model_anchors: set[str],
-    prefer_set: set[str],
-    pmi: dict[str, float],
-) -> float:
-    """IDF-weighted (via PMI proxy) match strength on prefer_anchors.
-
-    Returns fraction in [0, 1]: matched-prefer PMI mass / total-prefer PMI
-    mass. A model matching rare high-PMI prefer anchors scores high; matching
-    common low-PMI ones scores low. Absent prefer set → 0 (neutral)."""
-    if not prefer_set:
-        return 0.0
-    total_pmi = sum(pmi.get(a, 0.0) for a in prefer_set)
-    if total_pmi <= 0:
-        return 0.0
-    matched_pmi = sum(pmi.get(a, 0.0) for a in (model_anchors & prefer_set))
-    return matched_pmi / total_pmi
-
-
-def _nav_absence_bonus(
-    model_anchors: set[str], standards: dict[str, float]
-) -> float:
-    """Sum of -log(P(s | candidates)) for standards this model is CONSPICUOUSLY
-    missing. High when the model diverges from the sub-corpus default state
-    (specialist signal). Naturally accumulates for well-characterized
-    specialists; sparse-anchor false positives are a known failure mode of
-    this signal at the corpus-quality layer, not the scoring layer."""
-    return sum(
-        -_math.log(p) for s, p in standards.items() if s not in model_anchors
-    )
-
-
-def _submodular_combine(signals: list[float], decay: float = NAVIGATE_SUBMODULAR_DECAY) -> float:
-    """Combine soft-signal deltas with diminishing returns.
-
-    Returns `1 + Σ signal_i × decay^rank_i` where rank is descending by
-    signal magnitude. The strongest signal counts fully; the second by
-    `decay`; the third by `decay^2`. Prevents flat multiplicative
-    compounding when multiple signals fire the same way (which double-
-    counts what is really one piece of information)."""
-    if not signals:
-        return 1.0
-    sorted_desc = sorted(signals, reverse=True)
-    return 1.0 + sum(sig * (decay ** i) for i, sig in enumerate(sorted_desc))
-
-
-def _mmr_rerank(
-    results: list[NavigationResult],
-    anchor_sets: dict[str, set[str]],
-    lam: float = NAVIGATE_MMR_LAMBDA,
-    top_k: int | None = None,
-) -> list[NavigationResult]:
-    """Maximum Marginal Relevance re-rank. Greedy pick that maximizes
-    `lam × relevance - (1-lam) × max_similarity_to_already_selected`.
-    Similarity = Jaccard over model anchor sets. Preserves the top-K
-    return-count; only reorders within it to reduce near-duplicate stacking
-    (e.g. finbert-tone next to finbert-tone-chinese)."""
-    if len(results) <= 1:
-        return results
-    k = min(top_k or len(results), len(results))
-    pool = list(results)
-    selected: list[NavigationResult] = []
-    while pool and len(selected) < k:
-        best = None
-        best_score = -float("inf")
-        for cand in pool:
-            rel = cand.score
-            if not selected:
-                mmr_score = rel
-            else:
-                cand_anchors = anchor_sets.get(cand.model_id, set())
-                max_sim = 0.0
-                for s in selected:
-                    s_anchors = anchor_sets.get(s.model_id, set())
-                    if cand_anchors and s_anchors:
-                        sim = len(cand_anchors & s_anchors) / len(cand_anchors | s_anchors)
-                        if sim > max_sim:
-                            max_sim = sim
-                mmr_score = lam * rel - (1 - lam) * max_sim * rel
-            if mmr_score > best_score:
-                best_score = mmr_score
-                best = cand
-        if best is None:
-            break
-        selected.append(best)
-        pool.remove(best)
-    return selected
 
 
 def _apply_bank_weights(
@@ -1136,18 +806,16 @@ def navigate(
 ) -> list[NavigationResult]:
     """Structured navigational search — the primary recommendation engine.
 
-    Seven factors, multiplicative:
+    Five factors, multiplicative (R28):
         final_score = bank_alignment * anchor_relevance * seed_similarity
-                      * coherence * context_bias * epa_alignment * soft_combined
+                      * coherence * surprise_factor(surprise)
 
     `coherence` is the bounded contribution of the stored coherence reading (T-G3b/R27): a
     query-relevant additive relation lifts it, a query-relevant overruled or unsettled relation
     lowers it, and it is neutral (1.0) while no reading is stored.
 
-    `soft_combined` folds the v0.4.1 information-theoretic signals (PageRank,
-    PMI match, IDF rarity, absence bonus, superadditive PR x rarity) together
-    submodularly, so each signal adds less than the last. These signals reward
-    rather than filter, so final_score is NOT bounded at 1.0.
+    `surprise_factor` is the bounded lift of the model's stored surprise (T-G1/T-G3c): neutral at
+    1.0 for surprise 0, so it is dormant on the legacy corpus.
 
     Uses batch SQL instead of N+1 per-model lookups.
     """
@@ -1160,7 +828,6 @@ def navigate(
     require_set = set(_canonical(conn, query.require_anchors))
     prefer_set = set(_canonical(conn, query.prefer_anchors))
     avoid_set = set(_canonical(conn, query.avoid_anchors))
-    context_set = set(_canonical(conn, query.context_anchors))
     has_anchor_constraints = bool(require_set or prefer_set or avoid_set)
     prefer_idf_total = sum(idf.get(a, 0.0) for a in prefer_set) if prefer_set else 0.0
 
@@ -1198,61 +865,7 @@ def navigate(
         ).fetchall():
             authors[r["model_id"]] = r["author"] or ""
 
-    # Batch-fetch pagerank + EPA in the SAME query — one round-trip for every
-    # per-model soft signal navigate consumes. Adding another metadata read
-    # per key would N+1 the score loop; one IN + WHERE key IN (...) per
-    # candidate CHUNK stays independent of how many soft signals we wire in.
-    pagerank_by_id: dict[str, float] = {}
-    epa_by_id: dict[str, tuple[float, float, float]] = {}
-    _epa_tmp: dict[str, dict[str, float]] = {}
-    meta_rows = []
-    for chunk in db.chunked(candidate_ids):
-        ph = ",".join("?" for _ in chunk)
-        meta_rows.extend(
-            conn.execute(
-                f"""SELECT model_id, key, value FROM model_metadata
-                    WHERE key IN ('pagerank', 'vibe_e', 'vibe_p', 'vibe_a')
-                      AND model_id IN ({ph})""",
-                chunk,
-            ).fetchall()
-        )
-    for row in meta_rows:
-        try:
-            v = float(row["value"])
-        except (TypeError, ValueError):
-            continue
-        key = row["key"]
-        mid = row["model_id"]
-        if key == "pagerank":
-            pagerank_by_id[mid] = v
-        elif key in ("vibe_e", "vibe_p", "vibe_a"):
-            _epa_tmp.setdefault(mid, {})[key] = v
-    for mid, d in _epa_tmp.items():
-        if len(d) == 3:  # all-or-nothing, matches vibe_axes.load_epa
-            epa_by_id[mid] = (d["vibe_e"], d["vibe_p"], d["vibe_a"])
-    pr_frac_by_id = _pagerank_fractions(pagerank_by_id, candidate_ids)
-
-    # Per-query preparation for the new signals (PMI, standards, mode, bank
-    # weights). All cheap: one anchor-count query for PMI/standards, pure
-    # Python for the rest. Basic queries with no rare anchors / no clear
-    # standards / mode='auto' produce empty PMI + empty standards + balanced
-    # weights → the new signals reduce to their neutral values (0), and
-    # `_submodular_combine([0,0,0,0,0]) == 1.0` — behavior identical to
-    # pre-refactor. Structural correctness without changing basic outcomes.
-    pmi = _pmi_map(conn, candidate_ids, corpus_total=_corpus_total(conn))
-    standards = _standards_and_probs(conn, candidate_ids, exclude=require_set)
-    mech_frac = _mechanical_fraction(query, idf, conn)
-    mode_w = _mode_weights(query.mode or "auto", mech_frac)
     bank_exp = _apply_bank_weights(directions, query.bank_weights)
-    # PMI is scored over PREFER anchors only. Required anchors are a hard
-    # filter, so every candidate carries all of them — their PMI mass is
-    # identical for the whole candidate set. Including it would not rank
-    # anything, but it WOULD win the rank-0 slot in the submodular combine
-    # (it is a large constant), demoting the signals that do discriminate to
-    # decay^1 and decay^2. Measured: excluding it widens score stdev 1.43x.
-    query_anchors_pool = prefer_set
-    max_pmi_match = sum(pmi.get(a, 0.0) for a in query_anchors_pool) or 1.0
-    max_absence = sum(-_math.log(p) for p in standards.values()) or 1.0
 
     # Step 3: Score each candidate
     results: list[NavigationResult] = []
@@ -1267,38 +880,14 @@ def navigate(
         )
         seed_similarity = _nav_seed_similarity(model_anchor_set, seed_anchors, idf)
         coherence = coherence_factor(coherence_relations.get(mid, {}), query_banks)
-        context_bias = _nav_context_bias(model_anchor_set, context_set, idf)
-        epa_alignment = _nav_epa_alignment(
-            epa_by_id.get(mid), (query.vibe_e, query.vibe_p, query.vibe_a)
-        )
-
-        # ── Soft signals combined submodularly (diminishing returns) ──
-        pr_frac = pr_frac_by_id.get(mid, 0.0)
-        pmi_match = (
-            sum(pmi.get(a, 0.0) for a in (model_anchor_set & query_anchors_pool)) / max_pmi_match
-        )
-        rare_boost = _nav_rare_boost(model_anchor_set, prefer_set, pmi)
-        absence = _nav_absence_bonus(model_anchor_set, standards) / max_absence
-        super_ = pr_frac * rare_boost  # joint = superadditive when both fire
-
-        soft_signals = [
-            mode_w["K_PR"] * pr_frac,
-            mode_w["K_PMI"] * pmi_match,
-            mode_w["K_RARE"] * rare_boost,
-            mode_w["K_ABS"] * absence,
-            mode_w["K_SUPER"] * super_,
-        ]
-        soft_combined = _submodular_combine(soft_signals)
-        pagerank_boost_alone = 1.0 + mode_w["K_PR"] * pr_frac  # what PR alone contributed, for surfacing
+        result_surprise = surprise(warranted_anchors.get(mid, set()), idf)
 
         final_score = (
             bank_alignment
             * anchor_relevance
             * seed_similarity
             * coherence
-            * context_bias
-            * epa_alignment
-            * soft_combined
+            * surprise_factor(result_surprise)
         )
 
         pos_out = {
@@ -1312,10 +901,8 @@ def navigate(
                 bank_alignment=bank_alignment,
                 anchor_relevance=anchor_relevance,
                 seed_similarity=seed_similarity,
-                surprise=surprise(warranted_anchors.get(mid, set()), idf),
+                surprise=result_surprise,
                 coherence=coherence,
-                pagerank_boost=pagerank_boost_alone,
-                soft_combined=soft_combined,
                 positions=pos_out,
                 anchor_labels=sorted(model_anchor_set),
                 author=authors.get(mid, ""),
@@ -1324,14 +911,6 @@ def navigate(
 
     results.sort(key=lambda r: r.score, reverse=True)
     top = results[: query.limit]
-    # ── MMR diversify within the returned window ──
-    anchor_sets_by_id = {r.model_id: set(r.anchor_labels) for r in top}
-    top = _mmr_rerank(top, anchor_sets_by_id, lam=mode_w["MMR_LAMBDA"], top_k=len(top))
-    # Cluster AFTER MMR so tie_cluster reflects the actual returned order.
+    # Cluster after the sort so tie_cluster reflects the returned order.
     _mark_tie_clusters(top)
     return top
-
-
-def _corpus_total(conn: sqlite3.Connection) -> int:
-    """Total model count for PMI base rate. Cheap indexed COUNT."""
-    return int(conn.execute("SELECT COUNT(*) FROM models").fetchone()[0])

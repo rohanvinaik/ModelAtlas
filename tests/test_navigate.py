@@ -22,10 +22,12 @@ from model_atlas.query_navigate import (
     _nav_bank_alignment,
     _nav_bank_alignment_weighted,
     bank_score_case,
+    SURPRISE_FACTOR_C,
     coherence_contribution,
     coherence_factor,
     kappa_sem,
     surprise,
+    surprise_factor,
 )
 
 # ---------------------------------------------------------------------------
@@ -451,16 +453,15 @@ class TestNavigateSurprise:
             if r.model_id != "Qwen/Qwen2.5-Coder-1.5B":
                 assert r.surprise == 0.0
 
-    def test_score_is_unchanged_surprise_not_folded_in(self, populated_conn):
-        """With no context or vibe target, the score is the product of the stored factors.
-        If surprise were folded in, Qwen's score would no longer equal that product."""
+    def test_final_score_is_exactly_the_five_factor_product(self, populated_conn):
+        """R28: the score is the five-factor product, with surprise entering as surprise_factor."""
         _stamp_trusted(populated_conn, "Qwen/Qwen2.5-Coder-1.5B", "code-generation")
-        results = navigate(populated_conn, StructuredQuery())
+        results = navigate(populated_conn, StructuredQuery(efficiency=-1))
         assert any(r.surprise > 0 for r in results)
         for r in results:
             expected = (
                 r.bank_alignment * r.anchor_relevance * r.seed_similarity
-                * r.coherence * r.soft_combined
+                * r.coherence * surprise_factor(r.surprise)
             )
             assert r.score == pytest.approx(expected)
 
@@ -766,3 +767,50 @@ class TestNavigateCoherence:
         results = navigate(populated_conn, StructuredQuery(efficiency=-1))
         assert results
         assert all(r.coherence == 1.0 for r in results)
+
+
+# ---------------------------------------------------------------------------
+# T-G3c: the bounded surprise factor and the five-factor score (R28).
+# ---------------------------------------------------------------------------
+
+
+class TestSurpriseFactor:
+    def test_zero_surprise_is_neutral(self):
+        assert surprise_factor(0.0) == 1.0
+
+    def test_a_negative_surprise_is_neutral(self):
+        assert surprise_factor(-1.0) == 1.0
+
+    def test_a_positive_surprise_lifts_within_the_bound(self):
+        for s in (0.1, 1.0, 5.0, 20.0, 100.0):
+            assert 1.0 < surprise_factor(s) < 1.5
+
+    def test_monotone_increasing(self):
+        assert surprise_factor(1.0) < surprise_factor(5.0) < surprise_factor(20.0)
+
+    def test_the_half_saturation_point_is_one_point_two_five(self):
+        assert surprise_factor(SURPRISE_FACTOR_C) == pytest.approx(1.25)
+
+    def test_a_very_large_surprise_approaches_but_stays_under_the_bound(self):
+        assert surprise_factor(1e9) < 1.5
+        assert surprise_factor(1e9) > 1.499
+
+
+class TestFiveFactorNavigate:
+    def setup_method(self):
+        invalidate_idf_cache()
+
+    def test_the_removed_factors_are_not_fields_of_the_result(self):
+        result = NavigationResult(model_id="m", score=1.0)
+        assert not hasattr(result, "soft_combined")
+        assert not hasattr(result, "pagerank_boost")
+        assert hasattr(result, "surprise")
+
+    def test_surprise_factor_is_dormant_on_the_legacy_corpus(self, populated_conn):
+        results = navigate(populated_conn, StructuredQuery(efficiency=-1))
+        assert results
+        for r in results:
+            assert r.surprise == 0.0
+            assert r.score == pytest.approx(
+                r.bank_alignment * r.anchor_relevance * r.seed_similarity * r.coherence
+            )
