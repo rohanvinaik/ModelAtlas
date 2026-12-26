@@ -236,6 +236,28 @@
     "refusal": "",
     "standing": "complete"
   },
+  "src/model_atlas/significance.py::significance_band": {
+    "cut_reasons": [],
+    "function_digest": "4ed0505aca517402",
+    "modulo": {
+      "candidate_equivalent": [
+        "SWAP_720b01f2",
+        "SWAP_5892554c",
+        "SWAP_8fe231cd",
+        "VALUE_20fe9a4e",
+        "VALUE_49a39d59",
+        "VALUE_700412e2"
+      ],
+      "crash_class": [
+        "SWAP_ab734c04",
+        "SWAP_1a42f632",
+        "SWAP_66f185d2",
+        "VALUE_9c08140c"
+      ]
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/standing.py::accepts": {
     "cut_reasons": [],
     "function_digest": "93e6677e5a11112e",

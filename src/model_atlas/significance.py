@@ -1,17 +1,22 @@
 """Pure reachability measures over a model graph's adjacency (T-Q2a).
 
-Each measure takes a plain ``adj: dict[str, dict[str, float]]``, the ``{node: {neighbour:
-weight}}`` shape of ``ModelGraph.adjacency``. They iterate the neighbour keys and ignore
-the edge weights. There is no database and no I/O here, and this module does not import
-``ModelGraph``.
+The measures take a plain adjacency, the ``{node: {neighbour: weight}}`` shape of
+``ModelGraph.adjacency`` (``dict[str, dict[str, float]]``). ``reachable``, ``coverage`` and
+``articulation_points`` take any ``Mapping[str, Collection[str]]``. The connectivity measures read
+only the neighbour keys and ignore the edge weights; ``pagerank`` and ``spread_from_core`` read the
+weights. There is no database and no I/O here. The measures do not import ``ModelGraph``; only the
+graph-facing assembly at the end of this module (T-Q2b2) does.
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from dataclasses import dataclass
+
+from .graph import ModelGraph
 
 
-def reachable(adj: dict[str, dict[str, float]], start: str) -> set[str]:
+def reachable(adj: Mapping[str, Collection[str]], start: str) -> set[str]:
     """Forward-reachable set of `start`, excluding `start` itself. Iterative, cycle-safe (the
     visit order is unspecified; the returned set is the same under any order)."""
     seen: set[str] = set()
@@ -30,7 +35,7 @@ def _all_nodes(adj: Mapping[str, Collection[str]]) -> set[str]:
     return set(adj) | {t for outs in adj.values() for t in outs}
 
 
-def coverage(adj: dict[str, dict[str, float]]) -> dict[str, int]:
+def coverage(adj: Mapping[str, Collection[str]]) -> dict[str, int]:
     """κ per node = size of its forward-reachable set."""
     return {n: len(reachable(adj, n)) for n in _all_nodes(adj)}
 
@@ -184,3 +189,149 @@ def spread_from_core(
                 activation[nbr] = nxt
                 heapq.heappush(heap, (-nxt, depth + 1, nbr))
     return activation
+
+
+@dataclass(frozen=True)
+class SignificanceChannels:
+    reach: int          # κ (coverage, T-Q2a)
+    lineage_reach: int  # κ, lineage edges read both ways; > 0 is the lineage corroboration (R13)
+    activation: float   # core-proximity (spread_from_core)
+    pagerank: float
+    is_bridge: bool     # cut vertex of the lineage subgraph
+
+@dataclass(frozen=True)
+class GraphStats:
+    kappa_lo: int        # 33rd pct of positive reach
+    kappa_hi: int        # 67th pct of positive reach
+    activation_top: float  # 75th pct of positive activation
+    pagerank_top: float    # 75th pct of positive pagerank
+
+
+def _percentile(sorted_vals: list[float], q: float) -> float:
+    """Nearest-rank percentile of an already-sorted list; 0.0 for empty."""
+    if not sorted_vals:
+        return 0.0
+    i = min(int(q * len(sorted_vals)), len(sorted_vals) - 1)
+    return sorted_vals[i]
+
+
+def lineage_subgraph(graph: ModelGraph) -> dict[str, set[str]]:
+    """The model->model edges only (both endpoints are 'model' nodes — by T-Q1 exactly the
+    lineage edges). Articulation points run over this, not the hub-collapsed full graph."""
+    out: dict[str, set[str]] = {}
+    for u, nbrs in graph.adjacency.items():
+        if graph.node_kind.get(u) != "model":
+            continue
+        tgts = {v for v in nbrs if graph.node_kind.get(v) == "model"}
+        if tgts:
+            out[u] = tgts
+    return out
+
+
+def live_core_seed(graph: ModelGraph, percentile: float = 0.99) -> set[str]:
+    """The 'model' and 'org' nodes whose degree is at/above the `percentile` of the degree
+    distribution over those nodes (read off the graph, no hand-curation). Anchors are not seeds."""
+    nodes = [n for n in graph.nodes if graph.node_kind.get(n) in ("model", "org")]
+    if not nodes:
+        return set()
+    degs = sorted(len(graph.adjacency.get(n, {})) for n in nodes)
+    cutoff = degs[min(int(percentile * len(degs)), len(degs) - 1)]
+    return {n for n in nodes if len(graph.adjacency.get(n, {})) >= cutoff}
+
+
+def reach_band_of(reach: int, kappa_lo: int, kappa_hi: int) -> str:
+    """κ base band. reach 0 -> dead; else terciles."""
+    if reach == 0:
+        return "dead"
+    if reach <= kappa_lo:
+        return "low"
+    if reach <= kappa_hi:
+        return "mid"
+    return "high"
+
+
+def significance_band(
+    reach_band: str,
+    is_bridge: bool,
+    is_seed: bool,
+    activation_high: bool,
+    pagerank_high: bool,
+    has_lineage: bool,
+) -> str:
+    """The depth rule (R13), a pure decision over str + bools. Returns 'dead'|'low'|'mid'|'high'.
+
+    κ sets the base band (`reach_band`); a label outside the four falls to the dead floor. A
+    warranted bridge forces the top band. Activation raises one band by core-proximity, EXCEPT a
+    seed's own activation never raises its own band (anti-double-count). PageRank raises one band
+    ONLY with lineage corroboration (`has_lineage`: a lineage edge in either direction), so a
+    publisher hub's PageRank, which has no lineage behind it, does not raise."""
+    labels = ["dead", "low", "mid", "high"]
+    rank = {"dead": 0, "low": 1, "mid": 2, "high": 3}
+    if is_bridge:
+        return "high"
+    idx = rank.get(reach_band, 0)
+    if activation_high and not is_seed:  # core-proximity (R9); the seed's own activation is excluded
+        idx = min(idx + 1, 3)
+    if pagerank_high and has_lineage:  # PageRank amplifies only real model-to-model structure (R13)
+        idx = min(idx + 1, 3)
+    return labels[idx]
+
+
+def band_of(chan: SignificanceChannels, stats: GraphStats, is_seed: bool) -> str:
+    """Shell: derive the str/bool inputs from the channels + stats, call the pure decision.
+    A value of 0.0 is never high, whatever the cut."""
+    activation_high = chan.activation > 0.0 and chan.activation >= stats.activation_top
+    pagerank_high = chan.pagerank > 0.0 and chan.pagerank >= stats.pagerank_top
+    return significance_band(
+        reach_band_of(chan.reach, stats.kappa_lo, stats.kappa_hi),
+        chan.is_bridge,
+        is_seed,
+        activation_high,
+        pagerank_high,
+        chan.lineage_reach > 0,
+    )
+
+
+def measure_significance(
+    graph: ModelGraph,
+) -> tuple[dict[str, SignificanceChannels], GraphStats, set[str]]:
+    """Compute each whole-graph pass once, never per model: coverage over the full graph (reach)
+    and over the undirected lineage graph (lineage_reach), pagerank, spread_from_core and
+    articulation points. Assemble a SignificanceChannels per 'model' node; the GraphStats cuts are
+    read off the positive measured values."""
+    adj = graph.adjacency
+    cov = coverage(adj)
+    pr = pagerank(adj)
+    seed = live_core_seed(graph)
+    act = spread_from_core(adj, seed)
+    lin_adj = lineage_subgraph(graph)
+    # Lineage is read both ways: a base that only receives fine_tuned_from edges is real
+    # model-to-model structure, so its reach counts the links that arrive at it too.
+    undirected_lin: dict[str, set[str]] = {}
+    for u, tgts in lin_adj.items():
+        for v in tgts:
+            undirected_lin.setdefault(u, set()).add(v)
+            undirected_lin.setdefault(v, set()).add(u)
+    lin_cov = coverage(undirected_lin)
+    arts = articulation_points(lin_adj)
+    channels: dict[str, SignificanceChannels] = {}
+    for n in graph.nodes:
+        if graph.node_kind.get(n) != "model":
+            continue
+        channels[n] = SignificanceChannels(
+            reach=cov.get(n, 0),
+            lineage_reach=lin_cov.get(n, 0),
+            activation=act.get(n, 0.0),
+            pagerank=pr.get(n, 0.0),
+            is_bridge=n in arts,
+        )
+    pos_reach = sorted(float(c.reach) for c in channels.values() if c.reach > 0)
+    pos_act = sorted(c.activation for c in channels.values() if c.activation > 0)
+    pos_pr = sorted(c.pagerank for c in channels.values() if c.pagerank > 0)
+    stats = GraphStats(
+        kappa_lo=int(_percentile(pos_reach, 1 / 3)),
+        kappa_hi=int(_percentile(pos_reach, 2 / 3)),
+        activation_top=_percentile(pos_act, 0.75),
+        pagerank_top=_percentile(pos_pr, 0.75),
+    )
+    return channels, stats, seed
