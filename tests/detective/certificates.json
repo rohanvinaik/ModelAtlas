@@ -187,6 +187,16 @@
     "refusal": "",
     "standing": "complete"
   },
+  "src/model_atlas/dynamism.py::dynamism_sign": {
+    "cut_reasons": [],
+    "function_digest": "a9acbe49b3c9fa6a",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/kinds/fingerprint.py::fingerprint": {
     "cut_reasons": [],
     "function_digest": "e63d72c196154f9c",

@@ -120,6 +120,14 @@ CREATE TABLE IF NOT EXISTS model_metadata (
     PRIMARY KEY (model_id, key)
 );
 
+CREATE TABLE IF NOT EXISTS model_metric_history (
+    model_id    TEXT REFERENCES models(model_id),
+    metric      TEXT,
+    value       REAL,
+    captured_at TEXT,
+    PRIMARY KEY (model_id, metric, captured_at)
+);
+
 CREATE INDEX IF NOT EXISTS idx_positions_bank ON model_positions(bank);
 CREATE INDEX IF NOT EXISTS idx_links_source ON model_links(source_id);
 CREATE INDEX IF NOT EXISTS idx_links_target ON model_links(target_id);
@@ -275,6 +283,16 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         conn.execute("SELECT reader_version FROM model_anchors LIMIT 1")
     except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
         conn.execute("ALTER TABLE model_anchors ADD COLUMN reader_version TEXT")
+    # model_metric_history (T-Q3): the same DDL as the _SCHEMA entry.
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS model_metric_history (
+               model_id    TEXT REFERENCES models(model_id),
+               metric      TEXT,
+               value       REAL,
+               captured_at TEXT,
+               PRIMARY KEY (model_id, metric, captured_at)
+           )"""
+    )
 
 
 def init_db(conn: sqlite3.Connection | None = None) -> None:
@@ -456,6 +474,29 @@ def set_metadata(
     )
 
 
+def record_metric_snapshot(
+    conn: sqlite3.Connection, model_id: str, metrics: dict[str, float], captured_at: str
+) -> None:
+    """Record one time-stamped snapshot of a model's shifting metrics (downloads/likes/...).
+    Telemetry for velocity (T-Q3), not a canonical standing claim."""
+    for metric, value in metrics.items():
+        conn.execute(
+            "INSERT OR REPLACE INTO model_metric_history (model_id, metric, value, captured_at) "
+            "VALUES (?, ?, ?, ?)",
+            (model_id, metric, float(value), captured_at),
+        )
+
+
+def fetch_metric_history(conn: sqlite3.Connection, model_id: str, metric: str) -> list[tuple[str, float]]:
+    """A model's (captured_at, value) snapshots for one metric, oldest first."""
+    rows = conn.execute(
+        "SELECT captured_at, value FROM model_metric_history WHERE model_id = ? AND metric = ? "
+        "ORDER BY captured_at",
+        (model_id, metric),
+    ).fetchall()
+    return [(r[0], r[1]) for r in rows]
+
+
 # --- Phase D Helpers ---
 
 
@@ -631,6 +672,8 @@ __all__ = [
     "get_or_create_anchor",
     "link_anchor",
     "set_metadata",
+    "record_metric_snapshot",
+    "fetch_metric_history",
     "get_model",
     "get_anchor_set",
     "find_models_by_anchor",
