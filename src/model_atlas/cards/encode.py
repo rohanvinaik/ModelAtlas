@@ -184,6 +184,7 @@ def _position_item(
             "evidence": f"card:{st.body.predicate}",
             "status": st.standing.status.value,
             "resolution": st.standing.resolution.value,
+            "reader_version": f"{st.rule.id}:{st.rule.version}",
         },
         "host": "card_encode",
         "captured_at": captured_at,
@@ -292,7 +293,13 @@ def encode(
                         "target_id": body.value,
                         "relation": relation,
                     },
-                    "row": {"weight": 1.0},
+                    "row": {
+                        "weight": 1.0,
+                        "reader_version": f"{st.rule.id}:{st.rule.version}",
+                        "status": st.standing.status.value,
+                        "resolution": st.standing.resolution.value,
+                        "warrant": canonical(st.standing.warrant),
+                    },
                     "host": "card_encode",
                     "captured_at": captured_at,
                 }

@@ -17,6 +17,7 @@ from model_atlas.cards.encode import (
 from model_atlas.cards.statement import Literal, Opaque, Rule, Statement, canonical
 from model_atlas.cell import NEG, POS, ZERO
 from model_atlas.contract import EvidenceType, Provenance
+from model_atlas.db_queries import is_trusted
 from model_atlas.standing import Resolution, Standing, Status
 
 MODEL = "org/model-7b"
@@ -264,6 +265,7 @@ def test_parameter_size_writes_a_cell_and_a_position() -> None:
             "evidence": "card:parameter_size",
             "status": "known",
             "resolution": "resolved",
+            "reader_version": "frontmatter:1",
         },
         "host": "card_encode",
         "captured_at": "T",
@@ -367,7 +369,13 @@ def test_base_model_writes_stub_link_cell_and_lineage_position() -> None:
         "op": "upsert",
         "table": "model_links",
         "key": {"source_id": MODEL, "target_id": "org/m", "relation": "fine_tuned_from"},
-        "row": {"weight": 1.0},
+        "row": {
+            "weight": 1.0,
+            "reader_version": "frontmatter:1",
+            "status": "known",
+            "resolution": "resolved",
+            "warrant": canonical(WARRANT),
+        },
         "host": "card_encode",
         "captured_at": "T",
     }
@@ -445,6 +453,20 @@ def test_cell_warrant_is_the_canonical_form_of_the_standing_warrant() -> None:
 def test_reader_version_is_the_rule_id_and_version() -> None:
     cell = encode(MODEL, [_statement("parameter_size", "7B")])[0]
     assert cell["row"]["reader_version"] == "frontmatter:1"
+
+
+def test_a_lineage_statement_stamps_its_position_and_link_with_the_reader_and_standing() -> None:
+    statement = _statement("base_model", "org/m")
+    items = encode(MODEL, [statement])
+    (position,) = _tables(items, "model_positions")
+    (link,) = _tables(items, "model_links")
+    assert position["row"]["reader_version"] == "frontmatter:1"
+    assert is_trusted(position["row"]["reader_version"])
+    assert link["row"]["reader_version"] == "frontmatter:1"
+    assert is_trusted(link["row"]["reader_version"])
+    assert link["row"]["status"] == statement.standing.status.value
+    assert link["row"]["resolution"] == statement.standing.resolution.value
+    assert link["row"]["warrant"] == canonical(statement.standing.warrant)
 
 
 def test_items_come_in_statement_order() -> None:
