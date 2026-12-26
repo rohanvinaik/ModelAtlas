@@ -1,4 +1,4 @@
-"""Tests for the cross-bank decomposition (T-C1, R10/R19/R21).
+"""Tests for the cross-bank decomposition (T-C1, R10/R19/R21) and the presence measures on it (T-C2a).
 
 `presence_state` is the pure decision. The readers and `decompose` run on the in-memory
 `conn` fixture. A legacy position (reader_version NULL) is not trusted evidence, so an
@@ -7,6 +7,8 @@ all-legacy model decomposes to all "absent"; the trusted cases stamp a reader_ve
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from model_atlas import admin, db
@@ -14,8 +16,13 @@ from model_atlas.cell import NEG, POS, SILENT, ZERO
 from model_atlas.contract import Bank
 from model_atlas.cross_bank_coherence import (
     BankCell,
+    BankDecomposition,
     _sign_to_mask,
+    config_surprise,
+    corpus_patterns,
     decompose,
+    present_by_bank,
+    presence_pattern,
     presence_state,
 )
 from model_atlas.db_queries import batch_get_position_cells, batch_get_position_signals
@@ -259,3 +266,147 @@ def test_a_trusted_position_at_or_under_the_confidence_floor_reads_no_opinion(
     cell = decompose(conn, "m").cells["TRAINING"]
     assert cell.presence == presence
     assert (cell.sign, cell.depth, cell.confidence) == (1, 1, confidence)
+
+
+# ── the presence measures: hand-built decompositions ──────────────────
+#
+# present_by_bank, presence_pattern, corpus_patterns and config_surprise are pure structure over
+# BankDecomposition, so the fixtures are built directly: all eight banks, the unnamed ones absent.
+
+
+def _decomp(model_id: str, presences: dict[str, str]) -> BankDecomposition:
+    cells = {
+        bank: BankCell(
+            bank=bank,
+            presence=presences.get(bank, "absent"),
+            sign=0,
+            depth=0,
+            confidence=0.0,
+            layer="",
+            anchors=(),
+            warrant="",
+        )
+        for bank in (b.value for b in Bank)
+    }
+    return BankDecomposition(model_id=model_id, cells=cells)
+
+
+# ── present_by_bank: which cells seed a bank ──────────────────────────
+
+
+def test_only_a_known_or_interpolated_cell_seeds_its_bank():
+    decomps = {
+        "m1": _decomp("m1", {"QUALITY": "known", "LINEAGE": "interpolated"}),
+        "m2": _decomp(
+            "m2",
+            {
+                "QUALITY": "zero",
+                "LINEAGE": "silent",
+                "DOMAIN": "unsettled",
+                "TRAINING": "no_opinion",
+                "CAPABILITY": "conflict",
+            },
+        ),
+    }
+    assert present_by_bank(decomps) == {"QUALITY": {"m1"}, "LINEAGE": {"m1"}}
+
+
+def test_present_by_bank_groups_the_model_ids_under_their_bank():
+    decomps = {
+        "m1": _decomp("m1", {"QUALITY": "known"}),
+        "m2": _decomp("m2", {"QUALITY": "interpolated", "DOMAIN": "known"}),
+        "m3": _decomp("m3", {"DOMAIN": "known"}),
+    }
+    assert present_by_bank(decomps) == {"QUALITY": {"m1", "m2"}, "DOMAIN": {"m2", "m3"}}
+
+
+def test_an_all_absent_corpus_seeds_no_bank():
+    decomps = {"m1": _decomp("m1", {}), "m2": _decomp("m2", {})}
+    assert present_by_bank(decomps) == {}
+    assert present_by_bank({}) == {}
+
+
+# ── presence_pattern: the eight-bank key ──────────────────────────────
+
+
+def test_a_presence_pattern_has_eight_entries_in_bank_order():
+    d = _decomp("m", {"LINEAGE": "interpolated", "QUALITY": "known", "TRAINING": "zero"})
+    assert len(presence_pattern(d)) == 8
+    assert presence_pattern(d) == (False, False, False, False, True, False, True, False)
+
+
+def test_a_presence_pattern_is_true_exactly_at_the_present_banks():
+    order = [b.value for b in Bank]
+    d = _decomp("m", {"ARCHITECTURE": "known", "TRAINING": "interpolated", "DOMAIN": "unsettled"})
+    pattern = presence_pattern(d)
+    present = [order[i] for i, is_present in enumerate(pattern) if is_present]
+    assert present == ["ARCHITECTURE", "TRAINING"]
+
+
+def test_all_known_is_all_true_and_no_cell_present_is_all_false():
+    assert presence_pattern(_decomp("m", {b.value: "known" for b in Bank})) == (True,) * 8
+    assert presence_pattern(_decomp("m", {})) == (False,) * 8
+
+
+# ── corpus_patterns: frequencies and the total ────────────────────────
+
+
+def test_identical_presence_patterns_are_counted_together():
+    decomps = {
+        "m1": _decomp("m1", {"QUALITY": "known"}),
+        "m2": _decomp("m2", {"QUALITY": "interpolated"}),
+        "m3": _decomp("m3", {"LINEAGE": "known"}),
+    }
+    counts, total = corpus_patterns(decomps)
+    quality_pattern = presence_pattern(decomps["m1"])
+    lineage_pattern = presence_pattern(decomps["m3"])
+    assert counts == {quality_pattern: 2, lineage_pattern: 1}
+    assert total == 3
+
+
+def test_the_total_is_the_model_count_and_an_empty_corpus_counts_nothing():
+    decomps = {f"m{i}": _decomp(f"m{i}", {}) for i in range(5)}
+    counts, total = corpus_patterns(decomps)
+    assert total == 5
+    assert counts == {(False,) * 8: 5}
+    assert corpus_patterns({}) == ({}, 0)
+
+
+# ── config_surprise: −log P(pattern | corpus) ─────────────────────────
+
+
+def test_an_unseen_pattern_has_no_surprise():
+    counts = {(True,) + (False,) * 7: 3}
+    assert config_surprise((False,) * 8, counts, 3) == 0.0
+
+
+def test_an_empty_corpus_has_no_surprise():
+    assert config_surprise((True,) + (False,) * 7, {}, 0) == 0.0
+
+
+def test_a_pattern_in_half_the_corpus_has_surprise_minus_log_one_half():
+    common = (True,) + (False,) * 7
+    counts = {common: 2, (False,) * 7 + (True,): 1, (False,) * 8: 1}
+    assert config_surprise(common, counts, 4) == pytest.approx(-math.log(0.5))
+
+
+def test_a_rarer_pattern_is_more_surprising_than_a_common_one():
+    common = (True,) + (False,) * 7
+    rare = (False,) * 7 + (True,)
+    counts = {common: 2, rare: 1, (False,) * 8: 1}
+    assert config_surprise(rare, counts, 4) > config_surprise(common, counts, 4)
+    assert config_surprise(rare, counts, 4) == pytest.approx(-math.log(0.25))
+
+
+def test_corpus_patterns_feed_config_surprise_so_the_rarer_configuration_reads_larger():
+    decomps = {
+        "m1": _decomp("m1", {"QUALITY": "known"}),
+        "m2": _decomp("m2", {"QUALITY": "known"}),
+        "m3": _decomp("m3", {"LINEAGE": "known"}),
+        "m4": _decomp("m4", {}),
+    }
+    counts, total = corpus_patterns(decomps)
+    common = presence_pattern(decomps["m1"])
+    rare = presence_pattern(decomps["m3"])
+    assert config_surprise(common, counts, total) == pytest.approx(-math.log(0.5))
+    assert config_surprise(rare, counts, total) == pytest.approx(-math.log(0.25))

@@ -5,6 +5,7 @@ within one bank). T-C1 is the per-model decomposition below; the coherence MEASU
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from dataclasses import dataclass, field
 
@@ -112,3 +113,47 @@ def decompose(conn: sqlite3.Connection, model_id: str) -> BankDecomposition:
             warrant=warrant,
         )
     return BankDecomposition(model_id=model_id, cells=out)
+
+
+PRESENT_STATES = frozenset({"known", "interpolated"})
+
+
+def present_by_bank(decompositions: dict[str, BankDecomposition]) -> dict[str, set[str]]:
+    """{bank: {model_ids present (known/interpolated) in that bank}} — the spread seeds per bank.
+    Only a decided present position seeds; zero/silent/absent/unsettled/no_opinion do not."""
+    out: dict[str, set[str]] = {}
+    for model_id, decomp in decompositions.items():
+        for bank, cell in decomp.cells.items():
+            if cell.presence in PRESENT_STATES:
+                out.setdefault(bank, set()).add(model_id)
+    return out
+
+
+def presence_pattern(decomp: BankDecomposition) -> tuple[bool, ...]:
+    """The model's 8-bank present/absent pattern, banks in `Bank` order — the config_surprise key.
+    'present' here is a decided position (known/interpolated); every other state is not-present."""
+    return tuple(
+        decomp.cells[b.value].presence in PRESENT_STATES for b in Bank
+    )
+
+
+def corpus_patterns(
+    decompositions: dict[str, BankDecomposition],
+) -> tuple[dict[tuple[bool, ...], int], int]:
+    """Corpus frequencies of the presence pattern: ({pattern: count}, total). Computed once (§13)."""
+    counts: dict[tuple[bool, ...], int] = {}
+    for decomp in decompositions.values():
+        pat = presence_pattern(decomp)
+        counts[pat] = counts.get(pat, 0) + 1
+    return counts, len(decompositions)
+
+
+def config_surprise(
+    pattern: tuple[bool, ...], counts: dict[tuple[bool, ...], int], total: int
+) -> float:
+    """−log P(pattern | corpus). 0.0 for an unseen pattern or an empty corpus (no claim). A rarer
+    pattern is more surprising (larger)."""
+    count = counts.get(pattern, 0)
+    if count == 0 or total == 0:
+        return 0.0
+    return -math.log(count / total)
