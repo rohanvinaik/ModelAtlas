@@ -211,7 +211,7 @@ def main() -> int:
             print(f"  progress: {i}/{len(flagged)}  fetched={stats['fetched']} "
                   f"404={stats['404']} extract_ok={stats['extract_ok']}")
         try:
-            inp = hf.get_detail(mid)
+            inp = hf.get_detail(mid).model_input
             stats["fetched"] += 1
         except (RepositoryNotFoundError, EntryNotFoundError):
             stats["404"] += 1

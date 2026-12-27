@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from huggingface_hub import ModelCardData
 
 from model_atlas.sources.base import SourceAdapter, SourceSearchResult
+from model_atlas.sources.context import ModelContext
 from model_atlas.sources.huggingface import HuggingFaceAdapter
 from model_atlas.sources.ollama import OllamaAdapter, _parse_param_size
 
@@ -46,7 +50,12 @@ class TestRegistry:
             def get_detail(self, model_id):
                 from model_atlas.extraction.deterministic import ModelInput
 
-                return ModelInput(model_id=model_id)
+                return ModelContext(
+                    model_input=ModelInput(model_id=model_id),
+                    card_text="",
+                    base_model=None,
+                    last_modified=None,
+                )
 
         register_source(DummyAdapter())
         assert get_source("dummy").name == "dummy"
@@ -85,6 +94,132 @@ class TestHuggingFaceAdapter:
         ):
             results = adapter.search("test")
         assert results == []
+
+
+def _hf_info(**overrides):
+    """A model_info response with every field get_detail reads set explicitly."""
+    fields = {
+        "id": "test-user/test-model",
+        "author": "test-user",
+        "pipeline_tag": "text-generation",
+        "tags": ["text-generation", "pytorch"],
+        "library_name": "transformers",
+        "likes": 50,
+        "downloads": 1000,
+        "created_at": datetime(2024, 5, 6, 7, 8, 9, tzinfo=timezone.utc),
+        "license": "mit",
+        "safetensors": {"total": 7000000000},
+        "cardData": ModelCardData(
+            base_model="test-user/base", ignore_metadata_errors=True
+        ),
+        "last_modified": datetime(2025, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
+    }
+    fields.update(overrides)
+    return SimpleNamespace(**fields)
+
+
+def _fake_download(readme_path, config_path, *, readme_error=None):
+    """A hf_hub_download stand-in: real files for config.json and README.md."""
+
+    def fake(repo_id, filename, cache_dir=None):
+        if filename == "config.json":
+            return str(config_path)
+        if filename == "README.md":
+            if readme_error is not None:
+                raise readme_error
+            return str(readme_path)
+        raise AssertionError(f"unexpected download: {filename}")
+
+    return fake
+
+
+class TestHuggingFaceModelContext:
+    def _write_files(self, tmp_path, readme_text):
+        readme = tmp_path / "README.md"
+        readme.write_text(readme_text, encoding="utf-8")
+        config = tmp_path / "config.json"
+        config.write_text(json.dumps({"model_type": "llama"}), encoding="utf-8")
+        return readme, config
+
+    def test_get_detail_returns_model_context(self, tmp_path):
+        from model_atlas.extraction.deterministic import ModelInput
+
+        card = "---\nlicense: mit\nbase_model: test-user/base\n---\n# Test\nBody.\n"
+        readme, config = self._write_files(tmp_path, card)
+        adapter = HuggingFaceAdapter()
+        with patch.object(adapter._api, "model_info", return_value=_hf_info()):
+            with patch(
+                "model_atlas.sources.huggingface.hf_hub_download",
+                side_effect=_fake_download(readme, config),
+            ):
+                ctx = adapter.get_detail("test-user/test-model")
+
+        assert isinstance(ctx, ModelContext)
+        assert ctx.model_input == ModelInput(
+            model_id="test-user/test-model",
+            author="test-user",
+            pipeline_tag="text-generation",
+            tags=["text-generation", "pytorch"],
+            library_name="transformers",
+            likes=50,
+            downloads=1000,
+            created_at="2024-05-06 07:08:09+00:00",
+            license_str="mit",
+            safetensors_info={"total": 7000000000},
+            config={"model_type": "llama"},
+        )
+        assert ctx.card_text == card
+        assert ctx.base_model == "test-user/base"
+        assert ctx.last_modified == "2025-01-02 03:04:05+00:00"
+
+    def test_absent_card_data_and_last_modified_are_none(self, tmp_path):
+        readme, config = self._write_files(tmp_path, "# Card\n")
+        adapter = HuggingFaceAdapter()
+        info = _hf_info(cardData=None, last_modified=None)
+        with patch.object(adapter._api, "model_info", return_value=info):
+            with patch(
+                "model_atlas.sources.huggingface.hf_hub_download",
+                side_effect=_fake_download(readme, config),
+            ):
+                ctx = adapter.get_detail("test-user/test-model")
+
+        assert ctx.base_model is None
+        assert ctx.last_modified is None
+        assert ctx.card_text == "# Card\n"
+
+    def test_card_text_is_empty_when_readme_download_fails(self, tmp_path):
+        readme, config = self._write_files(tmp_path, "unused")
+        adapter = HuggingFaceAdapter()
+        with patch.object(adapter._api, "model_info", return_value=_hf_info()):
+            with patch(
+                "model_atlas.sources.huggingface.hf_hub_download",
+                side_effect=_fake_download(
+                    readme, config, readme_error=OSError("no card")
+                ),
+            ):
+                ctx = adapter.get_detail("test-user/test-model")
+
+        assert ctx.card_text == ""
+        assert ctx.model_input.model_id == "test-user/test-model"
+        assert ctx.base_model == "test-user/base"
+
+    def test_fetch_card_returns_full_readme_text(self, tmp_path):
+        text = "---\nlicense: mit\n---\nBody\n"
+        readme, config = self._write_files(tmp_path, text)
+        adapter = HuggingFaceAdapter()
+        with patch(
+            "model_atlas.sources.huggingface.hf_hub_download",
+            side_effect=_fake_download(readme, config),
+        ):
+            assert adapter.fetch_card("test-user/test-model") == text
+
+    def test_fetch_card_is_empty_when_download_raises(self):
+        adapter = HuggingFaceAdapter()
+        with patch(
+            "model_atlas.sources.huggingface.hf_hub_download",
+            side_effect=OSError("no card"),
+        ):
+            assert adapter.fetch_card("test-user/no-card") == ""
 
 
 class TestOllamaAdapter:
@@ -165,10 +300,13 @@ class TestOllamaAdapter:
         }
 
         with patch.object(adapter, "_request", return_value=mock_response):
-            inp = adapter.get_detail("llama3:latest")
+            ctx = adapter.get_detail("llama3:latest")
 
-        assert inp.model_id == "llama3:latest"
-        assert "llama" in inp.tags
+        assert ctx.model_input.model_id == "llama3:latest"
+        assert "llama" in ctx.model_input.tags
+        assert ctx.card_text == ""
+        assert ctx.base_model is None
+        assert ctx.last_modified is None
 
     def test_anchors_for_model(self):
         adapter = OllamaAdapter()

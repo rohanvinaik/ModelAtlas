@@ -143,7 +143,7 @@ def main() -> int:
         if i % 25 == 0:
             log.info("  fetch progress: %d / %d", i, len(need_fetch))
         try:
-            inp = hf.get_detail(model_id)
+            inp = hf.get_detail(model_id).model_input
             fetched_ok += 1
         except (RepositoryNotFoundError, EntryNotFoundError):
             fetched_404 += 1

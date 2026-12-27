@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
-from ..extraction.deterministic import ModelInput
+from .context import ModelContext
 
 
 @dataclass
@@ -43,8 +43,8 @@ class SourceAdapter(ABC):
         """Search for models matching the query."""
 
     @abstractmethod
-    def get_detail(self, model_id: str) -> ModelInput:
-        """Get full model details as a ModelInput for extraction."""
+    def get_detail(self, model_id: str) -> ModelContext:
+        """Get full model details as a ModelContext for extraction."""
 
     def fetch_config(self, model_id: str) -> dict | None:
         """Fetch model config.json. Optional — returns None by default."""

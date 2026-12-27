@@ -742,7 +742,7 @@ def _build_index_ollama(  # pragma: no cover — calls Ollama adapter
     count = 0
     for r in results:
         try:
-            inp = adapter.get_detail(r.model_id)
+            inp = adapter.get_detail(r.model_id).model_input
             from .extraction.pipeline import extract_and_store
 
             extract_and_store(conn, inp)

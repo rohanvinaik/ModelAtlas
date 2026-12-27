@@ -12,6 +12,7 @@ import urllib.request
 
 from ..extraction.deterministic import ModelInput
 from .base import SourceAdapter, SourceSearchResult
+from .context import ModelContext
 
 logger = logging.getLogger(__name__)
 
@@ -108,13 +109,18 @@ class OllamaAdapter(SourceAdapter):
                 break
         return results
 
-    def get_detail(self, model_id: str) -> ModelInput:
+    def get_detail(self, model_id: str) -> ModelContext:
         """Get model details from Ollama's /api/show endpoint."""
         try:
             resp = self._request("POST", "/api/show", {"name": model_id})
         except (urllib.error.URLError, OSError) as e:
             logger.warning("Ollama get_detail failed for %s: %s", model_id, e)
-            return ModelInput(model_id=model_id)
+            return ModelContext(
+                model_input=ModelInput(model_id=model_id),
+                card_text="",
+                base_model=None,
+                last_modified=None,
+            )
 
         details = resp.get("details", {})
 
@@ -153,7 +159,12 @@ class OllamaAdapter(SourceAdapter):
             config=config if config else None,
         )
 
-        return inp
+        return ModelContext(
+            model_input=inp,
+            card_text="",
+            base_model=None,
+            last_modified=None,
+        )
 
     def _get_anchors_for_model(self, details: dict) -> list[str]:
         """Derive anchors from Ollama model details."""
