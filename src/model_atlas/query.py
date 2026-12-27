@@ -301,10 +301,6 @@ def search(
             + WEIGHT_FUZZY * f_score
         )
 
-        # Vibe summary from metadata
-        vibe = model_data.get("metadata", {}).get("vibe_summary", {})
-        vibe_text = vibe.get("value", "") if isinstance(vibe, dict) else ""
-
         results.append(
             SearchResult(
                 model_id=mid,
@@ -315,7 +311,6 @@ def search(
                 fuzzy_score=f_score,
                 positions=positions,
                 anchor_labels=sorted(model_anchor_labels),
-                vibe_summary=vibe_text,
                 author=row["author"] or "",
             )
         )

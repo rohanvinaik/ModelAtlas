@@ -61,7 +61,6 @@ def format_network_results(network_results: list) -> list[dict]:
             },
             "positions": r.positions,
             "anchors": r.anchor_labels[:15],
-            "vibe": r.vibe_summary,
         }
         for r in network_results
     ]

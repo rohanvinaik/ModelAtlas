@@ -848,6 +848,15 @@ class TestFiveFactorNavigate:
         assert not hasattr(result, "pagerank_boost")
         assert hasattr(result, "surprise")
 
+    def test_the_vibe_product_is_not_a_field_of_the_result(self, populated_conn):
+        # R32/D7: the vibe product is retired. No navigation result has a vibe field.
+        vibe_names = ("vibe_summary", "vibe_e", "vibe_p", "vibe_a")
+        bare = NavigationResult(model_id="m", score=1.0)
+        assert not any(hasattr(bare, name) for name in vibe_names)
+        results = navigate(populated_conn, StructuredQuery())
+        assert results
+        assert not any(hasattr(r, name) for r in results for name in vibe_names)
+
     def test_surprise_factor_is_dormant_on_the_legacy_corpus(self, populated_conn):
         results = navigate(populated_conn, StructuredQuery(efficiency=-1))
         assert results

@@ -49,7 +49,6 @@ def _make_search_result(
     fuzzy_score: float = 0.6,
     positions: dict | None = None,
     anchor_labels: list[str] | None = None,
-    vibe_summary: str = "A versatile model.",
     author: str = "test",
 ) -> SearchResult:
     return SearchResult(
@@ -61,7 +60,6 @@ def _make_search_result(
         fuzzy_score=fuzzy_score,
         positions=positions or {},
         anchor_labels=anchor_labels or ["decoder-only", "chat"],
-        vibe_summary=vibe_summary,
         author=author,
     )
 
@@ -140,12 +138,13 @@ class TestFormatNetworkResults:
         formatted = format_network_results([r])
         assert len(formatted[0]["anchors"]) == 15
 
-    def test_includes_vibe_and_positions(self):
+    def test_includes_positions_and_no_vibe(self):
         positions = {"ARCHITECTURE": {"sign": 0, "depth": 0}}
-        r = _make_search_result(positions=positions, vibe_summary="Great for code.")
+        r = _make_search_result(positions=positions)
         formatted = format_network_results([r])
-        assert formatted[0]["vibe"] == "Great for code."
         assert formatted[0]["positions"] == positions
+        # R32/D7: the vibe product is retired. A formatted result has no vibe key.
+        assert "vibe" not in formatted[0]
 
     def test_empty_results(self):
         assert format_network_results([]) == []

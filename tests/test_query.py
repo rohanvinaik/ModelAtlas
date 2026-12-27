@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from model_atlas.query import compare, invalidate_idf_cache, lineage, search, similar_to
-from model_atlas.query_types import StructuredQuery
+from model_atlas.query_types import SearchResult, StructuredQuery
 
 
 class TestSearch:
@@ -36,6 +36,15 @@ class TestSearch:
     def test_empty_network(self, conn):
         results = search(conn, "anything", limit=10)
         assert results == []
+
+    def test_the_vibe_product_is_not_a_field_of_the_result(self, populated_conn):
+        # R32/D7: the vibe product is retired. No search result has a vibe field.
+        vibe_names = ("vibe_summary", "vibe_e", "vibe_p", "vibe_a")
+        bare = SearchResult(model_id="m", score=1.0)
+        assert not any(hasattr(bare, name) for name in vibe_names)
+        results = search(populated_conn, "language model", limit=10)
+        assert results
+        assert not any(hasattr(r, name) for r in results for name in vibe_names)
 
 
 class TestSimilarTo:

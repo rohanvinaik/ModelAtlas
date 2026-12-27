@@ -45,7 +45,6 @@ class SearchResult:
     fuzzy_score: float = 0.0
     positions: dict[str, dict] = field(default_factory=dict)
     anchor_labels: list[str] = field(default_factory=list)
-    vibe_summary: str = ""
     author: str = ""
 
 
@@ -183,7 +182,6 @@ class NavigationResult:
     weighs 0.0 and adds no κ mass. Read by `_anchor_hints` and `_axis_hints`."""
     positions: dict[str, dict] = field(default_factory=dict)
     anchor_labels: list[str] = field(default_factory=list)
-    vibe_summary: str = ""
     author: str = ""
     tie_cluster_id: int | None = None
     """When a run of top results falls within `epsilon` (default 0.05) of
