@@ -321,8 +321,6 @@ Add that to any MCP-compatible client (Claude Code, Cursor, VS Code). Your LLM c
 | `list_model_sources` | Which model sources are registered and reachable |
 | `hf_build_index` | Ingest new models from HuggingFace or Ollama (certifier-enforced) |
 | `hf_index_status` | Network statistics: model count, anchor distribution, coverage |
-| `set_model_vibe` | Set or update a model's vibe summary and extra anchors |
-| `phase_e_status` | Web-enrichment progress: enriched count, benchmark scores, recent runs |
 
 ## What this is not
 

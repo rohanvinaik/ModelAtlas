@@ -91,7 +91,7 @@ snapshot predating the tables rather than raising.
 
 ### Tool CLI
 - The user-facing CLI is `model_atlas.ingest_cli`, not `model_atlas.ingest`. The latter has no CLI dispatch.
-- MCP tool surface: `src/model_atlas/server.py` (10 tools). When adding/removing tools, update `AGENTS.md`, `README.md`, and `docs/DESIGN.md` in the same change. Verify count with `grep -Rho "@mcp.tool()" src/model_atlas/server.py | wc -l`.
+- MCP tool surface: `src/model_atlas/server.py` (8 tools). When adding/removing tools, update `AGENTS.md`, `README.md`, and `docs/DESIGN.md` in the same change. Verify count with `grep -Rho "@mcp.tool()" src/model_atlas/server.py | wc -l`.
 
 ### The refinement loop (`navigate_models` → `refine`)
 - `navigate_models` returns a `refine` block beside `results`. Built by

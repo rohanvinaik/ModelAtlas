@@ -14,7 +14,6 @@ from model_atlas.server import (
     hf_index_status,
     hf_search_models,
     navigate_models,
-    set_model_vibe,
 )
 
 
@@ -36,67 +35,6 @@ def _patch_db(monkeypatch, conn):
     monkeypatch.setattr(
         "model_atlas.server.db.get_connection", lambda: _NoCloseConn(conn)
     )
-
-
-class TestSetModelVibe:
-    def test_set_vibe_stores_summary(self, populated_conn, monkeypatch):
-        _patch_db(monkeypatch, populated_conn)
-        result = json.loads(
-            set_model_vibe(
-                "meta-llama/Llama-3.1-8B-Instruct",
-                "A versatile 8B instruct model excelling at general tasks.",
-            )
-        )
-        assert result["status"] == "updated"
-        assert (
-            result["vibe_summary"]
-            == "A versatile 8B instruct model excelling at general tasks."
-        )
-
-        # Verify stored in metadata
-        model = db.get_model(populated_conn, "meta-llama/Llama-3.1-8B-Instruct")
-        assert model is not None
-        vibe_meta = model["metadata"].get("vibe_summary", {})
-        assert (
-            vibe_meta["value"]
-            == "A versatile 8B instruct model excelling at general tasks."
-        )
-
-    def test_set_vibe_with_extra_anchors(self, populated_conn, monkeypatch):
-        _patch_db(monkeypatch, populated_conn)
-        result = json.loads(
-            set_model_vibe(
-                "meta-llama/Llama-3.1-8B-Instruct",
-                "Great for tool-calling workflows.",
-                extra_anchors=["tool-calling", "orchestration"],
-            )
-        )
-        assert result["status"] == "updated"
-        assert "tool-calling" in result["anchors_added"]
-        assert "orchestration" in result["anchors_added"]
-
-        # Verify anchors are linked
-        anchors = db.get_anchor_set(populated_conn, "meta-llama/Llama-3.1-8B-Instruct")
-        assert "tool-calling" in anchors
-        assert "orchestration" in anchors
-
-    def test_set_vibe_missing_model(self, conn, monkeypatch):
-        _patch_db(monkeypatch, conn)
-        result = json.loads(set_model_vibe("nonexistent/Model", "some vibe"))
-        assert "error" in result
-
-    def test_set_vibe_new_anchor_gets_vibes_source(self, populated_conn, monkeypatch):
-        _patch_db(monkeypatch, populated_conn)
-        set_model_vibe(
-            "meta-llama/Llama-3.1-8B-Instruct",
-            "Custom vibe.",
-            extra_anchors=["brand-new-anchor"],
-        )
-        row = populated_conn.execute(
-            "SELECT source FROM anchors WHERE label = 'brand-new-anchor'"
-        ).fetchone()
-        assert row is not None
-        assert row["source"] == "vibes"
 
 
 class TestHfGetModelDetail:

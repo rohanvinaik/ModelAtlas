@@ -742,10 +742,9 @@ def _build_index_ollama(  # pragma: no cover — calls Ollama adapter
     count = 0
     for r in results:
         try:
-            inp = adapter.get_detail(r.model_id).model_input
-            from .extraction.pipeline import extract_and_store
+            from .ingest_model import ingest_model
 
-            extract_and_store(conn, inp)
+            ingest_model(conn, r.model_id, source=adapter)
             count += 1
         except Exception:
             logger.warning(
@@ -890,67 +889,6 @@ def search_models(  # pragma: no cover — calls source adapters
 
 
 @mcp.tool()
-def set_model_vibe(
-    model_id: str,
-    vibe_summary: str,
-    extra_anchors: list[str] | None = None,
-) -> str:
-    """Set the vibe summary and optional extra anchors for a model.
-
-    Called by the LLM after reading a model card or understanding a model's
-    characteristics. The LLM IS the NLP extraction tier — delegate vibes
-    extraction to the calling model rather than building NLP in Python.
-
-    Args:
-        model_id: Full model ID (e.g. "meta-llama/Llama-3.1-8B-Instruct")
-        vibe_summary: One sentence capturing the model's distinctive feel
-        extra_anchors: Optional anchor labels to add (e.g. ["tool-calling", "reasoning"])
-    """
-    conn = db.get_connection()
-    try:
-        # Verify model exists
-        model_data = db.get_model(conn, model_id)
-        if not model_data:
-            return json.dumps({"error": f"Model '{model_id}' not found in network"})
-
-        # Store vibe summary
-        db.set_metadata(conn, model_id, "vibe_summary", vibe_summary, "str")
-
-        # Add extra anchors with vibes provenance
-        anchors_added = []
-        if extra_anchors:
-            from .admin import ensure_anchor
-
-            for label in extra_anchors:
-                # Infer bank from existing anchor vocabulary, default to CAPABILITY
-                existing = conn.execute(
-                    "SELECT bank FROM anchors WHERE label = ?", (label,)
-                ).fetchone()
-                bank = existing["bank"] if existing else "CAPABILITY"
-                anchor_id = ensure_anchor(
-                    conn,
-                    label,
-                    bank,
-                    source="vibes",
-                    reason=f"set_model_vibe MCP tool call for {model_id}",
-                )
-                db.link_anchor(conn, model_id, anchor_id, confidence=0.5)
-                anchors_added.append(label)
-
-        conn.commit()
-        return json.dumps(
-            {
-                "status": "updated",
-                "model_id": model_id,
-                "vibe_summary": vibe_summary,
-                "anchors_added": anchors_added,
-            }
-        )
-    finally:
-        conn.close()
-
-
-@mcp.tool()
 def list_model_sources() -> str:  # pragma: no cover — calls source adapters
     """List available model sources and their status.
 
@@ -970,24 +908,6 @@ def list_model_sources() -> str:  # pragma: no cover — calls source adapters
         sources[name] = {"name": name, "status": status}
 
     return json.dumps({"sources": sources}, indent=2)
-
-
-@mcp.tool()
-def phase_e_status() -> str:
-    """Show Phase E web enrichment progress and statistics.
-
-    Reports how many models have been enriched from web sources,
-    benchmark scores found, anchor links added, and recent run history.
-    """
-    from .ingest_phase_e import phase_e_status as _get_status
-
-    conn = db.get_connection()
-    try:
-        db.init_db(conn)
-        status = _get_status(conn)
-        return json.dumps(status, indent=2)
-    finally:
-        conn.close()
 
 
 def main():  # pragma: no cover — MCP entrypoint
