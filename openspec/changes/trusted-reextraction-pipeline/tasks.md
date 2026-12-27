@@ -26,8 +26,8 @@ Build order: setup → fetch → ingest entry → retraction → derive → flee
 
 ## 5. Derive pass — graph-level evidence
 
-- [ ] 5.1 Write the derive pass (PKGD `derive.py` discipline) as a pure, re-runnable function over the trusted canonical attributes + graph: compute each model's QUALITY position (significance-depth × dynamism-sign, Q4) and its coherence reading (C), writing positions via the reconciler/`set_position` with trust inherited from inputs and the coherence store via `record_coherence_reading`. Return absent (no write) when inputs are insufficient — no fabricated default. Verify on a fixture graph that a model with a significance basis gets the expected QUALITY code and one with none gets no QUALITY position.
-- [ ] 5.2 Add `--dry-run` (writes nothing) and `--explain <model_id>` (names the significance band, dynamism sign, and QUALITY code that produced the position) modes. Verify both against the fixture.
+- [x] 5.1 Write the derive pass (PKGD `derive.py` discipline) as a pure, re-runnable function over the trusted canonical attributes + graph: compute each model's QUALITY position (significance-depth × dynamism-sign, Q4) and its coherence reading (C), writing positions via the reconciler/`set_position` with trust inherited from inputs and the coherence store via `record_coherence_reading`. Return absent (no write) when inputs are insufficient — no fabricated default. Verify on a fixture graph that a model with a significance basis gets the expected QUALITY code and one with none gets no QUALITY position.
+- [x] 5.2 Add `--dry-run` (writes nothing) and `--explain <model_id>` (names the significance band, dynamism sign, and QUALITY code that produced the position) modes. Verify both against the fixture.
 
 ## 6. P3 — fleet runner + pilot
 
