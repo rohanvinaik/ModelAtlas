@@ -352,3 +352,37 @@ def test_measure_significance_runs_once_per_compute_quality(conn, monkeypatch):
     compute_quality(_chain_under_a_hub(), conn, CAPTURED)
 
     assert len(calls) == 1
+
+
+# --- T-Enc2: a superseded card position is no QUALITY basis (R36) --------------------------
+
+
+def _card_position(conn, model_id, bank, status):
+    db.set_position(conn, model_id, bank, 0, 0)
+    conn.execute(
+        "UPDATE model_positions SET reader_version = 'frontmatter:1', status = ? "
+        "WHERE model_id = ? AND bank = ?",
+        (status, model_id, bank),
+    )
+
+
+def test_a_model_whose_only_card_position_is_superseded_has_no_basis(conn):
+    _insert_models(conn)
+    _card_position(conn, "A", "EFFICIENCY", "superseded")
+    _card_position(conn, "B", "EFFICIENCY", "known")
+
+    assert _reread_models(conn) == {"B"}
+    written = {
+        item["key"]["model_id"]
+        for item in compute_quality(_chain_under_a_hub(), conn)
+        if item["table"] == "model_positions"
+    }
+    assert "A" not in written
+
+
+def test_a_model_with_one_live_card_position_keeps_its_basis(conn):
+    _insert_models(conn)
+    _card_position(conn, "C", "EFFICIENCY", "superseded")
+    _card_position(conn, "C", "ARCHITECTURE", "known")
+
+    assert "C" in _reread_models(conn)

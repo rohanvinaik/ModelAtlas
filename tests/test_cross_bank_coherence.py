@@ -759,3 +759,21 @@ def test_an_interpolated_model_is_overruled_by_a_known_neighbourhood_that_oppose
     assert readings["m1"].relations["TRAINING"] == "overruled"
     # n1's known - stands alone: the interpolated + neighbour does not seed, so nothing opposes it.
     assert readings["n1"].relations["TRAINING"] == "additive"
+
+
+# ── T-Enc2: a superseded position and its cell read absent (R36) ─────────────────────
+
+
+def test_a_superseded_trusted_position_and_its_cell_read_absent(conn):
+    db.insert_model(conn, "m", author="")
+    db.set_position(conn, "m", "EFFICIENCY", 1, 1)
+    _stamp(conn, "m", "EFFICIENCY")
+    _cell(conn, "m", "EFFICIENCY", "known", POS, "[]")
+    assert decompose(conn, "m").cells["EFFICIENCY"].presence == "known"
+
+    conn.execute("UPDATE model_positions SET status = 'superseded' WHERE model_id = 'm'")
+    cell = decompose(conn, "m").cells["EFFICIENCY"]
+
+    assert cell.presence == "absent"
+    assert (cell.sign, cell.depth, cell.layer, cell.warrant) == (0, 0, "", "")
+    assert "m" not in present_by_bank({"m": decompose(conn, "m")}).get("EFFICIENCY", set())

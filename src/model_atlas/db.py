@@ -12,8 +12,10 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Iterator
 
+from .admin import PatchError, _audit_log_path_for, _utc_iso_z
 from .aliases import _ALIAS_SCHEMA
 from .config import NETWORK_DB_PATH
 from .db_bootstrap import BOOTSTRAP_ANCHORS
@@ -475,6 +477,53 @@ def link_anchor(
     )
 
 
+def supersede_model_anchor(
+    conn: sqlite3.Connection,
+    model_id: str,
+    anchor_id: int,
+    *,
+    reason: str,
+    audit_log_path: Path | None = None,
+) -> bool:
+    """Mark one model's anchor link `status='superseded'` (T-Enc2), with an audit entry.
+
+    `model_anchors` is not a canonical table, so `admin.patch_field` cannot write it; this is the
+    db-level writer for the anchor retraction. It changes only `status` (no DELETE) and appends a
+    JSONL line of the same shape `patch_field` writes, to the same audit log. Returns True when it
+    changed the row, False when the row is already superseded. Raises PatchError when the link does
+    not exist. The caller commits.
+    """
+    if not reason.strip():
+        raise PatchError("reason must be a non-empty string")
+    row = conn.execute(
+        "SELECT status FROM model_anchors WHERE model_id = ? AND anchor_id = ?",
+        (model_id, anchor_id),
+    ).fetchone()
+    if row is None:
+        raise PatchError(f"no model_anchors row for model {model_id!r} and anchor_id {anchor_id}")
+    old_status = row[0]
+    if old_status == "superseded":
+        return False
+    conn.execute(
+        "UPDATE model_anchors SET status = 'superseded' WHERE model_id = ? AND anchor_id = ?",
+        (model_id, anchor_id),
+    )
+    entry = {
+        "ts": _utc_iso_z(),
+        "table": "model_anchors",
+        "field": "status",
+        "key": {"model_id": model_id, "anchor_id": anchor_id},
+        "old_value": old_status,
+        "new_value": "superseded",
+        "reason": reason.strip(),
+    }
+    log_path = audit_log_path or _audit_log_path_for(conn)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, default=str, ensure_ascii=False) + "\n")
+    return True
+
+
 def set_metadata(
     conn: sqlite3.Connection,
     model_id: str,
@@ -706,6 +755,7 @@ __all__ = [
     "add_link",
     "get_or_create_anchor",
     "link_anchor",
+    "supersede_model_anchor",
     "set_metadata",
     "record_metric_snapshot",
     "fetch_metric_history",

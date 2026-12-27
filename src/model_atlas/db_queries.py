@@ -266,19 +266,20 @@ def batch_get_anchor_sets(
 def batch_get_warranted_anchor_sets(
     conn: sqlite3.Connection, model_ids: list[str]
 ) -> dict[str, set[str]]:
-    """Like `batch_get_anchor_sets`, but only anchors whose row `is_trusted` (T-A3): a legacy
-    (reader_version NULL) anchor is not admitted evidence. Returns {model_id: {label, ...}}."""
+    """Like `batch_get_anchor_sets`, but only anchors whose row `is_trusted` (T-A3, T-Enc2): a legacy
+    (reader_version NULL) anchor is not admitted evidence, and neither is a superseded one.
+    Returns {model_id: {label, ...}}."""
     if not model_ids:
         return {}
     result: dict[str, set[str]] = {}
     for chunk in chunked(model_ids):
         sql = (
-            "SELECT ma.model_id, a.label, ma.reader_version "
+            "SELECT ma.model_id, a.label, ma.reader_version, ma.status "
             "FROM model_anchors ma JOIN anchors a ON ma.anchor_id = a.anchor_id "
             "WHERE ma.model_id IN (%s)" % _in_clause(len(chunk))
         )
         for r in conn.execute(sql, chunk).fetchall():
-            if is_trusted(r["reader_version"]):
+            if is_trusted(r["reader_version"], r["status"]):
                 result.setdefault(r["model_id"], set()).add(r["label"])
     return result
 
@@ -338,11 +339,15 @@ def network_stats(conn: sqlite3.Connection) -> dict:
     }
 
 
-def is_trusted(reader_version: str | None) -> bool:
-    """Whether a position/link/anchor row is trusted as evidence on the new path.
+def is_trusted(reader_version: str | None, status: str | None = "known") -> bool:
+    """Whether a position/link/anchor row is trusted as evidence on the new path (R36).
 
-    A row stamped by the new reader (non-NULL `reader_version`) is trusted; a legacy row
-    (NULL) is NOT — its standing came from the old guesswork and must be re-read before it
-    counts as evidence (T-A3). The standing-blind search is unaffected until migrated.
+    The composite gate: a row is trusted iff it was stamped by the new reader (non-NULL
+    `reader_version`) AND it is not superseded (`status != 'superseded'`). A legacy row (NULL)
+    is NOT trusted — its standing came from the old guesswork and must be re-read before it
+    counts as evidence (T-A3). A row retracted by a re-read card is NOT trusted either: its fact
+    must not count as independent corroboration (T-Enc2). `status` defaults to KNOWN, so a
+    caller that passes only `reader_version` gets the answer for a non-superseded row.
+    The standing-blind search is unaffected until migrated.
     """
-    return reader_version is not None
+    return reader_version is not None and status != "superseded"

@@ -289,3 +289,23 @@ def test_null_author_is_blank_and_adds_no_org_node(conn):
     graph = load_graph(conn)
     assert "org" not in graph.node_kind.values()
     assert graph.neighbors("org/no-author") == {}
+
+
+# --- T-Enc2: a superseded lineage link or anchor is not an edge (R36) ---------------------
+
+
+def test_a_superseded_lineage_link_is_not_an_edge(conn):
+    db.insert_model(conn, "org/child", author="")
+    db.insert_model(conn, "org/parent", author="")
+    conn.execute(
+        "INSERT INTO model_links (source_id, target_id, relation, reader_version, status) "
+        "VALUES ('org/child', 'org/parent', 'fine_tuned_from', 'frontmatter:1', 'superseded')"
+    )
+    assert load_graph(conn).neighbors("org/child") == {}
+
+
+def test_a_superseded_anchor_link_is_not_an_edge(conn):
+    db.insert_model(conn, "org/m", author="")
+    dropped = db.get_or_create_anchor(conn, "dropped-anchor", "CAPABILITY")
+    db.link_anchor(conn, "org/m", dropped, reader_version="frontmatter:1", status="superseded")
+    assert "anchor:dropped-anchor" not in load_graph(conn).neighbors("org/m")

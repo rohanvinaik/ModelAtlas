@@ -80,16 +80,18 @@ class BankDecomposition:
 
 
 def decompose(conn: sqlite3.Connection, model_id: str) -> BankDecomposition:
-    """A model's eight-bank configuration, trust-gated (T-A3). A position whose reader_version is not
-    trusted (legacy NULL) reads 'absent' — so on the all-legacy corpus the decomposition is empty
-    until the re-read. Every Bank still gets a BankCell (absent, never dropped)."""
+    """A model's eight-bank configuration, trust-gated (T-A3, R36). A position whose reader_version is not
+    trusted (legacy NULL) or is superseded (T-Enc2) reads 'absent' — so on the all-legacy corpus the
+    decomposition is empty until the re-read. Its cell is read only under a trusted position, so a
+    superseded position's cell is absent too. Every Bank still gets a BankCell (absent, never dropped)."""
     signals = batch_get_position_signals(conn, [model_id]).get(model_id, {})
     cells_raw = batch_get_position_cells(conn, [model_id]).get(model_id, {})
     anchors = tuple(sorted(a for a in batch_get_anchor_sets(conn, [model_id]).get(model_id, set()) if a))
     out: dict[str, BankCell] = {}
     for bank in (b.value for b in Bank):
         sig = signals.get(bank)
-        trusted = sig is not None and is_trusted(sig[4])
+        # sig = (sign, depth, confidence, status, reader_version): the composite gate reads both.
+        trusted = sig is not None and is_trusted(sig[4], sig[3])
         cell = cells_raw.get(bank)
         if sig is not None and trusted:
             sign, depth, confidence = sig[0], sig[1], sig[2]

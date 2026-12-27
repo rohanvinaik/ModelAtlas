@@ -13,7 +13,7 @@ import sqlite3
 import pytest
 
 from model_atlas import db
-from model_atlas.db_queries import is_trusted
+from model_atlas.db_queries import batch_get_warranted_anchor_sets, is_trusted
 
 
 @pytest.fixture
@@ -127,3 +127,33 @@ def test_the_migration_is_idempotent(legacy):
     db._migrate_schema(legacy)  # must not raise on the second ALTER
     names = [r[1] for r in legacy.execute("PRAGMA table_info(model_positions)")]
     assert names.count("reader_version") == 1
+
+
+# ── The composite gate (R36, T-Enc2): a superseded row is not evidence ─────────
+
+
+def test_the_one_argument_answer_is_unchanged_for_a_non_superseded_row():
+    assert is_trusted("card_reader:1") is True
+    assert is_trusted("frontmatter:1", "known") is True
+    assert is_trusted("frontmatter:1", "interpolated") is True
+    assert is_trusted("frontmatter:1", None) is True
+
+
+def test_a_superseded_row_is_not_trusted_even_though_a_reader_stamped_it():
+    assert is_trusted("frontmatter:1", "superseded") is False
+
+
+def test_a_legacy_row_is_not_trusted_whatever_its_status():
+    assert is_trusted(None, "known") is False
+    assert is_trusted(None, "superseded") is False
+
+
+def test_a_superseded_anchor_drops_out_of_the_warranted_set_that_surprise_reads(conn):
+    db.insert_model(conn, "org/m", author="")
+    kept = db.get_or_create_anchor(conn, "kept-label", "CAPABILITY")
+    retracted = db.get_or_create_anchor(conn, "retracted-label", "CAPABILITY")
+    db.link_anchor(conn, "org/m", kept, reader_version="frontmatter:1")
+    db.link_anchor(
+        conn, "org/m", retracted, reader_version="frontmatter:1", status="superseded"
+    )
+    assert batch_get_warranted_anchor_sets(conn, ["org/m"]) == {"org/m": {"kept-label"}}

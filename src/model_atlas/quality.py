@@ -16,6 +16,7 @@ from .cards.statement import canonical
 from .cell import NEG, POS
 from .contract import EvidenceType, Provenance
 from .db import ZERO_STATES
+from .db_queries import is_trusted
 from .dynamism import dynamism_of
 from .graph import ModelGraph
 from .significance import band_of, measure_significance, reach_band_of
@@ -107,14 +108,15 @@ def _quality_items(
 
 
 def _reread_models(conn: sqlite3.Connection) -> set[str]:
-    """The models with a basis: at least one trusted (reader_version non-null) position in a reader
-    bank. QUALITY is excluded: compute_quality's own rows are its output, not evidence, so they never
-    confirm the basis they were computed from. On the all-legacy corpus this is empty, so QUALITY is
-    absent everywhere until the re-read (R15)."""
+    """The models with a basis: at least one trusted position in a reader bank, where trusted is the
+    composite gate `is_trusted` (stamped by a reader AND not superseded, R36). QUALITY is excluded:
+    compute_quality's own rows are its output, not evidence, so they never confirm the basis they were
+    computed from. On the all-legacy corpus this is empty, so QUALITY is absent everywhere until the
+    re-read (R15)."""
     rows = conn.execute(
-        "SELECT DISTINCT model_id FROM model_positions WHERE reader_version IS NOT NULL AND bank != 'QUALITY'"
+        "SELECT model_id, reader_version, status FROM model_positions WHERE bank != 'QUALITY'"
     ).fetchall()
-    return {r[0] for r in rows}
+    return {model_id for model_id, reader_version, status in rows if is_trusted(reader_version, status)}
 
 
 def compute_quality(

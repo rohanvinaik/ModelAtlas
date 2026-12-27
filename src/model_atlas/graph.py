@@ -107,28 +107,28 @@ def build_graph(
 def load_graph(conn: sqlite3.Connection) -> ModelGraph:
     """Read the model graph from the database.
 
-    Lineage and anchor rows are kept only where ``is_trusted`` holds (T-A3). Authors
-    come from ``models`` in full, because that table carries no reader version, so every
-    model in the database is a node. The idf is corpus-wide and trust-agnostic by design.
+    Lineage and anchor rows are kept only where ``is_trusted`` holds (T-A3; a superseded row, T-Enc2,
+    is not kept). Authors come from ``models`` in full, because that table carries no reader version,
+    so every model in the database is a node. The idf is corpus-wide and trust-agnostic by design.
     """
     lineage = [
         (source_id, target_id, relation)
-        for source_id, target_id, relation, reader_version in conn.execute(
-            "SELECT source_id, target_id, relation, reader_version FROM model_links "
+        for source_id, target_id, relation, reader_version, status in conn.execute(
+            "SELECT source_id, target_id, relation, reader_version, status FROM model_links "
             "WHERE relation IN ('fine_tuned_from', 'quantized_from', 'merged_from')"
         )
-        if is_trusted(reader_version)
+        if is_trusted(reader_version, status)
     ]
     authors = {
         model_id: author or ""
         for model_id, author in conn.execute("SELECT model_id, author FROM models")
     }
     anchors_by_model: dict[str, set[str]] = {}
-    for model_id, label, reader_version in conn.execute(
-        "SELECT ma.model_id, a.label, ma.reader_version "
+    for model_id, label, reader_version, status in conn.execute(
+        "SELECT ma.model_id, a.label, ma.reader_version, ma.status "
         "FROM model_anchors ma JOIN anchors a ON ma.anchor_id = a.anchor_id"
     ):
-        if is_trusted(reader_version):
+        if is_trusted(reader_version, status):
             anchors_by_model.setdefault(model_id, set()).add(label)
     idf = compute_anchor_idf(conn)
     return build_graph(lineage, authors, anchors_by_model, idf)

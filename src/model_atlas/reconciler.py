@@ -47,6 +47,7 @@ from .admin import (
     insert_canonical,
     patch_field,
 )
+from .db import supersede_model_anchor
 
 logger = logging.getLogger(__name__)
 
@@ -340,3 +341,113 @@ def _reconcile_one(
         stats.patches += 1
     else:
         stats.unchanged += 1
+
+
+# --- T-Enc2: retraction on re-read (R36) ---------------------------------------------------
+
+# The card reader's rule families. `cards.encode` stamps each row `f"{rule.id}:{rule.version}"`, and
+# these are the rule ids the card reader emits: front matter, prose claims, and kind presumptions.
+# They are restated here rather than imported from `cards`, because the reconciler may not depend on
+# its callers (the import-linter contract).
+CARD_RULE_FAMILIES: tuple[str, ...] = ("frontmatter", "prose_claim", "kind_presumed")
+_CARD_READER_PREFIXES: tuple[str, ...] = tuple(f"{family}:" for family in CARD_RULE_FAMILIES)
+
+
+def is_card_sourced(reader_version: str | None) -> bool:
+    """Whether a row was stamped by the card reader: its reader_version begins with a card rule family
+    and a colon. A NULL reader_version (a legacy or pattern-tier row) is never card-sourced."""
+    return reader_version is not None and reader_version.startswith(_CARD_READER_PREFIXES)
+
+
+@dataclass(frozen=True)
+class RetractStats:
+    """How many of one model's card-sourced rows a retraction marked superseded, by table."""
+
+    positions: int = 0
+    links: int = 0
+    anchors: int = 0
+
+
+def retract_absent_card_rows(
+    conn: sqlite3.Connection,
+    model_id: str,
+    items: list[dict[str, Any]],
+    *,
+    audit_log_path: Path | None = None,
+) -> RetractStats:
+    """Retract the model's prior card-sourced rows that a re-read card no longer states (T-Enc2, R36).
+
+    `items` is the NEW card's output for `model_id`, as `cards.encode` returns it, and every item must
+    belong to `model_id`. It is read for three keys: `model_positions` items by `bank`, `model_links`
+    items by `(target_id, relation)` (the source is `model_id`), and `model_anchors` items by
+    `anchor_label`. Every other item is ignored. A prior row is retracted when its reader_version is
+    card-sourced (`is_card_sourced`), it is not already superseded, and its key is absent from `items`.
+    Retraction is a status change to 'superseded', audited, and never a DELETE. The caller commits.
+    A key that IS restated is not touched here: its normal upsert writes the item's own status back,
+    so a restated fact is live again.
+    """
+    reason = f"t-enc2: re-read card of {model_id} no longer states this fact"
+    new_banks = {item["key"]["bank"] for item in items if item["table"] == "model_positions"}
+    new_links = {
+        (item["key"]["target_id"], item["key"]["relation"])
+        for item in items
+        if item["table"] == "model_links"
+    }
+    new_labels = {item["key"]["anchor_label"] for item in items if item["table"] == "model_anchors"}
+
+    positions = 0
+    for bank, reader_version, status in conn.execute(
+        "SELECT bank, reader_version, status FROM model_positions WHERE model_id = ?",
+        (model_id,),
+    ).fetchall():
+        if not is_card_sourced(reader_version) or status == "superseded" or bank in new_banks:
+            continue
+        result = patch_field(
+            "model_positions",
+            key={"model_id": model_id, "bank": bank},
+            field="status",
+            value="superseded",
+            reason=reason,
+            apply=True,
+            conn=conn,
+            audit_log_path=audit_log_path,
+        )
+        if result.applied:
+            positions += 1
+
+    links = 0
+    for target_id, relation, reader_version, status in conn.execute(
+        "SELECT target_id, relation, reader_version, status FROM model_links WHERE source_id = ?",
+        (model_id,),
+    ).fetchall():
+        if not is_card_sourced(reader_version) or status == "superseded":
+            continue
+        if (target_id, relation) in new_links:
+            continue
+        result = patch_field(
+            "model_links",
+            key={"source_id": model_id, "target_id": target_id, "relation": relation},
+            field="status",
+            value="superseded",
+            reason=reason,
+            apply=True,
+            conn=conn,
+            audit_log_path=audit_log_path,
+        )
+        if result.applied:
+            links += 1
+
+    anchors = 0
+    for anchor_id, label, reader_version, status in conn.execute(
+        "SELECT ma.anchor_id, a.label, ma.reader_version, ma.status "
+        "FROM model_anchors ma JOIN anchors a ON ma.anchor_id = a.anchor_id "
+        "WHERE ma.model_id = ?",
+        (model_id,),
+    ).fetchall():
+        if not is_card_sourced(reader_version) or status == "superseded" or label in new_labels:
+            continue
+        if supersede_model_anchor(
+            conn, model_id, anchor_id, reason=reason, audit_log_path=audit_log_path
+        ):
+            anchors += 1
+    return RetractStats(positions=positions, links=links, anchors=anchors)
