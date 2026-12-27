@@ -12,6 +12,7 @@ from .config import (
     NAVIGATE_AVOID_DECAY,
     NAVIGATE_MISSING_BANK_PENALTY,
 )
+from .db_queries import batch_get_metadata_float
 from .query_types import (  # noqa: F401 — re-exported for backward compat
     AnchorHint,
     AxisHint,
@@ -24,6 +25,7 @@ from .query_types import (  # noqa: F401 — re-exported for backward compat
     SearchResult,
     StructuredQuery,
 )
+from .significance import SIGNIFICANCE_KEY, SURPRISE_KEY
 
 # Module-level IDF cache, invalidated by clearing it after index builds.
 _idf_cache: dict[str, float] = {}
@@ -260,13 +262,6 @@ def _nav_seed_similarity(
     return sum(idf.get(a, 0.0) for a in shared) / idf_union
 
 
-def surprise(warranted_anchors: set[str], idf: dict[str, float]) -> float:
-    """−log P of a model's warranted anchors under the corpus path law (SIGNIFICANCE_WEIGHTING §1).
-    `idf(a) = log(N/df) = −log P(a)`, so under anchor-independence the surprise is the sum. Over
-    WARRANTED anchors only (T-A3); 0.0 for a model with none (missing evidence is not a 'no')."""
-    return float(sum(idf.get(a, 0.0) for a in warranted_anchors))
-
-
 SURPRISE_FACTOR_K = 0.5   # max lift (1 + K); §13-recalibrated on the re-read corpus
 SURPRISE_FACTOR_C = 5.0   # half-saturation surprise
 
@@ -461,7 +456,8 @@ def _axis_hints(
 ) -> list[AxisHint]:
     """Rank unconstrained banks by the information gain of asking about their direction (R25).
 
-    κ_sem over the two direction buckets the bank's question names (ruling A), matching
+    κ_sem (weighted by each result's significance) over the two direction buckets the bank's question names
+    (ruling A), matching
     `_axis_options`: a window straddling zero splits negative from positive; one wholly at or above
     zero splits the zero state from positive; one wholly at or below zero splits negative from the
     zero state. Only results carrying a position on the bank are counted; a result with none is not
@@ -474,20 +470,26 @@ def _axis_hints(
         if bank in specified:
             continue
         # Present positions only (ruling 2): a result with no position on the bank is not on the axis.
-        signed_present = [_signed(r.positions[bank]) for r in results if r.positions.get(bank) is not None]
-        if not signed_present:
+        present = [
+            (_signed(r.positions[bank]), r.significance)
+            for r in results
+            if r.positions.get(bank) is not None
+        ]
+        if not present:
             continue
-        neg = sum(1 for s in signed_present if s < 0)
-        zero = sum(1 for s in signed_present if s == 0)
-        pos = sum(1 for s in signed_present if s > 0)
+        signed_present = [s for s, _ in present]
+        # Each bucket carries its results' significance mass (the κ_sem weight, R25); uniform weights give counts.
+        neg = sum(w for s, w in present if s < 0)
+        zero = sum(w for s, w in present if s == 0)
+        pos = sum(w for s, w in present if s > 0)
         lo, hi = int(min(signed_present)), int(max(signed_present))
         # The two buckets the options name (ruling A), matching `_axis_options`:
         if lo < 0 and hi > 0:
-            buckets = [float(neg), float(pos)]
+            buckets = [neg, pos]
         elif lo >= 0:
-            buckets = [float(zero), float(pos)]
+            buckets = [zero, pos]
         else:  # hi <= 0
-            buckets = [float(neg), float(zero)]
+            buckets = [neg, zero]
         ksem = kappa_sem_buckets(buckets)
         if ksem == 0.0:  # ruling B: no information to gain — drop
             continue
@@ -516,31 +518,34 @@ def _anchor_hints(
     """Anchors that split the window, ranked by κ_sem — the information gain of
     asking about each (T-G2/R25).
 
-    `kappa_sem(c, n) = H(c/n)` is the binary entropy of the split: maximal at a
-    50/50 split (most information) and 0 when an anchor covers the whole window
-    or none of it (no choice). idf is NO LONGER a ranking factor — it is reported
+    `kappa_sem = H(W_present / W_total)` is the binary entropy of the split, where each result's
+    significance is its weight (uniform weights give `H(c/n)`): maximal at a 50/50 split (most
+    information) and 0 when an anchor covers the whole window or none of it (no choice). idf is NO LONGER a ranking factor — it is reported
     on the hint only; surprise (−log P), not idf, ranks the models (T-G1).
     """
     n = len(results)
     if n < 2:
         return []
+    total = sum(r.significance for r in results)
     counts: dict[str, int] = {}
+    mass: dict[str, float] = {}
     for r in results:
         for a in r.anchor_labels:
             if a not in already:
                 counts[a] = counts.get(a, 0) + 1
+                mass[a] = mass.get(a, 0.0) + r.significance
     scored: list[tuple[float, AnchorHint]] = []
     for a, c in counts.items():
         if c == n:  # universal — no choice to offer (kappa_sem would be 0 anyway)
             continue
-        gain = kappa_sem(float(c), float(n))   # uniform weights: p = c/n, the information gain
+        gain = kappa_sem(mass[a], total)   # the significance-weighted split (uniform weights: c/n)
         if gain <= 0.0:
             continue
         w = idf.get(a, 0.0)   # reported only — NOT in the ranking (idf is surprise's, T-G1)
         scored.append((
             gain,
             AnchorHint(
-                anchor=a, present_in=c, out_of=n, idf=round(w, 4),
+                anchor=a, present_in=c, out_of=n, idf=round(w, 4), kappa_sem=gain,
                 options=[
                     RefinementOption("yes", {"require_anchors": [a]}),
                     RefinementOption("no", {"avoid_anchors": [a]}),
@@ -652,7 +657,7 @@ def _phrase_question(
     # The greater information gain surfaces; the axis wins an exact tie (T-G4).
     if best_axis is not None and (
         best_anchor is None
-        or best_axis.kappa_sem >= kappa_sem(float(best_anchor.present_in), float(best_anchor.out_of))
+        or best_axis.kappa_sem >= best_anchor.kappa_sem
     ):
         a = best_axis
         return (
@@ -889,7 +894,8 @@ def navigate(
         if bank in directions
     }
     all_anchors = db.batch_get_anchor_sets(conn, candidate_ids)
-    warranted_anchors = db.batch_get_warranted_anchor_sets(conn, candidate_ids)
+    stored_surprise = batch_get_metadata_float(conn, SURPRISE_KEY, candidate_ids)
+    stored_significance = batch_get_metadata_float(conn, SIGNIFICANCE_KEY, candidate_ids)
     coherence_relations = db.fetch_coherence_relations(conn, candidate_ids)
     query_banks = set(directions)
     seed_anchors = (
@@ -920,7 +926,8 @@ def navigate(
         )
         seed_similarity = _nav_seed_similarity(model_anchor_set, seed_anchors, idf)
         coherence = coherence_factor(coherence_relations.get(mid, {}), query_banks)
-        result_surprise = surprise(warranted_anchors.get(mid, set()), idf)
+        result_surprise = stored_surprise.get(mid, 0.0)
+        result_significance = stored_significance.get(mid, 1.0)
 
         final_score = (
             bank_alignment
@@ -942,6 +949,7 @@ def navigate(
                 anchor_relevance=anchor_relevance,
                 seed_similarity=seed_similarity,
                 surprise=result_surprise,
+                significance=result_significance,
                 coherence=coherence,
                 positions=pos_out,
                 anchor_labels=sorted(model_anchor_set),

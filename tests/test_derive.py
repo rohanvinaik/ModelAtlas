@@ -17,10 +17,10 @@ import pytest
 
 from model_atlas import db
 from model_atlas import derive as derive_module
-from model_atlas import quality as quality_module
 from model_atlas.derive import DeriveReport, derive_evidence, main
-from model_atlas.graph import ModelGraph
+from model_atlas.graph import ModelGraph, load_graph
 from model_atlas.quality import QUALITY_READER_VERSION
+from model_atlas.significance import measure_significance
 
 TRUST = "card_reader:1"
 T1 = "2026-01-01T00:00:00Z"
@@ -243,19 +243,82 @@ def test_explain_of_a_model_not_in_the_graph_is_an_error(conn):
 
 
 def test_the_whole_graph_significance_pass_runs_once_per_derive(conn, monkeypatch):
+    """The derive pass measures significance once and shares that pass with the QUALITY step and the
+    surprise and significance stores: the pin is on the derive-side call."""
     _chain(conn)
     _trust(conn, "B")
     calls: list[ModelGraph] = []
-    original = quality_module.measure_significance
+    original = derive_module.measure_significance
 
     def counted(graph: ModelGraph):
         calls.append(graph)
         return original(graph)
 
-    monkeypatch.setattr(quality_module, "measure_significance", counted)
+    monkeypatch.setattr(derive_module, "measure_significance", counted)
     derive_evidence(conn)
 
     assert len(calls) == 1
+
+
+def _metadata(conn: sqlite3.Connection, key: str) -> dict[str, float]:
+    """{model_id: value} for one model_metadata key; every stored row must be a float."""
+    rows = conn.execute(
+        "SELECT model_id, value, value_type FROM model_metadata WHERE key = ? ORDER BY model_id",
+        (key,),
+    ).fetchall()
+    assert all(row[2] == "float" for row in rows)
+    return {row[0]: float(row[1]) for row in rows}
+
+
+def _surprise_fixture(conn: sqlite3.Connection) -> None:
+    """Five models. A, B and C carry trusted basis and the common anchor; A alone carries the rare anchor,
+    and D carries the common anchor too. E carries trusted basis but no anchor, so it abstains; D has a
+    trusted anchor but no basis, so it abstains."""
+    _chain(conn)
+    db.insert_model(conn, "E", author="")
+    for model_id in ("A", "B", "C", "E"):
+        _trust(conn, model_id)
+    common = db.get_or_create_anchor(conn, "common", "CAPABILITY")
+    rare = db.get_or_create_anchor(conn, "rare", "CAPABILITY")
+    for model_id in ("A", "B", "C", "D"):
+        db.link_anchor(conn, model_id, common, reader_version=TRUST)
+    db.link_anchor(conn, "A", rare, reader_version=TRUST)
+
+
+def test_derive_stores_surprise_and_significance_for_each_model_with_basis_and_warranted_anchors(conn):
+    _surprise_fixture(conn)
+    report = derive_evidence(conn)
+    idf = db.compute_anchor_idf(conn)
+    channels, _stats, _seed = measure_significance(load_graph(conn))
+    assert report.surprise_written == 3
+    assert report.significance_written == 3
+    assert _metadata(conn, "surprise") == {
+        "A": pytest.approx(idf["common"] + idf["rare"]),
+        "B": pytest.approx(idf["common"]),
+        "C": pytest.approx(idf["common"]),
+    }
+    assert _metadata(conn, "significance") == {m: float(channels[m].reach) for m in ("A", "B", "C")}
+
+
+def test_a_rarer_warranted_anchor_stores_a_higher_surprise(conn):
+    _surprise_fixture(conn)
+    derive_evidence(conn)
+    stored = _metadata(conn, "surprise")
+    assert stored["A"] > stored["B"]
+
+
+def test_a_model_without_warranted_anchors_or_without_basis_stores_neither_value(conn):
+    _surprise_fixture(conn)
+    derive_evidence(conn)
+    assert "D" not in _metadata(conn, "surprise") and "E" not in _metadata(conn, "surprise")
+    assert "D" not in _metadata(conn, "significance") and "E" not in _metadata(conn, "significance")
+
+
+def test_a_dry_run_reports_the_surprise_and_significance_counts_and_writes_neither(conn):
+    _surprise_fixture(conn)
+    dry = derive_evidence(conn, apply=False)
+    assert dry.surprise_written == 3 and dry.significance_written == 3
+    assert _metadata(conn, "surprise") == {} and _metadata(conn, "significance") == {}
 
 
 # --- coherence: stored for models with basis, replaced whole on a re-run ------------

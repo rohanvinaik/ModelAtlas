@@ -8,6 +8,7 @@ import pytest
 
 from model_atlas import db
 from model_atlas.config import NAVIGATE_MISSING_BANK_PENALTY
+from model_atlas.significance import surprise
 from model_atlas.query import (
     NavigationResult,
     StructuredQuery,
@@ -27,7 +28,6 @@ from model_atlas.query_navigate import (
     coherence_factor,
     kappa_sem,
     kappa_sem_buckets,
-    surprise,
     surprise_factor,
 )
 
@@ -440,23 +440,40 @@ class TestNavigateSurprise:
         assert results
         assert all(r.surprise == 0.0 for r in results)
 
-    def test_trusted_anchor_gives_positive_surprise_apart_from_anchor_relevance(
-        self, populated_conn
-    ):
-        _stamp_trusted(populated_conn, "Qwen/Qwen2.5-Coder-1.5B", "code-generation")
+    def test_navigate_reads_the_stored_surprise_and_does_not_recompute_it(self, populated_conn):
+        """derive stores each model's surprise and navigate reads it: trusted anchors alone leave the surprise
+        at 0.0 until a value is stored, and a stored value comes back as written, not as the sum of idf."""
+        qwen = "Qwen/Qwen2.5-Coder-1.5B"
+        _stamp_trusted(populated_conn, qwen, "code-generation")
         idf = db.compute_anchor_idf(populated_conn)
+        assert all(r.surprise == 0.0 for r in navigate(populated_conn, StructuredQuery()))
+        db.set_metadata(populated_conn, qwen, "surprise", "4.25", "float")
+        assert idf["code-generation"] != pytest.approx(4.25)
         results = navigate(populated_conn, StructuredQuery())
-        qwen = next(r for r in results if r.model_id == "Qwen/Qwen2.5-Coder-1.5B")
-        assert qwen.surprise == pytest.approx(idf["code-generation"])
-        assert qwen.surprise > 0
-        assert qwen.anchor_relevance == 1.0  # no anchor constraints: relevance is neutral
+        stored = next(r for r in results if r.model_id == qwen)
+        assert stored.surprise == pytest.approx(4.25)
+        assert stored.anchor_relevance == 1.0  # no anchor constraints: relevance is neutral
         for r in results:
-            if r.model_id != "Qwen/Qwen2.5-Coder-1.5B":
+            if r.model_id != qwen:
                 assert r.surprise == 0.0
 
+    def test_navigate_reads_the_stored_significance_and_defaults_to_one_when_absent(self, populated_conn):
+        """A model with no stored significance weighs 1.0 (absent is unknown); a stored zero weighs 0.0."""
+        qwen = "Qwen/Qwen2.5-Coder-1.5B"
+        results = navigate(populated_conn, StructuredQuery())
+        assert all(r.significance == 1.0 for r in results)
+        other = next(r.model_id for r in results if r.model_id != qwen)
+        db.set_metadata(populated_conn, qwen, "significance", "12.0", "float")
+        db.set_metadata(populated_conn, other, "significance", "0.0", "float")
+        results = navigate(populated_conn, StructuredQuery())
+        assert next(r for r in results if r.model_id == qwen).significance == 12.0
+        assert next(r for r in results if r.model_id == other).significance == 0.0
+
     def test_final_score_is_exactly_the_five_factor_product(self, populated_conn):
-        """R28: the score is the five-factor product, with surprise entering as surprise_factor."""
-        _stamp_trusted(populated_conn, "Qwen/Qwen2.5-Coder-1.5B", "code-generation")
+        """R28: the score is the five-factor product, with the stored surprise entering as surprise_factor."""
+        qwen = "Qwen/Qwen2.5-Coder-1.5B"
+        _stamp_trusted(populated_conn, qwen, "code-generation")
+        db.set_metadata(populated_conn, qwen, "surprise", "4.25", "float")
         results = navigate(populated_conn, StructuredQuery(efficiency=-1))
         assert any(r.surprise > 0 for r in results)
         for r in results:

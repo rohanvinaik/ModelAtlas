@@ -19,7 +19,7 @@ from .db import ZERO_STATES
 from .db_queries import is_trusted
 from .dynamism import dynamism_of
 from .graph import ModelGraph
-from .significance import band_of, measure_significance, reach_band_of
+from .significance import GraphStats, SignificanceChannels, band_of, measure_significance, reach_band_of
 
 QUALITY_READER_VERSION = "compute_quality:1"
 
@@ -119,12 +119,16 @@ def _reread_models(conn: sqlite3.Connection) -> set[str]:
     return {model_id for model_id, reader_version, status in rows if is_trusted(reader_version, status)}
 
 
-def compute_quality(
-    graph: ModelGraph, conn: sqlite3.Connection, captured_at: str = ""
+def quality_items_from_significance(
+    channels: dict[str, SignificanceChannels],
+    stats: GraphStats,
+    seed: set[str],
+    conn: sqlite3.Connection,
+    captured_at: str = "",
 ) -> list[dict[str, Any]]:
-    """The QUALITY reconciler items for every model with a basis; no-basis models are absent.
-    One measure_significance pass over the whole graph; dynamism read per model from its history."""
-    channels, stats, seed = measure_significance(graph)
+    """The QUALITY reconciler items for every model with a basis, from one measured significance pass
+    (`measure_significance`'s channels, stats and seed); no-basis models are absent. derive runs that pass
+    once and shares it with the surprise and significance stores. Dynamism is read per model from its history."""
     has_basis = _reread_models(conn)
     items: list[dict[str, Any]] = []
     for model_id, chan in channels.items():
@@ -137,3 +141,12 @@ def compute_quality(
         layer = quality_depth_layer(reach_band, final_band, chan.is_bridge)
         items.extend(_quality_items(model_id, depth, sign_code, layer, captured_at))
     return items
+
+
+def compute_quality(
+    graph: ModelGraph, conn: sqlite3.Connection, captured_at: str = ""
+) -> list[dict[str, Any]]:
+    """The QUALITY reconciler items for every model with a basis; no-basis models are absent.
+    One measure_significance pass over the whole graph; dynamism read per model from its history."""
+    channels, stats, seed = measure_significance(graph)
+    return quality_items_from_significance(channels, stats, seed, conn, captured_at)

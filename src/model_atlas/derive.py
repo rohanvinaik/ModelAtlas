@@ -4,9 +4,13 @@ QUALITY positions and the coherence store are pure functions of the trusted cano
 graph they form, so this pass runs after the canonical writes (PKGD cadence: reconcile, then derive).
 It composes the existing pieces and owns only the cadence, the report and the modes:
 
-- QUALITY: `quality.compute_quality` builds the QUALITY reconciler items for every model with a basis
-  (one `measure_significance` pass over the whole graph). A model with no basis gets no item (R9,
-  absent). The items are applied through `reconciler.reconcile_items`.
+- QUALITY: `quality.quality_items_from_significance` builds the QUALITY reconciler items for every model with
+  a basis, from the one `measure_significance` pass the derive pass runs over the whole graph. A model with no
+  basis gets no item (R9, absent). The items are applied through `reconciler.reconcile_items`.
+- Surprise and significance: each model's surprise (`significance.surprise`, the sum of idf over its warranted
+  anchors) and its significance (reach κ from the same pass) are stored as float metadata through
+  `db.set_metadata`. Only a model in the basis set with at least one warranted anchor is written; every other
+  model is abstained (written nothing).
 - Coherence: `cross_bank_coherence.coherence_readings` over each model's `decompose`d bank
   configuration, read AFTER the QUALITY write, because the Bank enum includes QUALITY and a written
   QUALITY position is a trusted bank position. A reading is stored only for a model with a basis, via
@@ -27,12 +31,19 @@ from dataclasses import dataclass
 from typing import Any
 
 from .cross_bank_coherence import coherence_readings, decompose
-from .db import get_connection, record_coherence_reading
+from .db import get_connection, record_coherence_reading, set_metadata
+from .db_queries import batch_get_warranted_anchor_sets, compute_anchor_idf
 from .dynamism import dynamism_of
 from .graph import ModelGraph, load_graph
-from .quality import _reread_models, compute_quality, quality_position_codes
+from .quality import _reread_models, quality_items_from_significance, quality_position_codes
 from .reconciler import reconcile_items
-from .significance import band_of, measure_significance
+from .significance import (
+    SIGNIFICANCE_KEY,
+    SURPRISE_KEY,
+    band_of,
+    measure_significance,
+    surprise,
+)
 
 SOURCE_LABEL = "derive_evidence"
 
@@ -43,6 +54,8 @@ class DeriveReport:
 
     quality_written: models given a QUALITY position. quality_absent: graph models with no basis, given
     none. coherence_written: models whose coherence reading is recorded (or would be, under a dry run).
+    surprise_written, significance_written: models whose surprise and significance are stored (or would be,
+    under a dry run): the basis set with at least one warranted anchor.
     quality_errors: the reconciler's error strings for the QUALITY items, empty when none.
     explain: the named model's payload in explain mode, None otherwise. The counts are zero in explain
     mode, because explain computes no pass.
@@ -51,6 +64,8 @@ class DeriveReport:
     quality_written: int
     quality_absent: int
     coherence_written: int
+    surprise_written: int = 0
+    significance_written: int = 0
     quality_errors: tuple[str, ...] = ()
     explain: dict[str, Any] | None = None
 
@@ -95,7 +110,9 @@ def derive_evidence(
     if explain is not None:
         return DeriveReport(0, 0, 0, explain=_explain(graph, conn, explain))
 
-    items = compute_quality(graph, conn)
+    # One whole-graph significance pass, shared by the QUALITY step and the surprise and significance stores.
+    channels, stats, seed = measure_significance(graph)
+    items = quality_items_from_significance(channels, stats, seed, conn)
     written = {item["key"]["model_id"] for item in items if item["table"] == "model_positions"}
     quality_stats = reconcile_items(items, conn, apply=apply, source_label=SOURCE_LABEL)
 
@@ -107,10 +124,23 @@ def derive_evidence(
         for model_id in recorded:
             record_coherence_reading(conn, model_id, readings[model_id].relations)
 
+    # Surprise and significance: stored for a model in the basis set with at least one warranted anchor
+    # (the derived-evidence abstain rule); every other model is written nothing.
+    warranted = batch_get_warranted_anchor_sets(conn, sorted(basis))
+    evidence_models = [model_id for model_id in sorted(basis) if warranted.get(model_id)]
+    idf = compute_anchor_idf(conn)
+    surprises = {model_id: surprise(warranted[model_id], idf) for model_id in evidence_models}
+    if apply:
+        for model_id in evidence_models:
+            set_metadata(conn, model_id, SURPRISE_KEY, str(surprises[model_id]), "float")
+            set_metadata(conn, model_id, SIGNIFICANCE_KEY, str(float(channels[model_id].reach)), "float")
+
     return DeriveReport(
         quality_written=len(written),
         quality_absent=len(_graph_models(graph)) - len(written),
         coherence_written=len(recorded),
+        surprise_written=len(evidence_models),
+        significance_written=len(evidence_models),
         quality_errors=tuple(quality_stats.errors),
     )
 
@@ -148,6 +178,8 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(f"quality_written: {report.quality_written}\n")
         sys.stdout.write(f"quality_absent: {report.quality_absent}\n")
         sys.stdout.write(f"coherence_written: {report.coherence_written}\n")
+        sys.stdout.write(f"surprise_written: {report.surprise_written}\n")
+        sys.stdout.write(f"significance_written: {report.significance_written}\n")
     for error in report.quality_errors:
         sys.stdout.write(f"quality_error: {error}\n")
     return 0

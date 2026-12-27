@@ -335,3 +335,19 @@ def measure_significance(
         pagerank_top=_percentile(pos_pr, 0.75),
     )
     return channels, stats, seed
+
+
+SURPRISE_KEY = "surprise"
+"""The model_metadata key under which the derive pass stores a model's surprise (a float)."""
+
+SIGNIFICANCE_KEY = "significance"
+"""The model_metadata key under which the derive pass stores a model's significance weight (a float): its
+reach κ (`SignificanceChannels.reach`) as a float. navigate reads it as the κ_sem weight. A model with no
+stored significance weighs 1.0 (absent is unknown); a stored zero weighs 0.0 (a known insignificant model)."""
+
+
+def surprise(warranted_anchors: set[str], idf: dict[str, float]) -> float:
+    """−log P of a model's warranted anchors under the corpus path law (SIGNIFICANCE_WEIGHTING §1).
+    `idf(a) = log(N/df) = −log P(a)`, so under anchor-independence the surprise is the sum. Over
+    WARRANTED anchors only (T-A3); 0.0 for a model with none (missing evidence is not a 'no')."""
+    return float(sum(idf.get(a, 0.0) for a in warranted_anchors))

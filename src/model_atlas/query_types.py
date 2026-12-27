@@ -177,6 +177,10 @@ class NavigationResult:
     1.0 (coherent disagreement raising the model, R13); a query-relevant overruled/unsettled
     contradiction lowers it; mere disagreement stays neutral. 1.0 until the re-read populates the
     store (dormant). Replaces the old certifier `certification_score` soft tiebreaker."""
+    significance: float = 1.0
+    """The κ_sem weight of this model (R25, T-G2): its stored significance, reach κ as a float, written by
+    the derive pass; 1.0 when none is stored (absent is unknown: the count form). A stored zero (reach 0)
+    weighs 0.0 and adds no κ mass. Read by `_anchor_hints` and `_axis_hints`."""
     positions: dict[str, dict] = field(default_factory=dict)
     anchor_labels: list[str] = field(default_factory=list)
     vibe_summary: str = ""
@@ -248,6 +252,11 @@ class AnchorHint:
     """Reported rarity (−log P) of the anchor. NOT the question-ranking key —
     that is κ_sem, the information gain of asking (T-G2); idf is surfaced only as
     context, and surprise (−log P), not idf, ranks the models (T-G1)."""
+    kappa_sem: float
+    """The information gain of asking this anchor question (R25, T-G2): the binary entropy of the
+    significance-weighted split of the window, H(W_present / W_total), where each result's `significance`
+    is its weight. Uniform weights give the count form H(c/n). The anchor questions are ranked by it, and
+    `_phrase_question` compares it with the axis κ_sem."""
     options: list[RefinementOption] = field(default_factory=list)
     """Ready-to-merge answers: "yes" → require it, "no" → avoid it."""
 

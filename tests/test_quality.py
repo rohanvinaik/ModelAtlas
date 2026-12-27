@@ -21,8 +21,10 @@ from model_atlas.quality import (
     _reread_models,
     compute_quality,
     quality_depth_layer,
+    quality_items_from_significance,
     quality_position_codes,
 )
+from model_atlas.significance import measure_significance
 
 CAPTURED = "2026-01-03T00:00:00Z"
 T1 = "2026-01-01T00:00:00Z"
@@ -352,6 +354,18 @@ def test_measure_significance_runs_once_per_compute_quality(conn, monkeypatch):
     compute_quality(_chain_under_a_hub(), conn, CAPTURED)
 
     assert len(calls) == 1
+
+
+def test_the_quality_step_over_one_shared_pass_gives_compute_quality(conn):
+    """derive shares one measured pass with the QUALITY step: the step over that pass's channels, stats and
+    seed is exactly what compute_quality gives over the graph."""
+    _insert_models(conn)
+    _trust(conn, "B")
+    graph = _chain_under_a_hub()
+    channels, stats, seed = measure_significance(graph)
+    assert quality_items_from_significance(channels, stats, seed, conn, CAPTURED) == compute_quality(
+        graph, conn, CAPTURED
+    )
 
 
 # --- T-Enc2: a superseded card position is no QUALITY basis (R36) --------------------------

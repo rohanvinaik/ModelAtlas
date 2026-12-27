@@ -16,6 +16,8 @@ from model_atlas.query_navigate import (
     _anchor_hints,
     _axis_hints,
     build_refinement_guidance,
+    kappa_sem,
+    kappa_sem_buckets,
     render_question,
 )
 from model_atlas.query_types import NavigationResult, StructuredQuery
@@ -31,6 +33,89 @@ def _r(model_id: str, positions: dict, anchors: list[str] | None = None):
 
 
 # ─── Question skeletons ───────────────────────────────────────────
+
+
+# ─── κ_sem significance weighting (R25, R30) ──────────────────────
+
+
+def _s(
+    model_id: str,
+    anchors: list[str],
+    significance: float,
+    positions: dict | None = None,
+) -> NavigationResult:
+    return NavigationResult(
+        model_id=model_id,
+        score=1.0,
+        positions={b: {"sign": s, "depth": d} for b, (s, d) in (positions or {}).items()},
+        anchor_labels=anchors,
+        significance=significance,
+    )
+
+
+def test_a_count_tie_breaks_toward_the_higher_significance_mass():
+    # X and Y each sit on 2 of 5 results, so their raw counts tie. Y's two results carry four times the mass.
+    results = [
+        _s("m1", ["X", "base"], 1.0),
+        _s("m2", ["X", "base"], 1.0),
+        _s("m3", ["Y", "base"], 4.0),
+        _s("m4", ["Y", "base"], 4.0),
+        _s("m5", ["base"], 1.0),
+    ]
+    hints = _anchor_hints(results, idf={}, already={"base"})
+    assert [h.anchor for h in hints] == ["Y", "X"]
+    assert hints[0].kappa_sem == pytest.approx(kappa_sem(8.0, 11.0))
+    assert hints[1].kappa_sem == pytest.approx(kappa_sem(2.0, 11.0))
+    assert (hints[0].present_in, hints[0].out_of) == (2, 5)  # the question text still reports counts
+
+
+def test_uniform_significance_is_the_count_form():
+    results = [
+        _s("m1", ["X", "base"], 1.0),
+        _s("m2", ["X", "base"], 1.0),
+        _s("m3", ["Y", "base"], 1.0),
+        _s("m4", ["Y", "base"], 1.0),
+        _s("m5", ["base"], 1.0),
+    ]
+    hints = _anchor_hints(results, idf={}, already={"base"})
+    assert [h.anchor for h in hints] == ["X", "Y"]  # equal gains, ordered by name
+    assert hints[0].kappa_sem == pytest.approx(kappa_sem(2.0, 5.0))
+
+
+def test_absent_significance_falls_back_to_the_count_form_and_the_loop_still_asks():
+    results = [
+        NavigationResult(model_id="m1", score=1.0, anchor_labels=["X", "base"]),
+        NavigationResult(model_id="m2", score=1.0, anchor_labels=["X", "base"]),
+        NavigationResult(model_id="m3", score=1.0, anchor_labels=["base"]),
+        NavigationResult(model_id="m4", score=1.0, anchor_labels=["base"]),
+    ]
+    assert all(r.significance == 1.0 for r in results)  # the default is the absent-weight fallback
+    guidance = build_refinement_guidance(
+        results, StructuredQuery(require_anchors=["base"], prefer_anchors=["base"]), idf={}
+    )
+    assert guidance.question_id == "splitting_anchor"
+    assert guidance.splitting_anchors[0].anchor == "X"
+    assert guidance.splitting_anchors[0].kappa_sem == pytest.approx(kappa_sem(2.0, 4.0))
+
+
+def test_a_window_of_known_zero_significance_asks_nothing():
+    results = [
+        _s("m1", ["X", "base"], 0.0),
+        _s("m2", ["X", "base"], 0.0),
+        _s("m3", ["base"], 0.0),
+        _s("m4", ["base"], 0.0),
+    ]
+    assert _anchor_hints(results, idf={}, already={"base"}) == []
+
+
+def test_an_axis_is_weighted_by_significance_mass():
+    # Two results straddle zero on EFFICIENCY: one negative with mass 1, one positive with mass 3.
+    results = [
+        _s("m1", [], 1.0, positions={"EFFICIENCY": (-1, 0)}),
+        _s("m2", [], 3.0, positions={"EFFICIENCY": (1, 0)}),
+    ]
+    hints = {h.bank: h for h in _axis_hints(results, specified=set())}
+    assert hints["EFFICIENCY"].kappa_sem == pytest.approx(kappa_sem_buckets([1.0, 3.0]))
 
 
 def test_render_fills_every_gap():

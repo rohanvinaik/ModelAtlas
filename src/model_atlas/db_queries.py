@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from math import log
 
 # SQLite caps bind parameters per statement (SQLITE_MAX_VARIABLE_NUMBER:
@@ -282,6 +282,25 @@ def batch_get_warranted_anchor_sets(
             if is_trusted(r["reader_version"], r["status"]):
                 result.setdefault(r["model_id"], set()).add(r["label"])
     return result
+
+
+def batch_get_metadata_float(
+    conn: sqlite3.Connection, key: str, model_ids: Sequence[str]
+) -> dict[str, float]:
+    """{model_id: float(value)} for the overflow metadata row `key` of each model in `model_ids`.
+    A model with no row for `key` is absent from the result; the caller supplies the default."""
+    ids = list(model_ids)
+    if not ids:
+        return {}
+    out: dict[str, float] = {}
+    for chunk in chunked(ids):
+        sql = (
+            "SELECT model_id, value FROM model_metadata "
+            "WHERE key = ? AND model_id IN (%s)" % _in_clause(len(chunk))
+        )
+        for r in conn.execute(sql, [key, *chunk]).fetchall():
+            out[r["model_id"]] = float(r["value"])
+    return out
 
 
 def fetch_coherence_relations(
