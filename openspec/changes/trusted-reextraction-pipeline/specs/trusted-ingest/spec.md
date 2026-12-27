@@ -8,7 +8,7 @@ Turning one `model_id` into trusted canonical facts through a single ingest entr
 
 ### Requirement: Single trusted ingest entry
 
-The system SHALL expose exactly one production entry that turns a `(model_id, source)` into canonical facts — bank positions, lineage links, anchors, position cells, and popularity metadata — written through the reconciler, and SHALL return a report of what it wrote. No other production path SHALL write canonical facts for a model.
+The system SHALL expose exactly one production entry that turns a `(model_id, source)` into canonical facts — bank positions, lineage links, anchors, position cells, and popularity metadata — writing positions/links/cells through the reconciler, anchors through the certifier + `link_anchor`, and popularity/held content through `set_metadata`, and SHALL return a report of what it wrote. No other production path SHALL write a model's facts.
 
 #### Scenario: a fetched model yields its trusted facts
 - **WHEN** the entry ingests a model whose card states its architecture, parameter size, and task
@@ -16,15 +16,15 @@ The system SHALL expose exactly one production entry that turns a `(model_id, so
 
 #### Scenario: no second write path
 - **WHEN** the trusted path runs
-- **THEN** it writes canonical rows only via the reconciler (positions/links/anchors/cells) and the audited metadata writer (popularity/held content), not by any direct table insert
+- **THEN** positions, links and cells are written via the reconciler; anchors via the certifier + `link_anchor` route; popularity/held content via `set_metadata`; and no other production path writes the model's facts
 
-### Requirement: Trusted reader stamping
+### Requirement: Trusted reader stamping — only the knowable
 
-Every canonical fact the entry writes SHALL carry a non-null `reader_version`, so that it is trusted under T-A3. A row left by the legacy pipeline (null `reader_version`) SHALL remain untrusted until it is re-ingested.
+The entry SHALL stamp a trusted `reader_version` on the KNOWABLE facts — those from direct observation (the deterministic config.json / safetensors extraction) or the model's stated card (the T-Enc1-admitted card reader) — so they are trusted under T-A3. The INFERABLE tier-2 pattern heuristics (name/tag guesses) SHALL remain PROPOSED and untrusted (null `reader_version`): they feed the bank/anchor/seed match factors but are not promoted to evidence. A row left by the legacy pipeline SHALL remain untrusted until re-ingested.
 
-#### Scenario: a re-ingested fact is trusted
+#### Scenario: observed and stated facts are trusted; heuristics are not
 - **WHEN** a model is ingested by the trusted entry
-- **THEN** each position/link/anchor it wrote reports `is_trusted` true, and the evidence factors that gate on trust (surprise, coherence) may draw on it
+- **THEN** its deterministic (observed) and card (stated) positions/links/anchors report `is_trusted` true and may feed surprise/coherence; its tier-2 pattern-heuristic positions stay PROPOSED and untrusted, still discriminating in bank/anchor/seed match
 
 #### Scenario: an un-re-read model stays dormant
 - **WHEN** a model has only legacy (null `reader_version`) rows
