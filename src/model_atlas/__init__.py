@@ -2,6 +2,6 @@
 
 __version__ = "0.4.3"
 
-from . import cache, db
+from . import db
 
-__all__ = ["cache", "db"]
+__all__ = ["db"]

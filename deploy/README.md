@@ -10,7 +10,6 @@ maintenance routines on the hub machine (macOS).
 | `com.modelatlas.sync.plist` | Weekly (Mon 09:00) | rsync worker JSONL from spokes, reconcile into the canonical DB, run coherence audit, rotate audit log if needed. Wraps `scripts/sync_and_reconcile.sh`. |
 | `com.modelatlas.coherence.plist` | Daily (08:00) | Standalone read-only coherence audit. Optional — the weekly sync plist already runs the audit. Load this if you want daily drift surfacing. |
 | `com.modelatlas.searxng_keepalive.plist` | Every 5 minutes | Probes `http://localhost:8888`. If unhealthy: starts the SearXNG container; if Docker daemon is dead, launches Docker Desktop. Wraps `scripts/searxng_keepalive.sh`. Critical for spoke Phase E workers — they hit SearXNG via tailnet and silently produce empty records if it's down. |
-| `com.modelatlas.ingest.plist` | Continuous (KeepAlive) | **Pre-existing** background ingest daemon. Not part of the persistent-knowledge work. ⚠ The committed path is stale (`/Users/rohan/...`) — fix to `/Users/rohanvinaik/...` before loading. |
 
 ## Install (manual)
 

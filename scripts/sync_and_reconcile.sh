@@ -122,64 +122,6 @@ for e in stats.errors[:5]:
     done
 done
 
-# --- 2b. Legacy C-phase result pull + merge ----------------------------------
-# Workers on macpro/homebridge write to legacy paths (NOT data/incoming/<host>/).
-# This block scp's their result JSONLs back and merges via ingest_phase_c_merge.
-# Direct Mode-2 writes (model_metadata) — not audit-logged. Idempotent: merge
-# uses INSERT OR REPLACE / skip-existing semantics.
-
-declare -A LEGACY_PULLS=(
-    [macpro:/Users/squishfam/phase_c_work/results_0.jsonl]="${CACHE_DIR:-$HOME/.cache/model-atlas}/phase_c_work/results_0.jsonl"
-    [macpro:/Users/squishfam/phase_c_work/results_0_remaining.jsonl]="${CACHE_DIR:-$HOME/.cache/model-atlas}/phase_c_work/results_0_remaining.jsonl"
-    [macpro:/Users/squishfam/phase_c1/results_c1.jsonl]="${CACHE_DIR:-$HOME/.cache/model-atlas}/phase_c1_work/results_c1_extended.jsonl"
-    [homebridge:~/phase_c/results_c3_1.jsonl]="${CACHE_DIR:-$HOME/.cache/model-atlas}/phase_c3_work/results_c3_1.jsonl"
-    # Phase E results
-    [macpro:/Users/squishfam/phase_e/results_2.jsonl]="${CACHE_DIR:-$HOME/.cache/model-atlas}/phase_e_work/phase_e_results_2.jsonl"
-    [macpro:/Users/squishfam/phase_e/results_3.jsonl]="${CACHE_DIR:-$HOME/.cache/model-atlas}/phase_e_work/phase_e_results_3.jsonl"
-    [homebridge:~/phase_e/results_4.jsonl]="${CACHE_DIR:-$HOME/.cache/model-atlas}/phase_e_work/phase_e_results_4.jsonl"
-    [homebridge:~/phase_e/results_5.jsonl]="${CACHE_DIR:-$HOME/.cache/model-atlas}/phase_e_work/phase_e_results_5.jsonl"
-)
-
-if [[ $SKIP_SYNC -eq 0 ]]; then
-    log "legacy C-phase pull from spokes"
-    for src in "${!LEGACY_PULLS[@]}"; do
-        dst="${LEGACY_PULLS[$src]}"
-        mkdir -p "$(dirname "$dst")"
-        if [[ $DRY_RUN -eq 1 ]]; then
-            log "  DRY: would scp $src -> $dst"
-        else
-            scp -q "$src" "$dst" 2>/dev/null \
-                && log "  pulled $src" \
-                || log "  WARN: scp $src failed (worker not deployed or file missing)"
-        fi
-    done
-else
-    log "legacy C-phase pull: skipped (--skip-sync)"
-fi
-
-if [[ $DRY_RUN -eq 0 ]]; then
-    log "legacy C-phase merge"
-    # Each merge call is idempotent. Missing files are skipped (FileNotFoundError handled).
-    for cmd in \
-        "--merge-c1 ${CACHE_DIR:-$HOME/.cache/model-atlas}/phase_c1_work/results_c1_extended.jsonl" \
-        "--merge-c2 ${CACHE_DIR:-$HOME/.cache/model-atlas}/phase_c_work/results_0.jsonl ${CACHE_DIR:-$HOME/.cache/model-atlas}/phase_c_work/results_0_remaining.jsonl" \
-        "--merge-c3 ${CACHE_DIR:-$HOME/.cache/model-atlas}/phase_c3_work/results_c3_1.jsonl"
-    do
-        # Check at least one file exists before attempting merge
-        files=$(echo "$cmd" | tr -s ' ' '\n' | grep '\.jsonl$' || true)
-        any_present=0
-        for f in $files; do
-            [[ -s "$f" ]] && any_present=1
-        done
-        if [[ $any_present -eq 1 ]]; then
-            log "  merging: $cmd"
-            "$PYTHON" -m model_atlas.ingest_cli $cmd 2>&1 | tail -3 || log "  WARN: merge failed"
-        fi
-    done
-else
-    log "legacy C-phase merge: skipped (--dry-run)"
-fi
-
 # --- 3. Run coherence audit ---------------------------------------------------
 
 log "coherence audit"
