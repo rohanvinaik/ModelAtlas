@@ -18,13 +18,13 @@ cost something; it should not masquerade as a match.
 from __future__ import annotations
 
 from model_atlas.extraction.deterministic import (
-    BankPosition,
     ModelInput,
     _estimate_params_billions,
     _extract_architecture,
     _extract_efficiency,
     extract,
 )
+from model_atlas.extraction.primitives import BankPosition
 from model_atlas.standing import Status
 
 

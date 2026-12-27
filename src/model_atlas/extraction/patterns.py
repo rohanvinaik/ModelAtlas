@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from ..standing import Status
-from .deterministic import AnchorTag, BankPosition
+from .primitives import AnchorTag, BankPosition
 
 
 @dataclass

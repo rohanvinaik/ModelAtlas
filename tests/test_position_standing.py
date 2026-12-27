@@ -12,7 +12,8 @@ import sqlite3
 import pytest
 
 from model_atlas import db
-from model_atlas.extraction.deterministic import BankPosition, ModelInput
+from model_atlas.extraction.deterministic import ModelInput
+from model_atlas.extraction.primitives import BankPosition
 from model_atlas.extraction.deterministic import extract as extract_deterministic
 from model_atlas.extraction.patterns import extract as extract_patterns
 from model_atlas.extraction.pipeline import _build_canonical_items

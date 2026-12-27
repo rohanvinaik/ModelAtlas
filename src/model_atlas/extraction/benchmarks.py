@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from .deterministic import AnchorTag
+from .primitives import AnchorTag
 
 # Keywords that indicate a benchmark table header
 _BENCHMARK_KEYWORDS = re.compile(

@@ -9,6 +9,7 @@ dependencies = [
     "rapidfuzz>=3.0.0",
     "markdown>=3.10.2",
     "pyyaml>=6",
+    "apache-hamilton[visualization]>=1.89.0",
 ]
 
 [project.optional-dependencies]
@@ -131,6 +132,43 @@ exclude_lines = [
 
 [tool.wesker]
 source_dir = "src/model_atlas"
+
+# Import Linter contracts for the trusted re-extraction path (Element P, design D3).
+# Only the stable trusted-path invariants are pinned. The legacy codebase is a
+# mesh, so a whole-package `layers` contract would fail on legacy violations and
+# is deliberately absent. The `ingest_model` composition (tasks 3.x) and the
+# derive pass (tasks 5.x) extend this contract when those modules exist.
+[tool.importlinter]
+root_package = "model_atlas"
+
+[[tool.importlinter.contracts]]
+name = "Sibling extractors and cards are independent of one another"
+type = "independence"
+modules = [
+    "model_atlas.extraction.deterministic",
+    "model_atlas.extraction.patterns",
+    "model_atlas.cards",
+]
+
+[[tool.importlinter.contracts]]
+name = "The reconciler, the one write owner, never depends on its callers"
+type = "forbidden"
+source_modules = ["model_atlas.reconciler"]
+forbidden_modules = [
+    "model_atlas.sources",
+    "model_atlas.extraction",
+    "model_atlas.cards",
+]
+
+[[tool.importlinter.contracts]]
+name = "The fetch layer never writes"
+type = "forbidden"
+source_modules = ["model_atlas.sources"]
+forbidden_modules = [
+    "model_atlas.reconciler",
+    "model_atlas.db",
+    "model_atlas.db_queries",
+]
 
 [build-system]
 requires = ["hatchling"]

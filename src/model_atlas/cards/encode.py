@@ -12,7 +12,7 @@ written only for a statement scoped `this_model`, whose standing is admitted (RE
 INTERPOLATED) and whose polarity is positive. Held content is gated by scope alone.
 
 This module performs no I/O and no DB access: it returns items, and the caller writes them. It imports
-the `ZERO_STATES` constant from `db`, the reused tables and parser from `extraction.deterministic`, and the
+the `ZERO_STATES` constant from `db`, the reused tables and parser from `extraction.primitives`, and the
 `FACET_BANK` lookup from `claims`.
 """
 
@@ -23,7 +23,7 @@ from typing import Any
 
 from ..cell import NEG, POS, ZERO
 from ..db import ZERO_STATES
-from ..extraction.deterministic import _MODEL_TYPE_MAP, _PARAM_RANGES, _parse_param_from_text
+from ..extraction.primitives import _MODEL_TYPE_MAP, _PARAM_RANGES, _parse_param_from_text
 from ..standing import Status
 from .claims import FACET_BANK
 from .statement import Literal, Statement, admission_code, canonical

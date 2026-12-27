@@ -22,7 +22,8 @@ import sqlite3
 import pytest
 
 from model_atlas import db
-from model_atlas.extraction.deterministic import BankPosition, _extract_efficiency
+from model_atlas.extraction.deterministic import _extract_efficiency
+from model_atlas.extraction.primitives import BankPosition
 
 
 @pytest.fixture

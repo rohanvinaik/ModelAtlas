@@ -24,11 +24,10 @@ from ..admin import ensure_anchor
 from ..reconciler import reconcile_items
 from .benchmarks import derive_benchmark_anchors, extract_benchmarks
 from .deterministic import (
-    AnchorTag,
-    BankPosition,
     DeterministicResult,
     ModelInput,
 )
+from .primitives import AnchorTag, BankPosition
 from .deterministic import (
     extract as extract_deterministic,
 )
