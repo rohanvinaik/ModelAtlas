@@ -14,22 +14,22 @@ at dispatch and serializes any pair that shares a file into different waves.**
 
 ## 1. Wave 1 — additive thesis-wiring + no-live-dependency deletes (parallel)
 
-- [ ] 1.1 Kind recognition into the card reader (R8, D3). Files: `cards/read.py`, `cards/sections.py`,
+- [x] 1.1 Kind recognition into the card reader (R8, D3). Files: `cards/read.py`, `cards/sections.py`,
   `kinds/` (`fingerprint`, `library`, `apply_kind`). Build the kind library once; `read_card` applies
   the recognized kind's presumptions/censors to statement admission; an unrecognized kind reads as
   today. Verify: a recognized-kind card admits/vetoes per its kind (+tests); `kinds/` is imported by
   live code.
-- [ ] 1.2 Alias seeds (D4). Files: `aliases.py` (+ the seed entry point). Call `seed_anchor_aliases` to
+- [x] 1.2 Alias seeds (D4). Files: `aliases.py` (+ the seed entry point). Call `seed_anchor_aliases` to
   populate the alias table so `canonicalize_labels` resolves seeded aliases, not only exact labels.
   Verify: two aliased labels resolve to one canonical anchor; exact matching still holds (+test).
-- [ ] 1.3 Significance-weighting wired — the thesis made real (D5 + §3.2). Files: `derive.py`,
+- [x] 1.3 Significance-weighting wired — the thesis made real (D5 + §3.2). Files: `derive.py`,
   `significance.py`, `cross_bank_coherence.py`, `query_navigate.py`, `db.py` (store). (a) `derive`
   computes and stores each model's surprise; `navigate`'s surprise factor reads the stored value, not a
   per-query recompute. (b) `derive` computes the significance-weighted mass; `kappa_sem`/the refine loop
   consume it instead of uniform counts. (c) port sparse-wiki §3.2's per-bank activation vector into the
   spine spread (from `spreading_activation` before wave 3 deletes it). Verify: a stored-surprise test; a
   significance count-tie-break test for κ_sem; the §3.2 vector covered; eval holds.
-- [ ] 1.4 Delete the no-live-dependency legacy cluster + its obsolete tests. Files (confirm no live
+- [x] 1.4 Delete the no-live-dependency legacy cluster + its obsolete tests. Files (confirm no live
   importer at dispatch — closed cluster; `cache`/`hierarchy` confirmed dead): rm `pagerank.py`,
   `gating.py`, `vibe_axes.py`, `ingest.py`, `ingest_seed.py`, `ingest_vibes.py`, `ingest_cli.py`,
   `ground_truth.py`, `ingest_phase_c.py`, `ingest_phase_c_merge.py`, `ingest_phase_e.py`,
@@ -40,6 +40,8 @@ at dispatch and serializes any pair that shares a file into different waves.**
   obsolete-green test of a deleted module. Leave the `model-atlas-ingest` console script's `pyproject`
   line for wave 3 (a dangling lazy entry-point breaks nothing). Verify: gate green; nothing live imports
   a deleted module.
+
+- [x] 1.5 Fence correction (R43, emergent): is_trusted requires status KNOWN — inferred (INTERPOLATED) rows stay stamped/retractable but are not evidence. Prerequisite for the re-read.
 
 ## 2. Wave 2 — the live rewires + the fixture migration
 
