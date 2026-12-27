@@ -38,8 +38,7 @@ SQLite caps bind parameters per statement (`SQLITE_MAX_VARIABLE_NUMBER`: 32766 s
 candidate set MUST go through `db.chunked()`** (`src/model_atlas/db_queries.py`,
 `SQL_VAR_CHUNK = 900`, sized under the old floor). Chunks are disjoint and cover the
 input exactly once, so aggregating callers SUM per-chunk `COUNT(DISTINCT model_id)` —
-see `_anchor_counts_over()` in `query_navigate.py`, shared by `_pmi_map()` and
-`_standards_and_probs()`. Small fixtures never reach the cap, so this class of bug is
+see the chunked readers in `db_queries.py`. Small fixtures never reach the cap, so this class of bug is
 invisible to the suite unless the test builds a set past it: `tests/test_sql_var_chunking.py`
 pins the boundary and asserts the raw unchunked query still raises.
 
@@ -47,7 +46,7 @@ pins the boundary and asserts the raw unchunked query still raises.
 A bank position is `[SIGN][DEPTH]`. `StructuredQuery.min_depth` — `{"EFFICIENCY": 2}`
 alongside `efficiency=1` — is the depth half, applied by set intersection in
 `_nav_candidates`, NOT as a scoring term. Navigation decides who is admissible; the
-separate scalar (PageRank, via `soft_combined`) decides what comes first.
+scored factors (bank · anchor · seed · coherence · surprise) decide what comes first.
 
 **Do not add a depth gradient to `_bank_score_single`.** Alignment is binary because
 it is a filter. Rewarding depth in the score folds scale into the ternary alignment
@@ -109,10 +108,10 @@ snapshot predating the tables rather than raising.
 - **Two invariants, both test-pinned** (`tests/test_navigate_refine.py`):
   1. An option must never point outside the window's observed range — answering it
      would return an empty set. Options come from `_axis_options(bank, lo, hi)`.
-  2. A bank whose window is uniform is dropped, not asked about.
-- `ranking_degraded: true` ⇔ the query supplied no `prefer_anchors`. Three of five soft
-  signals (PMI-match, rare-boost, superadditive) are then constant across every
-  candidate that cleared the `require` filter, so the window is FILTERED but not
+  2. A bank whose κ_sem is 0 — every counted result in one named bucket — is dropped, not asked about.
+- `ranking_degraded: true` ⇔ the query supplied no `prefer_anchors`. `anchor_relevance` then goes constant across every
+  candidate that cleared the `require` filter — and on a not-yet-re-read corpus `surprise` and
+  `coherence` are neutral too — so the window is FILTERED but not
   ORDERED. This is a real property of the scoring layer, not a warning to paper over.
 - `scope_unfiltered: true` ⇔ the query supplied no `require_anchors`. `require_anchors`
   is the ONLY parameter `_nav_candidates()` filters on — bank directions,

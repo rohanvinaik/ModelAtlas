@@ -131,21 +131,14 @@ navigation one, and no query-side filter can reach it.
 - **An unsatisfiable depth returns nothing**, deliberately. Falling back to the
   unfiltered corpus would answer a question nobody asked.
 
-## The scalar half, still open
+## The scalar half
 
-Ranking is `soft_combined`, whose strongest term is PageRank — now
-rank-percentile rather than max-normalised (see
-[`scoring-dynamic-range.md`](scoring-dynamic-range.md)). Two things remain
-unresolved there and are *scalar* questions, not navigation ones:
-
-- **PageRank is not popularity.** Log-log *r* = 0.259 over the 24,434 models
-  carrying both. It measures ancestry — the top of it is FLUX.1-dev, SDXL,
-  Qwen2.5-7B, the bases people fine-tune *from*. `all-MiniLM-L6-v2` has 249M
-  downloads and ranks 333rd.
-- **SCALE is its own dimension in sparse-wiki** (zero `Regional`, `+` Global,
-  `−` Local), derived from PageRank plus significance. ModelAtlas has no
-  SCALE bank; EFFICIENCY carries both "how big is the artifact" and "how
-  significant is it", which are not the same axis.
+Ranking is the five-factor product `bank_alignment · anchor_relevance · seed_similarity · coherence ·
+surprise_factor` (DESIGN.md). The significance scalar the old design folded in via PageRank is now
+carried by `surprise_factor` — a model's −log P self-information over its warranted anchors
+(T-G1/T-G3c), neutral until the corpus is re-read. The v0.4.x PageRank / soft-layer analysis (and the
+open PageRank-is-not-popularity and SCALE-dimension questions) is archived at
+[`docs/internal/scoring-dynamic-range.md`](internal/scoring-dynamic-range.md).
 
 ## The zero-state defect, and why its fix must not ship alone
 

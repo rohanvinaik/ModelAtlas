@@ -100,19 +100,19 @@ falsified two plausible diagnoses:
 
 The actual cause, from `score_breakdown` on that query:
 
-| model | score | bank | anchor | seed | coherence | soft | downloads |
+> _v0.4.x measurement (pre-refactor soft layer); kept as the diagnosis the five-factor scoring replaced._
+
+| model | score | bank | anchor | seed | coherence | old_soft | downloads |
 |---|---|---|---|---|---|---|---|
 | `Shekswess/trlm-stage-2-sft-final-2` | 1.741 | 1.000 | 1.000 | 1.00 | 1.00 | 1.741 | 1 |
 | `zai-org/GLM-4.6` | 1.728 | 1.000 | 1.000 | 1.00 | 1.00 | 1.728 | 81,982 |
 | `SmolVLM2-256M-Video-Instruct` | 1.726 | 1.000 | 1.000 | 1.00 | 1.00 | 1.726 | 130,665 |
 
-**Every filter factor is exactly 1.000 for every candidate**, so `final_score ==
-soft_combined` and six of the seven multiplicative factors contribute nothing. Within
-`soft_combined` the PageRank term spans 1.0029–1.0606 across a 130,000× spread in
-downloads. Total dynamic range ≈1.5%, which is noise — so ordering among qualified
-candidates is effectively arbitrary, and a 1-download experiment outranks
-`Phi-4-mini-instruct`. Every query mode reproduces it; `canonical`, which is meant to
-amp PageRank, still places a 1-download model fifth with the same score as the top hit.
+**Every scored factor is 1.000 for every candidate here**, because on the legacy corpus the evidence
+factors (`coherence`, `surprise`) are neutral and these candidates tie on bank/anchor/seed — so the
+window is filtered but not meaningfully ordered. This is the transitional dormancy of the five-factor
+scoring (R29): `surprise` and `coherence` light up only after the re-read. The v0.4.x soft-layer
+dynamic-range diagnosis is archived at `docs/internal/scoring-dynamic-range.md`.
 
 `bank_alignment = 1.000` for GLM-4.6 under `efficiency=0` is the zero-state defect in its
 purest form: with an unknown parameter count the model sits at EFFICIENCY `(0,0)`, so it

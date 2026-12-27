@@ -38,7 +38,7 @@ THE THEORY
             Queries are movements through
             space, not WHERE clauses.
             Multiplicative scoring across
-            banks. Four SQL queries, not 18K.
+            banks. A handful of batched queries, not 18K.
 
                       ↓
 

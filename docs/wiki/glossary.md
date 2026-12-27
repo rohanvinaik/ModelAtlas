@@ -26,7 +26,7 @@ See [Signed Hierarchies](Signed-Hierarchies) for why these are signed rather tha
 
 ## bank alignment
 
-A scoring component in the [query engine](Query-Engine). For each bank where the caller specifies a direction, the model's [signed position](#signed-position) is compared. Aligned models score 1.0; opposed models decay toward 0. The scores are **multiplicative** — any zero kills the total.
+A scoring component in the [query engine](Query-Engine). For each bank where the caller specifies a direction, the model's [signed position](#signed-position) is compared. Aligned models score 1.0; opposed models score a flat 0.05. The scores are **multiplicative** — any zero kills the total.
 
 ## IDF weighting
 
@@ -36,7 +36,7 @@ Used in [anchor relevance](Query-Engine) scoring and [seed similarity](Query-Eng
 
 ## navigate_models
 
-The primary [query engine](Query-Engine) tool. The calling LLM decomposes a natural language query into structured parameters (bank directions, required/preferred/avoided anchors, seed model). ModelAtlas does deterministic scoring. Four indexed SQL queries instead of 18K per-model lookups.
+The primary [query engine](Query-Engine) tool. The calling LLM decomposes a natural language query into structured parameters (bank directions, required/preferred/avoided anchors, seed model). ModelAtlas does deterministic scoring. A handful of batched indexed SQL queries instead of 18K per-model lookups.
 
 ## overflow metadata
 

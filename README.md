@@ -122,6 +122,8 @@ HF  search="code gguf"&sort=likes
 
 Ten results, five publishers. DavidAU ×3, unsloth ×2, Jackrong ×2, Qwen ×2 — one person's merge recipe, three times.
 
+> _Illustrative of the target behaviour once the corpus is re-read: the specialists surface via the `surprise` factor — rare, high-information models lift (T-G1). On today's legacy corpus the evidence factors are dormant (trust fence, T-A3), so this query is filtered but not ordered._
+
 ```
 MA  require=[code-generation, GGUF-available], quality=+1
 ────────────────────────────────────────────────────────────────
@@ -137,7 +139,7 @@ MA  require=[code-generation, GGUF-available], quality=+1
 1.289  FINAL-Bench/Darwin-28B-Coder-GGUF
 ```
 
-Ten results, ten publishers, 1.5B to 28B. Two are specialists no keyword reaches: one writes SQL, one predicts your next edit. The scores are not in descending order, and that is the diversification working, not a bug. Score decides who makes the window; MMR decides the order within it, picking greedily on `relevance × (λ − (1−λ)·similarity-to-everything-already-picked)`. So `sweep-next-edit-1.5B` at 1.261 is promoted above `sqlcoder-7b-2` at 1.317 for being *unlike* the pick above it. The list spends its ten slots on ten models, not ten copies.
+Ten results, ten publishers, 1.5B to 28B. Two are specialists no keyword reaches: one writes SQL, one predicts your next edit. The scores are not in descending order, and that is the `surprise` factor surfacing the unlike specialists once the corpus is re-read; until then the window is filtered but not ordered.
 
 ### Honesty: it says when it can't rank
 
@@ -169,10 +171,10 @@ ModelAtlas is an MCP tool. An LLM calls it mid-conversation, and one call return
 ```json
 {
   "model_id": "jgebbeken/gemma-4-coder-gguf",
-  "score": 1.8292,
+  "score": 1.0,
   "score_breakdown": {
     "bank_alignment": 1.0, "anchor_relevance": 1.0, "seed_similarity": 1.0,
-    "coherence": 1.0, "pagerank_boost": 1.0007, "soft_combined": 1.8292
+    "coherence": 1.0, "surprise": 1.0
   },
   "positions": {
     "CAPABILITY": "+1", "COMPATIBILITY": "+2", "DOMAIN": "+2",
@@ -203,11 +205,11 @@ Because the coordinate system is explicit, the engine can tell you which coordin
               {"answer": "domain-specialized", "apply": {"domain": 1}}],
   "scope_unfiltered": false,
   "ranking_degraded": false,
-  "unspecified_axes": [{"bank": "DOMAIN", "range": "+0..+3", "spread": 1.2}]
+  "unspecified_axes": [{"bank": "DOMAIN", "range": "+0..+3", "spread": 1.2, "kappa_sem": 0.97}]
 }
 ```
 
-The caller merges `apply` into the arguments it already sent — scalars replace, lists append — and re-calls. No query rebuild. `unspecified_axes` ranks all eight banks by the variance actually present in the result window and drops any bank where every result agrees, so it never asks a question that would not narrow anything. Options come from the observed range, never a fixed ±1: a window at `+0..+3` offers `{"domain": 0}` vs `{"domain": 1}`, because offering `-1` would return an empty set. `ranking_degraded: true` means no `prefer_anchors` were passed, so three of the five soft signals score identically for every candidate — the window is filtered correctly but not meaningfully ordered, and it says so. `scope_unfiltered: true` is the same honesty one stage earlier: `require_anchors` is the only parameter that narrows the candidate set, so without it all 50,906 models are scored and `limit` just lops off the tail — the top slice of an unfiltered corpus, not the best of a considered field. One required anchor typically cuts the field by three orders of magnitude (`require=["Java-code"]` → 27 candidates), so it is asked first: no ordering signal repairs a field that was never narrowed. A keyword engine can offer none of this, because it has no coordinates to be missing.
+The caller merges `apply` into the arguments it already sent — scalars replace, lists append — and re-calls. No query rebuild. `unspecified_axes` ranks the unspecified banks with κ_sem > 0 by κ_sem, the information gain of asking about each, and drops κ_sem-0 banks, so it never asks a question that would not narrow anything. Options come from the observed range, never a fixed ±1: a window at `+0..+3` offers `{"domain": 0}` vs `{"domain": 1}`, because offering `-1` would return an empty set. `ranking_degraded: true` means no `prefer_anchors` were passed, so `anchor_relevance` goes constant, and `surprise`/`coherence` are neutral until the corpus is re-read — the window is filtered correctly but not meaningfully ordered, and it says so. `scope_unfiltered: true` is the same honesty one stage earlier: `require_anchors` is the only parameter that narrows the candidate set, so without it all 50,906 models are scored and `limit` just lops off the tail — the top slice of an unfiltered corpus, not the best of a considered field. One required anchor typically cuts the field by three orders of magnitude (`require=["Java-code"]` → 27 candidates), so it is asked first: no ordering signal repairs a field that was never narrowed. A keyword engine can offer none of this, because it has no coordinates to be missing.
 
 ---
 
@@ -228,7 +230,13 @@ TRAINING        zero = standard supervised (SFT)  →  +complex (RLHF, DPO) / -s
 
 On top of coordinates, models share **anchors** — 192 semantic labels like `tool-calling`, `GGUF-available`, `Llama-family`. Similarity is emergent from shared labels, weighted by rarity (IDF). Nothing is an opaque embedding, and every score traces back to specific anchors.
 
-Scoring is multiplicative: `bank_alignment × anchor_relevance × seed_similarity × coherence × context_bias × epa_alignment × soft_combined`. A model that nails efficiency but misses capability gets zero, not fifty percent. Wrong-direction models decay hyperbolically. Avoided anchors stack exponentially — each one halves the score. Required anchors are hard filters. The `coherence` factor is the certifier's per-model verification (below), and `soft_combined` folds the information-theoretic signals (PageRank, PMI-match, IDF-rarity, absence-bonus) together submodularly. Those signals reward rather than filter, so scores are not bounded at 1.0. The result is a surface that favours precise matches and eliminates mismatches fast, with no binary cutoffs. [Full scoring math →](docs/DESIGN.md)
+Scoring is multiplicative: `bank_alignment × anchor_relevance × seed_similarity × coherence ×
+surprise`. A model that nails efficiency but misses capability gets zero, not fifty percent.
+Wrong-direction models score a flat 0.05. Avoided anchors stack exponentially. Required anchors
+are hard filters. `coherence` is the bounded cross-bank coherence reading and `surprise` the bounded
+−log P self-information over warranted anchors — both evidence factors, neutral (1.0) until a
+trusted reader re-reads the corpus (T-A3), so the search is "built last on real standing."
+[Full scoring math →](docs/DESIGN.md)
 
 ## The audit pipeline: certifier-enforced anchor emissions
 
@@ -263,7 +271,7 @@ Rule(
 )
 ```
 
-43 rules across 8 categories cover the common structural implications, and their tier is their evidence trust. **Tier 1 (STRUCTURAL)** triggers on an HF-published field; a contradiction from a Tier-3 emission (LLM inference, web scrape) is REJECTED, non-negotiable. **Tier 2 (SEMI-STRUCTURAL)** is tag conventions and family names in the repo; a contradiction is DEMOTED. **Tier 3 (INFERRED)** is advisory; a contradiction emits a WARNING and the emission survives. Every model carries a `certification_score`, and 99.95% score ≥ 0.99 — no contradictions surfaced. The rest are surfaced in `navigate_models` as a soft tiebreaker: coherent evidence ranks above internally-contradictory evidence when all other constraints match. Two more guards keep the LLM honest. Before invoking the Phase C/E model, gating checks whether the deterministic tiers already cover ≥ 6 of 8 banks above the confidence floor, and skips the call if so — about 20% of them. And the Phase E worker is grammar-constrained: the Ollama call is schema-restricted to the bank's anchor vocabulary, so the model literally cannot emit an off-vocab or wrong-bank label.
+43 rules across 8 categories cover the common structural implications, and their tier is their evidence trust. **Tier 1 (STRUCTURAL)** triggers on an HF-published field; a contradiction from a Tier-3 emission (LLM inference, web scrape) is REJECTED, non-negotiable. **Tier 2 (SEMI-STRUCTURAL)** is tag conventions and family names in the repo; a contradiction is DEMOTED. **Tier 3 (INFERRED)** is advisory; a contradiction emits a WARNING and the emission survives. Every model carries a `certification_score`, and 99.95% score ≥ 0.99 — no contradictions surfaced. The rest are surfaced in `navigate_models`, which folds in the cross-bank `coherence` factor: coherent evidence ranks above internally-contradictory evidence when all other constraints match. Two more guards keep the LLM honest. Before invoking the Phase C/E model, gating checks whether the deterministic tiers already cover ≥ 6 of 8 banks above the confidence floor, and skips the call if so — about 20% of them. And the Phase E worker is grammar-constrained: the Ollama call is schema-restricted to the bank's anchor vocabulary, so the model literally cannot emit an off-vocab or wrong-bank label.
 
 ## Extraction — five phases, all certifier-enforced
 
@@ -305,7 +313,7 @@ Add that to any MCP-compatible client (Claude Code, Cursor, VS Code). Your LLM c
 
 | Tool | What it does |
 |------|-------------|
-| `navigate_models` | **Primary.** Bank directions + `min_depth` + anchor constraints + context + EPA target + `mode` + `bank_weights` → scored, ranked results (coherence-weighted, PageRank-boosted, Monty-Hall-sharpened, MMR-diversified, tie-clusters named), plus a [`refine`](#refining-a-query) block. |
+| `navigate_models` | **Primary.** Bank directions + `min_depth` + anchor constraints + `bank_weights` → scored, ranked results (five-factor: bank · anchor · seed · coherence · surprise; tie-clusters named), plus a [`refine`](#refining-a-query) block. |
 | `hf_get_model_detail` | Full profile of one model: all 8 positions, anchors, lineage, `certification_score` |
 | `hf_compare_models` | Structural diff between two models: shared/unique anchors, position deltas, Jaccard |
 | `hf_search_models` | Natural-language fallback with fuzzy matching when a structured query is not needed |

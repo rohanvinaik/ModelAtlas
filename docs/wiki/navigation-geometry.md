@@ -41,7 +41,7 @@ This describes a **trajectory** through model space. Every model in the database
 The key design choice: bank alignment scores are **multiplied**, not averaged.
 
 ```
-final_score = bank_alignment × anchor_relevance × seed_similarity
+final_score = bank_alignment × anchor_relevance × seed_similarity × coherence × surprise_factor
 ```
 
 With averaging, a model that perfectly matches capability (+1.0) but completely fails efficiency (0.0) scores 0.5 — plausibly ranked. With multiplication, it scores 0.0 — correctly eliminated.
@@ -58,18 +58,21 @@ This isn't an optimization afterthought. It falls out of the zero placement desi
 
 ---
 
-## Evidence: Four Queries, Not 18K
+## Evidence: Batched Queries, Not 18K
 
-The [query engine](Query-Engine) executes four SQL queries to score the entire model space:
+The [query engine](Query-Engine) runs a handful of batched SQL queries to score the entire model space:
 
 1. **Pre-filter** — SQL `HAVING` on required [anchors](Glossary#anchor) eliminates non-candidates before scoring
 2. **Batch positions** — one query loads all candidate [bank](Glossary#bank) positions
 3. **Batch anchors** — one query loads all candidate anchor sets
 4. **Batch authors** — one query loads display metadata
+5. **Warranted anchors** — one batched read loads each candidate's warranted anchor set, for the surprise factor (T-G1)
+6. **Coherence relations** — one batched read loads each candidate's stored coherence reading (T-G3b)
+7. **Seed set** — when `similar_to` is given, one read loads the seed model's anchor set
 
 Scoring is arithmetic on in-memory dicts. The database does set operations (which models have these anchors?); Python does multiplication (how well does each position align?).
 
-This replaces the naive approach of 18K individual `get_model()` calls with four indexed queries. The geometry makes this possible — batch position lookup works because every model's position is in the same coordinate space.
+This replaces the naive approach of 18K individual `get_model()` calls with a handful of batched indexed queries. The geometry makes this possible — batch position lookup works because every model's position is in the same coordinate space.
 
 ---
 

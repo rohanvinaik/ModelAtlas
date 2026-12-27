@@ -1,3 +1,7 @@
+> **HISTORICAL — superseded.** This measures the v0.4.x soft-signal / PageRank scoring layer
+> (`soft_combined`, PMI, rare-boost, absence-bonus, submodular combine) that the five-factor
+> refactor (T-G3c) removed. Kept for the measured analysis. Current scoring: `docs/DESIGN.md`.
+
 # Why the ranking does not rank
 
 A diagnosis, measured on the v0.4.2 corpus. It explains why

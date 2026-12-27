@@ -169,20 +169,33 @@ Tier 3 only runs on models above a quality threshold (default: 50+ likes). Ancho
 
 The calling LLM decomposes any natural language query into structured parameters. ModelAtlas does deterministic math.
 
-**Seven factors, multiplicative:**
+**Five factors, multiplicative:**
 
 ```
-final_score = bank_alignment * anchor_relevance * seed_similarity * coherence
-              * context_bias * epa_alignment * soft_combined
+final_score = bank_alignment * anchor_relevance * seed_similarity
+              * coherence * surprise_factor
 ```
 
-The first six are in [0, 1] and *filter*: the product means any zero kills the score — a model that perfectly matches efficiency but completely fails capability gets 0, not 0.5.
+`bank_alignment`, `anchor_relevance` and `seed_similarity` are in [0, 1] and *filter*: the product
+means any zero kills the score — a model that perfectly matches efficiency but completely fails
+capability gets 0, not 0.5. `coherence` and `surprise_factor` are bounded *lifts* around the neutral
+1.0. `coherence` (T-G3b) is the bounded contribution of the cross-bank coherence reading — a
+query-relevant additive implication lifts, an overruled/unsettled contradiction lowers, clamped to
+[0.5, 1.5]. `surprise_factor` (T-G3c) is the bounded saturating lift of a model's **surprise** — its
+−log P self-information over warranted anchors (T-G1): `1 + K·surprise/(surprise + C)`, neutral at 0,
+so a rarer model lifts without a near-zero-probability model erasing the other factors.
 
-`soft_combined` is different in kind: it *rewards*. Five signals (PageRank authority, PMI match on prefer anchors, IDF rarity, absence bonus, superadditive PageRank×rarity) are folded together **submodularly** — sorted descending, each successive signal weighted by `decay^rank` (decay = 0.7) — so each additional signal adds less than the last and no one signal runs away with the ranking. Because these terms reward rather than filter, **`final_score` is not bounded at 1.0**.
+Both lifts ride the **trust fence** (T-A3): they are evidence factors, neutral (1.0) for every model
+until a trusted reader re-reads the corpus, so on today's legacy corpus the score is effectively
+`bank_alignment · anchor_relevance · seed_similarity`. The tuned-weight v0.4.x soft layer (PageRank,
+PMI, rare-boost, absence-bonus, submodular combine, MMR, per-mode weights, `context_bias`,
+`epa_alignment`, `soft_combined`) was removed in the five-factor refactor; its measured analysis is
+archived at `docs/internal/scoring-dynamic-range.md`.
 
-**PMI is scored over `prefer_anchors` only, never `require_anchors`.** Required anchors are a hard filter, so every surviving candidate carries all of them; their PMI mass is identical across the candidate set. Including it would rank nothing, but *would* win the rank-0 full-weight slot in the submodular combine (it is a large constant), demoting the signals that actually discriminate to `decay^1` and `decay^2`. Measured on a 1,922-candidate window: excluding it widens score stdev **1.43×** (0.0500 → 0.0715).
-
-A corollary worth stating plainly: **a query with no `prefer_anchors` is filtered but not meaningfully ordered.** Three of the five soft signals (PMI-match, rare-boost, superadditive) go constant, and the ranking collapses toward PageRank + absence. `navigate_models` reports this as `refine.ranking_degraded: true` rather than letting the caller trust an arbitrary #1 — see §4.5.
+A corollary worth stating plainly: **a query with no `prefer_anchors` is filtered but not meaningfully
+ordered.** `anchor_relevance` goes constant across the window, and on a not-yet-re-read corpus
+`surprise` and `coherence` are neutral too, so `navigate_models` reports this as
+`refine.ranking_degraded: true` rather than letting the caller trust an arbitrary #1 — see §4.5.
 
 #### Bank Alignment
 
@@ -192,22 +205,22 @@ For each bank where the caller specified a direction (-1, 0, or +1):
 if direction == 0:   score = 1 / (1 + |position|)        # want zero: penalize distance
 if aligned:          score = 1.0                           # on the right side
 if at zero:          score = 0.5                           # neutral
-if opposed:          score = 1 / (1 + |alignment|)        # wrong side: decay
+if opposed:          score = 0.05                          # wrong side: flat NAVIGATE_OPPOSITION_PENALTY
 ```
 
-**Multiplicative** across all specified banks. Omitted banks don't contribute (neutral 1.0). Missing bank position on a model → 0.3 penalty.
+**Multiplicative** across all specified banks. Omitted banks don't contribute (neutral 1.0). Missing bank position on a model → 0.3 where some candidate carries that bank, else neutral (T-G3a).
 
-**Gradient decay in practice:** The hyperbolic formula `1 / (1 + distance)` produces super-linear dropoff from the requested direction. Asking for `efficiency=-1` (small models):
+**Scores in practice:** The hyperbolic formula `1 / (1 + distance)` applies only to the want-zero case (direction 0), where it gives super-linear dropoff away from the zero state. The opposed side is not a gradient: a position on the wrong side of a non-zero direction scores a flat 0.05 (`NAVIGATE_OPPOSITION_PENALTY`). Asking for `efficiency=-1` (small models):
 
 | Model | Position | Alignment | Score |
 |-------|----------|-----------|-------|
 | 1B (sign=-1, depth=2) | Correct direction | +2 | **1.0** |
 | 3B (sign=-1, depth=1) | Correct direction | +1 | **1.0** |
 | 7B (sign=0) | Neutral | 0 | **0.5** |
-| 13B (sign=+1, depth=1) | Wrong direction | -1 | **0.5** |
-| 70B (sign=+1, depth=3) | Wrong direction | -3 | **0.25** |
+| 13B (sign=+1, depth=1) | Wrong direction | -1 | **0.05** |
+| 70B (sign=+1, depth=3) | Wrong direction | -3 | **0.05** |
 
-Because bank scores are **multiplicative**, wrong-direction penalties compound across banks. A 70B model (efficiency=0.25) that also lacks the requested compatibility format (compatibility=0.5) scores `0.25 × 0.5 = 0.125` before anchor relevance is even considered.
+Because bank scores are **multiplicative**, wrong-direction penalties compound across banks. A 70B model (efficiency=0.05) that also lacks the requested compatibility format (compatibility=0.5) scores `0.05 × 0.5 = 0.025` before anchor relevance is even considered.
 
 #### Anchor Relevance (IDF-weighted)
 
@@ -239,7 +252,7 @@ Batch SQL replaces N+1 per-model lookups:
 4. `batch_get_authors()` — one query for display info
 5. Score in Python from in-memory dicts
 
-Four indexed queries instead of 18K individual `get_model()` calls.
+`navigate()` also batch-reads warranted anchors (for surprise), coherence relations, and — when `similar_to` is given — the seed set, so the pipeline is a handful of batched indexed queries instead of 18K individual `get_model()` calls.
 
 ### 4.2 `hf_search_models` — Natural Language Search (Fallback)
 
@@ -289,8 +302,15 @@ Built by `build_refinement_guidance(results, query, idf)` in `query_navigate.py`
 
 1. `scope_unfiltered` — reported first, because filtering precedes ordering. `require_anchors` is the only parameter `_nav_candidates()` filters on; bank directions, prefer/avoid and `similar_to` score a set they never shrink. With none supplied the candidate set is the whole corpus (50,906 on the v0.4.0 asset; `require=["Java-code"]` cuts it to 27) and `limit` merely truncates the tail, so the window is the top slice of an unfiltered corpus rather than the best of a considered field. No prefer_anchor repairs that, so it is asked before `ranking_degraded`. Its options are the window's own splitting anchors promoted from a soft `require?` to the answer to "what must it have", which keeps them inside the observed window.
 2. `ranking_degraded` — reported next, because no axis answer fixes it.
-3. The widest unconstrained axis — `_axis_hints()` computes, for every bank with no direction in the query, the population variance of `sign * (1 + depth)` across the window. Ranked descending; **banks with zero variance are dropped**, since every result already agrees and asking would be noise.
-4. The sharpest splitting anchor — `_anchor_hints()` scores each anchor present on *some but not all* results by `kappa_sem(c, n) = H(c/n)`, the information gain of asking about it (the binary entropy of the split). It peaks at a 50/50 split and is zero for a universal anchor. idf is reported but is not the ranking key — surprise (−log P), not idf, ranks the models (the surprise-ranks / κ_sem-chooses separation).
+3. The **max-κ_sem** question across unconstrained axes and splitting anchors — "surprise ranks, gain
+   chooses" (R25). An AXIS question (`_axis_hints()`) scores the information gain of learning the
+   caller's direction on a bank — `kappa_sem_buckets` over the two buckets the question's options name
+   (a straddling window `[neg, pos]`; all ≥ 0 `[zero, pos]`; all ≤ 0 `[neg, zero]`), absent results
+   not counted. An ANCHOR question (`_anchor_hints()`) scores the binary `kappa_sem(c, n) = H(c/n)` of
+   a split-anchor. `_phrase_question` surfaces whichever κ_sem is highest (an exact tie goes to the
+   axis). A bank whose κ_sem is 0 — every counted result in one named bucket, so the answer gains
+   nothing — is dropped. idf is reported but is not the ranking key — surprise (−log P), not idf,
+   ranks the models.
 
 **Options are range-derived, never fixed ±1.** `_axis_options(bank, lo, hi)` reads the window's observed bounds. A window at `+0..+3` on DOMAIN offers `{"domain": 0}` ("general knowledge", the zero state) versus `{"domain": 1}` — *not* `-1`, because no result lives there and answering it would return an empty set. Offering a direction the window doesn't occupy is worse than silence: the caller answers, re-queries, and gets nothing.
 
@@ -308,7 +328,7 @@ QUESTION_TEMPLATES = {
 
 `render_question(id, slots)` fills the gaps and raises `KeyError` naming any slot the caller didn't supply — a literal `<bank>` must never reach an MCP payload. `question_id` is the stable machine contract; the prose may be reworded freely. Callers switch on the id, never parse the sentence.
 
-Both invariants — options stay inside the observed range, uniform banks are dropped — are pinned in `tests/test_navigate_refine.py`.
+Both invariants — options stay inside the observed range, κ_sem-0 banks are dropped — are pinned in `tests/test_navigate_refine.py`.
 
 ## 5. Source Adapters
 
@@ -438,7 +458,7 @@ All tunable constants live in `config.py`:
 | `WEIGHT_ANCHOR` | 0.35 | Anchor Jaccard weight in NL search |
 | `WEIGHT_SPREAD` | 0.15 | Spreading activation weight in NL search |
 | `WEIGHT_FUZZY` | 0.20 | Fuzzy matching weight in NL search |
-| `NAVIGATE_MISSING_BANK_PENALTY` | 0.30 | Score for missing bank position in navigate |
+| `NAVIGATE_MISSING_BANK_PENALTY` | 0.30 | Score for a missing bank position where some candidate carries that bank; neutral otherwise (T-G3a) |
 | `NAVIGATE_AVOID_DECAY` | 0.50 | Per-avoided-anchor multiplier in navigate |
 | `SPREAD_DECAY` | 0.80 | Activation loss per hop |
 | `SPREAD_MAX_DEPTH` | 3 | Maximum spreading hops |
