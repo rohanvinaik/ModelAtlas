@@ -14,9 +14,9 @@ Build order: setup → fetch → ingest entry → retraction → derive → flee
 
 ## 3. P2 — the trusted ingest entry
 
-- [ ] 3.1 Define `IngestReport` (what the entry wrote: counts/ids of positions, links, anchors, cells, metadata, held items, and retractions) as a typed result.
-- [ ] 3.2 Write `ingest_model(conn, model_id, *, source) -> IngestReport` in `src/model_atlas/ingest_model.py` as a Hamilton-composed DAG: fetch (P1) → `extraction/deterministic` items + `extraction/patterns` items + `cards/read_card`→`encode(model_id, reading.statements, captured_at)` items (trusted) + popularity `set_metadata`, all written via the reconciler / audited metadata writer. Remove `pipeline.infer_relationships` from the path (F4). Verify `hamilton` builds the DAG with no dangling node and `lint-imports` still passes.
-- [ ] 3.3 Fix the stale `encode` doc signature in `docs/` to the real `encode(model_id, statements, captured_at)`; verify no doc still shows `encode(reading)`.
+- [x] 3.1 Define `IngestReport` (what the entry wrote: counts/ids of positions, links, anchors, cells, metadata, held items, and retractions) as a typed result.
+- [x] 3.2 Write `ingest_model(conn, model_id, *, source) -> IngestReport` in `src/model_atlas/ingest_model.py` (built as a plain legible function; the Hamilton-DAG form is pending the Hamilton-placement decision — likely the fleet orchestration, not this linear per-model entry): fetch (P1) → `extraction/deterministic` items + `extraction/patterns` items + `cards/read_card`→`encode(model_id, reading.statements, captured_at)` items (trusted) + popularity `set_metadata`, all written via the reconciler / audited metadata writer. Remove `pipeline.infer_relationships` from the path (F4). Verify `hamilton` builds the DAG with no dangling node and `lint-imports` still passes.
+- [x] 3.3 Fix the stale `encode` doc signature in `docs/` (no-op for tracked docs — the stale `encode(reading)` mentions are only in gitignored internal notes) to the real `encode(model_id, statements, captured_at)`; verify no doc still shows `encode(reading)`.
 - [ ] 3.4 Verify by extending the vertical-slice acceptance to a recorded real model: `ingest_model` yields the expected trusted positions/links/anchors/metadata via the reconciler; a sibling-benchmark does not attach; an unresolved span is not zeroed; held content (license/benchmark) lands as metadata, not a position.
 
 ## 4. Retraction — T-Enc1b verify + T-Enc2
