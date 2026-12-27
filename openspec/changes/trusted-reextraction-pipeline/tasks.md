@@ -10,7 +10,7 @@ Build order: setup → fetch → ingest entry → retraction → derive → flee
 
 ## 2. P1 — the single fetch (ModelContext)
 
-- [ ] 2.1 Define `ModelContext` (a dataclass: the existing `ModelInput` fields + card README text + `cardData.base_model` + `last_modified`) and extend `sources/huggingface.HuggingFaceAdapter.get_detail` to return it from one `model_info` + `config.json` + `README.md` fetch; `ModelInput`'s existing fields unchanged. Verify with a hand test against a recorded `model_info`/card fixture (no live call in the unit gate) that `ModelContext` carries the README text and base_model.
+- [x] 2.1 Define `ModelContext` (a dataclass: the existing `ModelInput` fields + card README text + `cardData.base_model` + `last_modified`) and extend `sources/huggingface.HuggingFaceAdapter.get_detail` to return it from one `model_info` + `config.json` + `README.md` fetch; `ModelInput`'s existing fields unchanged. Verify with a hand test against a recorded `model_info`/card fixture (no live call in the unit gate) that `ModelContext` carries the README text and base_model.
 
 ## 3. P2 — the trusted ingest entry
 
