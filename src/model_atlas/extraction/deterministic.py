@@ -187,10 +187,11 @@ def _extract_architecture(
             sign, depth, nodes = _MODEL_TYPE_MAP[model_type]
             return BankPosition(sign=sign, depth=depth, nodes=list(nodes))
 
-    # Fallback: pipeline_tag heuristic
+    # Fallback: pipeline_tag heuristic. A task does not determine the architecture, so this basis is
+    # inferred (R36): INTERPOLATED, not KNOWN.
     if pipeline_tag and pipeline_tag in _PIPELINE_TAG_ARCH_MAP:
         sign, depth, nodes = _PIPELINE_TAG_ARCH_MAP[pipeline_tag]
-        return BankPosition(sign=sign, depth=depth, nodes=list(nodes))
+        return BankPosition(sign=sign, depth=depth, nodes=list(nodes), status=Status.INTERPOLATED)
 
     # No basis for an architecture: leave the position ABSENT rather than write
     # a default as a fact. See BankPosition.known.
@@ -552,11 +553,17 @@ def extract(inp: ModelInput) -> DeterministicResult:
     # License anchors
     lic_anchors = _license_anchors(inp.license_str)
 
-    # Combine anchors
-    all_anchors: list[AnchorTag] = [AnchorTag(n, "ARCHITECTURE") for n in arch.nodes]
-    all_anchors.extend(AnchorTag(a, "EFFICIENCY") for a in eff_anchors)
+    # Combine anchors. Each carries its basis (R36): an anchor is inferred when the fact it names rests on an
+    # inferred basis, namely the architecture pipeline_tag fallback, the EFFICIENCY name parse, and popularity
+    # (QUALITY). Config-observed and author-stated anchors are not inferred.
+    arch_inferred = arch.status is Status.INTERPOLATED
+    eff_inferred = eff_status is Status.INTERPOLATED
+    all_anchors: list[AnchorTag] = [
+        AnchorTag(n, "ARCHITECTURE", inferred=arch_inferred) for n in arch.nodes
+    ]
+    all_anchors.extend(AnchorTag(a, "EFFICIENCY", inferred=eff_inferred) for a in eff_anchors)
     all_anchors.extend(AnchorTag(a, "EFFICIENCY") for a in ctx_anchors)
-    all_anchors.extend(AnchorTag(a, "QUALITY") for a in qual_anchors)
+    all_anchors.extend(AnchorTag(a, "QUALITY", inferred=True) for a in qual_anchors)
     all_anchors.extend(cfg_anchors)
     all_anchors.extend(lic_anchors)
 

@@ -22,6 +22,7 @@ from typing import Any
 from .. import db
 from ..admin import ensure_anchor
 from ..reconciler import reconcile_items
+from ..standing import Status
 from .benchmarks import derive_benchmark_anchors, extract_benchmarks
 from .deterministic import (
     DeterministicResult,
@@ -141,13 +142,37 @@ def extract_and_store(
         db.set_metadata(conn, inp.model_id, "inference_hardware_req", hw_req, "str")
 
 
+# Banks the trusted path does not write from extraction. QUALITY is derive-only (R35). LINEAGE comes only from the
+# card reader, so the pattern-tag lineage position is dropped (R34).
+_TRUSTED_DROPPED_BANKS: frozenset[str] = frozenset({"QUALITY", "LINEAGE"})
+
+
+def _position_reader_version(bank: str, pos: BankPosition) -> str | None:
+    """The trust stamp of an extracted position (R34, R36).
+
+    An ARCHITECTURE or EFFICIENCY position is deterministic, and it is trusted only when its basis is observed,
+    which is status KNOWN. An INTERPOLATED one (a name parse or a pipeline_tag fallback) is inferred and stays
+    unstamped. Every pattern position stays unstamped.
+    """
+    if bank in ("ARCHITECTURE", "EFFICIENCY") and pos.status is Status.KNOWN:
+        return "deterministic:1"
+    return None
+
+
 def _build_canonical_items(
     inp: ModelInput,
     det: DeterministicResult,
     pat: PatternResult,
     captured_at: str,
+    *,
+    trusted: bool = False,
 ) -> list[dict[str, Any]]:
-    """Build the list of reconciler-shaped items for one extraction."""
+    """Build the list of reconciler-shaped items for one extraction.
+
+    With ``trusted=False`` (the legacy path) the items carry no reader_version and include every position. With
+    ``trusted=True`` (the trusted ingest) each position carries its trust stamp (see `_position_reader_version`),
+    the QUALITY and LINEAGE positions are not written, and the pattern-tag lineage links are not written.
+    """
     items: list[dict[str, Any]] = []
 
     # Primary model entity
@@ -181,6 +206,8 @@ def _build_canonical_items(
     from ..db import ZERO_STATES
 
     for bank, pos, nodes in position_specs:
+        if trusted and bank in _TRUSTED_DROPPED_BANKS:
+            continue
         # An unknown position is left ABSENT. Writing the zero state instead
         # would claim "this model sits at the corpus mode", which is a very
         # different statement from "we could not tell". See BankPosition.known.
@@ -201,6 +228,8 @@ def _build_canonical_items(
             "status": pos.status.value,
             "resolution": pos.resolution.value,
         }
+        if trusted:
+            row["reader_version"] = _position_reader_version(bank, pos)
         items.append(
             {
                 "op": "upsert",
@@ -213,7 +242,7 @@ def _build_canonical_items(
         )
 
     # Lineage links: stub the target model if absent, then add the link
-    for base_id, relation in pat.base_models:
+    for base_id, relation in ([] if trusted else pat.base_models):
         items.append(
             {
                 "op": "upsert",
@@ -270,12 +299,23 @@ def _link_anchors(
         db.link_anchor(conn, model_id, anchor_id, confidence=conf)
 
 
+def _anchor_reader_version(deterministic: bool, inferred: bool) -> str | None:
+    """The trust stamp of an extracted anchor (R34, R36).
+
+    A deterministic anchor from observed config or author-stated tags is trusted ("deterministic:1"). An inferred
+    one is not. A pattern anchor (deterministic False) is never trusted.
+    """
+    return "deterministic:1" if deterministic and not inferred else None
+
+
 def _certified_link_anchors(
     conn: sqlite3.Connection,
     inp: ModelInput,
     det_anchors: list[AnchorTag],
     pat_anchors: list[AnchorTag],
-) -> None:
+    *,
+    trusted: bool = False,
+) -> int:
     """Route deterministic + pattern anchors through the certifier before writing.
 
     Deterministic anchors carry structural evidence (CONFIG_JSON /
@@ -317,13 +357,19 @@ def _certified_link_anchors(
 
     seen: set[str] = set()
     proposed: list[AnchorEmission] = []
+    stamp_of: dict[str, str | None] = {}
     for anchor, ev_type, extractor, default_conf in (
         [(a, EvidenceType.CONFIG_JSON, "extract_deterministic", 1.0) for a in det_anchors]
         + [(a, EvidenceType.NAME_PATTERN, "extract_patterns", 0.8) for a in pat_anchors]
     ):
+        if trusted and anchor.bank == "QUALITY":
+            continue  # QUALITY is derive-only (R35): no QUALITY anchor is written at ingest
         if anchor.label in seen:
             continue
         seen.add(anchor.label)
+        stamp_of[anchor.label] = _anchor_reader_version(
+            ev_type is EvidenceType.CONFIG_JSON, anchor.inferred
+        )
         static = VOCABULARY.get(anchor.label)
         bank_v = static[0] if static else live_vocab.get(anchor.label)
         if bank_v is None:
@@ -347,7 +393,9 @@ def _certified_link_anchors(
 
     result = certify(facts, proposed, live_vocab=live_vocab)
 
-    # Write everything except REJECTED
+    # Write everything except REJECTED. On the trusted path an AUTO_ADDED anchor is derived from trusted facts
+    # ("certifier:1"); any other anchor takes the stamp of its origin.
+    written = 0
     for v in result.verdicts:
         if v.outcome is CertificationOutcome.REJECTED:
             continue
@@ -357,7 +405,17 @@ def _certified_link_anchors(
             source=e.evidence.extractor or "extract_and_store",
             reason=f"{e.evidence.extractor} for {inp.model_id} ({v.outcome.value})",
         )
-        db.link_anchor(conn, inp.model_id, anchor_id, confidence=e.confidence)
+        reader_version: str | None = None
+        if trusted:
+            if v.outcome is CertificationOutcome.AUTO_ADDED:
+                reader_version = "certifier:1"
+            else:
+                reader_version = stamp_of.get(e.label)
+        db.link_anchor(
+            conn, inp.model_id, anchor_id, confidence=e.confidence, reader_version=reader_version
+        )
+        written += 1
+    return written
 
 
 def extract_batch(conn: sqlite3.Connection, models: list[dict]) -> int:

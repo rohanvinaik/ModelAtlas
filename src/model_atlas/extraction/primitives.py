@@ -80,6 +80,9 @@ class AnchorTag(NamedTuple):
     label: str
     bank: str
     confidence: float | None = None
+    # True when the fact this anchor names rests on an inferred basis (R36): the architecture pipeline_tag
+    # fallback, the EFFICIENCY name parse, or popularity. Config-observed and author-stated anchors are not.
+    inferred: bool = False
 
 
 # model_type string -> (sign, depth, nodes) — fallback when architectures[0] not in _ARCH_MAP

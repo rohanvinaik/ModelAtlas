@@ -128,10 +128,10 @@ def test_a_config_architecture_stays_known():
     assert pos.nodes == ["decoder-only"]
 
 
-def test_a_pipeline_tag_architecture_stays_known():
+def test_a_pipeline_tag_architecture_is_inferred():
     pos = _extract_architecture(None, "object-detection", "")
     assert pos.known is True
-    assert pos.status is Status.KNOWN
+    assert pos.status is Status.INTERPOLATED
     assert (pos.sign, pos.depth) == (1, 1)
 
 
@@ -159,8 +159,9 @@ def test_extract_with_no_basis_architecture_emits_no_unknown_anchor():
     assert [a for a in result.anchors if a.bank == "ARCHITECTURE"] == []
 
 
-def test_extract_keeps_a_pipeline_tag_architecture_known():
+def test_extract_keeps_a_pipeline_tag_architecture_as_inferred():
+    """The pipeline_tag fallback is a cross-domain guess, so it is INTERPOLATED (inferred, R36), not KNOWN."""
     result = extract(ModelInput(model_id="test/fill-mask-model", pipeline_tag="fill-mask"))
     assert result.architecture.known is True
-    assert result.architecture.status is Status.KNOWN
+    assert result.architecture.status is Status.INTERPOLATED
     assert result.architecture.nodes == ["encoder-only"]
