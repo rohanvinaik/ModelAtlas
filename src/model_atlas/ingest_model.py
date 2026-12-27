@@ -1,7 +1,8 @@
 """The trusted ingest of one model: build a record, then apply it (OpenSpec trusted-reextraction-pipeline, P2 and P3a; R38).
 
 `build_model_record(ctx)` is the extraction. It takes the fetched `ModelContext`, runs the deterministic and pattern
-extractors and the card reader with `encode`, and returns a `ModelRecord`: the trust-stamped canonical items, the
+extractors and the card reader with `encode`, the reader given its kind's presumptions and censors (`kinds/profiles`),
+and returns a `ModelRecord`: the trust-stamped canonical items, the
 certified anchor specs, the card's facet anchor specs, the metadata rows in write order, and encode's full output. It
 writes nothing and takes no connection, so it can run where the canonical database is not.
 
@@ -44,6 +45,7 @@ from .extraction.pipeline import (
     _infer_hardware_requirement,
     _utc_iso_z,
 )
+from .kinds.profiles import kind_rules
 from .record import ModelRecord
 from .reconciler import reconcile_items, retract_absent_card_rows
 from .sources.base import SourceAdapter
@@ -128,7 +130,8 @@ def build_model_record(ctx: ModelContext) -> ModelRecord:
         library_name=inp.library_name,
         pipeline_tag=inp.pipeline_tag,
     )
-    reading = read_card(ctx.card_text)
+    presumptions, censors = kind_rules(inp.config)
+    reading = read_card(ctx.card_text, presumptions=presumptions, censors=censors)
     card_output = encode(mid, list(reading.statements), captured_at)
     card_canonical, held_items, facet_items = _route_card_items(card_output)
 

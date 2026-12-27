@@ -327,14 +327,17 @@ def test_last_modified_is_absent_when_the_source_has_none(conn: sqlite3.Connecti
     assert "last_modified" not in _metadata(conn, OBSERVED)
 
 
-def test_counts_are_as_submitted_and_match_the_rows_when_nothing_overlaps(
+def test_counts_are_as_submitted_and_match_the_rows_when_only_the_kind_presumption_overlaps(
     conn: sqlite3.Connection,
 ) -> None:
     report = _ingest(conn, OBSERVED_INPUT)
+    # The LlamaForCausalLM kind presumes text-generation on this empty card: one interpolated CAPABILITY position and
+    # its cell are the designed addition over the pre-kind counts (positions 6, cells 0). The presumed position takes
+    # the CAPABILITY key that the deterministic placeholder already holds, so the rows number one fewer than submitted.
     assert report == IngestReport(
-        model_id=OBSERVED, positions=6, links=0, anchors=4, cells=0, metadata=5, held=0
+        model_id=OBSERVED, positions=7, links=0, anchors=4, cells=1, metadata=5, held=0
     )
-    assert len(_positions(conn, OBSERVED)) == report.positions
+    assert len(_positions(conn, OBSERVED)) == report.positions - 1
     assert len(_anchors(conn, OBSERVED)) == report.anchors
     assert len(_metadata(conn, OBSERVED)) == report.metadata
 

@@ -247,8 +247,10 @@ def test_apply_record_writes_the_trusted_rows_the_record_states() -> None:
     conn = _fresh_conn()
     report = apply_record(conn, build_model_record(_ctx(OBSERVED_INPUT)))
 
+    # The LlamaForCausalLM kind presumes text-generation on this empty card: one interpolated CAPABILITY position and
+    # its cell are the designed addition over the pre-kind counts (positions 6, cells 0).
     assert report == IngestReport(
-        model_id=OBSERVED, positions=6, links=0, anchors=4, cells=0, metadata=5, held=0
+        model_id=OBSERVED, positions=7, links=0, anchors=4, cells=1, metadata=5, held=0
     )
     assert _positions(conn, OBSERVED)["ARCHITECTURE"][2:] == ("known", "deterministic:1")
     assert _positions(conn, OBSERVED)["EFFICIENCY"][2:] == ("known", "deterministic:1")
