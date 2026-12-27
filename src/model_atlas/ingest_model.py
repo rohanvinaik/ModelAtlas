@@ -1,13 +1,23 @@
-"""The trusted ingest entry: one model, one fetch, one write set (OpenSpec trusted-reextraction-pipeline, P2).
+"""The trusted ingest of one model: build a record, then apply it (OpenSpec trusted-reextraction-pipeline, P2 and P3a; R38).
 
-`ingest_model(conn, model_id, *, source)` fetches the model once (`SourceAdapter.get_detail` gives a `ModelContext`),
-runs the deterministic and pattern extractors and the card reader with `encode`, and writes what they read:
+`build_model_record(ctx)` is the extraction. It takes the fetched `ModelContext`, runs the deterministic and pattern
+extractors and the card reader with `encode`, and returns a `ModelRecord`: the trust-stamped canonical items, the
+certified anchor specs, the card's facet anchor specs, the metadata rows in write order, and encode's full output. It
+writes nothing and takes no connection, so it can run where the canonical database is not.
 
-- positions, links, cells and the lineage stub, as canonical items through `reconcile_items`;
-- anchors through the certifier and `ensure_anchor` + `db.link_anchor` (Mode 2; `model_anchors` is not canonical);
-- metadata and held content through `db.set_metadata`.
+`apply_record(conn, record)` is the local write, in this order:
+
+- the canonical items through `reconcile_items`;
+- the certified anchors, then the card's facet anchors, through `ensure_anchor` + `db.link_anchor` (Mode 2;
+  `model_anchors` is not canonical);
+- the metadata rows through `db.set_metadata`;
+- the retraction, through `retract_absent_card_rows`, of the model's prior card-sourced rows that a re-read card no
+  longer states (T-Enc2, R36). It is given the card's full encode output and runs last, so a restated fact, already
+  written live, is skipped.
 
 It returns an `IngestReport` of what it submitted, by category.
+
+`ingest_model(conn, model_id, *, source)` composes the two: one fetch, then build, then apply.
 
 Trust is stamped only on the knowable facts (R34, R36): deterministic positions whose status is KNOWN, deterministic
 anchors that are not inferred, certifier AUTO_ADDED anchors, and card facts (encode's own stamp). Inferred
@@ -18,6 +28,7 @@ QUALITY anchor is written here. Lineage comes only from the card reader (R34).
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,12 +40,17 @@ from .extraction.deterministic import extract as extract_deterministic
 from .extraction.patterns import extract as extract_patterns
 from .extraction.pipeline import (
     _build_canonical_items,
-    _certified_link_anchors,
+    _certified_anchor_specs,
     _infer_hardware_requirement,
     _utc_iso_z,
 )
-from .reconciler import reconcile_items
+from .record import ModelRecord
+from .reconciler import reconcile_items, retract_absent_card_rows
 from .sources.base import SourceAdapter
+from .sources.context import ModelContext
+
+# The value_type of encode's held rows (the card's held content). No deterministic or pattern metadata row carries it.
+_HELD_VALUE_TYPE = "held_content"
 
 
 @dataclass(frozen=True)
@@ -75,13 +91,31 @@ def _route_card_items(
     return canonical, held, facets
 
 
-def _count(items: list[dict[str, Any]], table: str) -> int:
+def _count(items: Sequence[dict[str, Any]], table: str) -> int:
     return sum(1 for item in items if item["table"] == table)
 
 
-def ingest_model(conn: sqlite3.Connection, model_id: str, *, source: SourceAdapter) -> IngestReport:
-    """Ingest one model's trusted facts from `source` into `conn`. The module docstring gives the write set."""
-    ctx = source.get_detail(model_id)
+def _facet_spec(item: dict[str, Any], model_id: str) -> dict[str, Any]:
+    """One card facet anchor as a spec. Its source and reason are the ones the card writes its facets with."""
+    row = item["row"]
+    return {
+        "label": item["key"]["anchor_label"],
+        "bank": item["key"]["bank"],
+        "source": "card_encode",
+        "reason": f"card_encode for {model_id}",
+        "weight": row["weight"],
+        "status": row["status"],
+        "resolution": row["resolution"],
+        "warrant": row["warrant"],
+        "reader_version": row["reader_version"],
+    }
+
+
+def build_model_record(ctx: ModelContext) -> ModelRecord:
+    """Extract one model's record from its fetched context. Performs no write and takes no connection.
+
+    The certifier decides on the static vocabulary only. This side holds no connection, so it reads no live vocabulary.
+    """
     inp = ctx.model_input
     mid = inp.model_id
     captured_at = _utc_iso_z()
@@ -95,73 +129,103 @@ def ingest_model(conn: sqlite3.Connection, model_id: str, *, source: SourceAdapt
         pipeline_tag=inp.pipeline_tag,
     )
     reading = read_card(ctx.card_text)
-    card_canonical, held_items, facet_items = _route_card_items(
-        encode(mid, list(reading.statements), captured_at)
-    )
+    card_output = encode(mid, list(reading.statements), captured_at)
+    card_canonical, held_items, facet_items = _route_card_items(card_output)
 
     # Canonical items: deterministic and pattern first, the card last, so a card-stated value overrides the
     # extracted value for the same key (later write wins).
     canonical = _build_canonical_items(inp, det, pat, captured_at, trusted=True) + card_canonical
-    reconcile_items(canonical, conn, apply=True, source_label="ingest_model")
 
-    # Anchors: deterministic and pattern through the certifier, then the card's facets (the same precedence).
-    anchors = _certified_link_anchors(conn, inp, det.anchors, pat.anchors, trusted=True)
-    for item in facet_items:
-        row = item["row"]
-        anchor_id = ensure_anchor(
-            conn,
-            item["key"]["anchor_label"],
-            item["key"]["bank"],
-            source="card_encode",
-            reason=f"card_encode for {mid}",
-        )
-        db.link_anchor(
-            conn,
-            mid,
-            anchor_id,
-            weight=row["weight"],
-            status=row["status"],
-            resolution=row["resolution"],
-            warrant=row["warrant"],
-            reader_version=row["reader_version"],
-        )
-    anchors += len(facet_items)
+    # Certified anchors: deterministic and pattern through the certifier, on the static vocabulary (no connection).
+    certified = _certified_anchor_specs(inp, det.anchors, pat.anchors, live_vocab={}, trusted=True)
 
-    # Metadata: deterministic, then pattern, then the hardware class (recomputed as extract_and_store does), then
-    # the card's held content (so the stated license wins over the deterministic one), then last_modified.
-    metadata = 0
-    for key, (value, value_type) in det.metadata.items():
-        db.set_metadata(conn, mid, key, value, value_type)
-        metadata += 1
-    for key, (value, value_type) in pat.metadata.items():
-        db.set_metadata(conn, mid, key, value, value_type)
-        metadata += 1
+    # Metadata, in write order: deterministic, then pattern, then the hardware class (recomputed as extract_and_store
+    # does), then the card's held content (so the stated license wins over the deterministic one), then last_modified.
+    metadata: list[dict[str, Any]] = [
+        {"key": key, "value": value, "value_type": value_type}
+        for key, (value, value_type) in det.metadata.items()
+    ]
+    metadata.extend(
+        {"key": key, "value": value, "value_type": value_type}
+        for key, (value, value_type) in pat.metadata.items()
+    )
     param_b = det.metadata.get("parameter_count_b")
     if param_b:
         quant = pat.metadata.get("quantization_level", ("", ""))[0]
         hw_req = _infer_hardware_requirement(param_b[0], quant)
-        db.set_metadata(conn, mid, "inference_hardware_req", hw_req, "str")
-        metadata += 1
-    held = 0
+        metadata.append({"key": "inference_hardware_req", "value": hw_req, "value_type": "str"})
     for item in held_items:
-        db.set_metadata(
-            conn,
-            item["key"]["model_id"],
-            item["key"]["key"],
-            item["row"]["value"],
-            item["row"]["value_type"],
+        metadata.append(
+            {
+                "key": item["key"]["key"],
+                "value": item["row"]["value"],
+                "value_type": item["row"]["value_type"],
+            }
         )
-        held += 1
     if ctx.last_modified is not None:
-        db.set_metadata(conn, mid, "last_modified", ctx.last_modified, "str")
-        metadata += 1
+        metadata.append({"key": "last_modified", "value": ctx.last_modified, "value_type": "str"})
 
-    return IngestReport(
+    return ModelRecord(
         model_id=mid,
-        positions=_count(canonical, "model_positions"),
-        links=_count(canonical, "model_links"),
-        anchors=anchors,
-        cells=_count(canonical, "model_position_cells"),
-        metadata=metadata,
-        held=held,
+        canonical_items=tuple(canonical),
+        certified_anchors=tuple(certified),
+        card_facet_anchors=tuple(_facet_spec(item, mid) for item in facet_items),
+        metadata=tuple(metadata),
+        card_encode_output=tuple(card_output),
     )
+
+
+def apply_record(conn: sqlite3.Connection, record: ModelRecord) -> IngestReport:
+    """Write one model record into `conn`, the local canonical side. The module docstring gives the order."""
+    reconcile_items(list(record.canonical_items), conn, apply=True, source_label="ingest_model")
+
+    # Anchors: the certifier's first, then the card's facets, so anchor ids are assigned in the same order as before.
+    for spec in record.certified_anchors:
+        anchor_id = ensure_anchor(
+            conn, spec["label"], spec["bank"], source=spec["source"], reason=spec["reason"]
+        )
+        db.link_anchor(
+            conn,
+            record.model_id,
+            anchor_id,
+            confidence=spec["confidence"],
+            reader_version=spec["reader_version"],
+        )
+    for spec in record.card_facet_anchors:
+        anchor_id = ensure_anchor(
+            conn, spec["label"], spec["bank"], source=spec["source"], reason=spec["reason"]
+        )
+        db.link_anchor(
+            conn,
+            record.model_id,
+            anchor_id,
+            weight=spec["weight"],
+            status=spec["status"],
+            resolution=spec["resolution"],
+            warrant=spec["warrant"],
+            reader_version=spec["reader_version"],
+        )
+
+    # Metadata, in record order: the card's held license is written after the deterministic one, so the stated one wins.
+    for row in record.metadata:
+        db.set_metadata(conn, record.model_id, row["key"], row["value"], row["value_type"])
+
+    # Retraction (T-Enc2, R36): given the card's full encode output, and last, so a restated fact is skipped.
+    retraction = retract_absent_card_rows(conn, record.model_id, list(record.card_encode_output))
+
+    held = sum(1 for row in record.metadata if row["value_type"] == _HELD_VALUE_TYPE)
+    return IngestReport(
+        model_id=record.model_id,
+        positions=_count(record.canonical_items, "model_positions"),
+        links=_count(record.canonical_items, "model_links"),
+        anchors=len(record.certified_anchors) + len(record.card_facet_anchors),
+        cells=_count(record.canonical_items, "model_position_cells"),
+        metadata=len(record.metadata) - held,
+        held=held,
+        retractions=retraction.positions + retraction.links + retraction.anchors,
+    )
+
+
+def ingest_model(conn: sqlite3.Connection, model_id: str, *, source: SourceAdapter) -> IngestReport:
+    """Ingest one model's trusted facts from `source` into `conn`: fetch once, build the record, apply it."""
+    return apply_record(conn, build_model_record(source.get_detail(model_id)))

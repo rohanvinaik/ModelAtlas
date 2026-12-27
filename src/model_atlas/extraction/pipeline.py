@@ -17,7 +17,7 @@ import json
 import logging
 import sqlite3
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import db
 from ..admin import ensure_anchor
@@ -35,6 +35,9 @@ from .deterministic import (
 from .patterns import PatternResult
 from .patterns import extract as extract_patterns
 from .vibes import extract_vibe_summary
+
+if TYPE_CHECKING:
+    from ..contract import Bank
 
 logger = logging.getLogger(__name__)
 
@@ -308,15 +311,22 @@ def _anchor_reader_version(deterministic: bool, inferred: bool) -> str | None:
     return "deterministic:1" if deterministic and not inferred else None
 
 
-def _certified_link_anchors(
-    conn: sqlite3.Connection,
+def _certified_anchor_specs(
     inp: ModelInput,
     det_anchors: list[AnchorTag],
     pat_anchors: list[AnchorTag],
     *,
+    live_vocab: dict[str, Bank],
     trusted: bool = False,
-) -> int:
-    """Route deterministic + pattern anchors through the certifier before writing.
+) -> list[dict[str, Any]]:
+    """Route deterministic + pattern anchors through the certifier and return the anchors it writes, as specs.
+
+    This decides and writes nothing: it takes no connection. ``live_vocab`` is the {label: bank} the live database
+    holds for anchors already registered. The legacy writer reads it from its connection; the trusted build side
+    passes ``{}``, which is the static vocabulary only.
+
+    Each spec is {label, bank, source, reason, confidence, reader_version}, in verdict order. ``source`` and
+    ``reason`` are the arguments ensure_anchor takes; ``confidence`` and ``reader_version`` are link_anchor's.
 
     Deterministic anchors carry structural evidence (CONFIG_JSON /
     SAFETENSORS_METADATA / MODEL_TYPE etc.) — the certifier will never
@@ -347,13 +357,6 @@ def _certified_link_anchors(
         model_type=str((inp.config or {}).get("model_type", "")),
         config=dict(inp.config or {}),
     )
-
-    live_vocab: dict[str, Bank] = {}
-    for label, bank_str in conn.execute("SELECT label, bank FROM anchors"):
-        try:
-            live_vocab[label] = Bank(bank_str)
-        except ValueError:
-            continue
 
     seen: set[str] = set()
     proposed: list[AnchorEmission] = []
@@ -393,29 +396,72 @@ def _certified_link_anchors(
 
     result = certify(facts, proposed, live_vocab=live_vocab)
 
-    # Write everything except REJECTED. On the trusted path an AUTO_ADDED anchor is derived from trusted facts
+    # Every verdict except REJECTED is written. On the trusted path an AUTO_ADDED anchor is derived from trusted facts
     # ("certifier:1"); any other anchor takes the stamp of its origin.
-    written = 0
+    specs: list[dict[str, Any]] = []
     for v in result.verdicts:
         if v.outcome is CertificationOutcome.REJECTED:
             continue
         e = v.emission
-        anchor_id = ensure_anchor(
-            conn, e.label, e.bank.value,
-            source=e.evidence.extractor or "extract_and_store",
-            reason=f"{e.evidence.extractor} for {inp.model_id} ({v.outcome.value})",
-        )
         reader_version: str | None = None
         if trusted:
             if v.outcome is CertificationOutcome.AUTO_ADDED:
                 reader_version = "certifier:1"
             else:
                 reader_version = stamp_of.get(e.label)
-        db.link_anchor(
-            conn, inp.model_id, anchor_id, confidence=e.confidence, reader_version=reader_version
+        specs.append(
+            {
+                "label": e.label,
+                "bank": e.bank.value,
+                "source": e.evidence.extractor or "extract_and_store",
+                "reason": f"{e.evidence.extractor} for {inp.model_id} ({v.outcome.value})",
+                "confidence": e.confidence,
+                "reader_version": reader_version,
+            }
         )
-        written += 1
-    return written
+    return specs
+
+
+def _certified_link_anchors(
+    conn: sqlite3.Connection,
+    inp: ModelInput,
+    det_anchors: list[AnchorTag],
+    pat_anchors: list[AnchorTag],
+    *,
+    trusted: bool = False,
+) -> int:
+    """Write the certifier's anchors for one model (Mode 2). Each spec from `_certified_anchor_specs` goes through
+    `ensure_anchor` and `db.link_anchor`. Returns how many were written.
+
+    The live vocabulary is read from ``conn`` before the decision, as the writer always did.
+    """
+    from ..contract import Bank
+
+    live_vocab: dict[str, Bank] = {}
+    for label, bank_str in conn.execute("SELECT label, bank FROM anchors"):
+        try:
+            live_vocab[label] = Bank(bank_str)
+        except ValueError:
+            continue
+    specs = _certified_anchor_specs(
+        inp, det_anchors, pat_anchors, live_vocab=live_vocab, trusted=trusted
+    )
+    for spec in specs:
+        anchor_id = ensure_anchor(
+            conn,
+            spec["label"],
+            spec["bank"],
+            source=spec["source"],
+            reason=spec["reason"],
+        )
+        db.link_anchor(
+            conn,
+            inp.model_id,
+            anchor_id,
+            confidence=spec["confidence"],
+            reader_version=spec["reader_version"],
+        )
+    return len(specs)
 
 
 def extract_batch(conn: sqlite3.Connection, models: list[dict]) -> int:
