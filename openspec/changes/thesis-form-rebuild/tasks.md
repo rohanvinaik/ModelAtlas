@@ -3,9 +3,10 @@
 **Build discipline (every task):** built in its own git worktree off `main` by a Haiku `coder` from a
 brief derived from the task; the lead verifies and squash-merges one commit per task. **Gate (all
 tasks):** `ruff` + `mypy` clean on both venvs; full pytest green on both venvs; `PYTHONPATH=src
-lint-imports` 3 contracts KEPT; `python -m model_atlas.evaluation` holds 135/143 (any movement recorded
-as a ruling before merge, never silent); `git status` shows only the task's own files (never
-`.claude/rules/lg_*`). Correctness is judged against the thesis (R32–R40), never a green test (R39);
+lint-imports` 3 contracts KEPT; `python -m model_atlas.evaluation` runs clean (the eval serves the
+thesis, R41 — NOT held at 135/143; movement is expected, and where the eval pins an obsolete
+expectation it is reworked in Wave 4, not treated as a regression); `git status` shows only the task's
+own files (never `.claude/rules/lg_*`). Correctness is judged against the thesis (R32–R41), never a green test (R39);
 obsolete-green tests are deleted with their modules.
 
 **Within a wave, tasks touch disjoint files and merge independently; the lead confirms file-disjointness
@@ -91,6 +92,9 @@ at dispatch and serializes any pair that shares a file into different waves.**
   gate + `lint-imports` (add a contract if the split warrants one).
 - [ ] 4.3 Integration + acceptance (lead). Run the whole-spec acceptance: `ingest_model` → `derive` →
   `navigate` over a recorded real-model slice reproduces the trusted behavior (trusted positions/links/
-  anchors; QUALITY present; surprise stored; no vibe field); the eval; the three Import Linter contracts;
-  the MCP tool count and docs. Update `docs/architecture.md` and `docs/DESIGN.md` to the rebuilt shape.
+  anchors; QUALITY present; surprise stored; no vibe field); the three Import Linter contracts;
+  the MCP tool count and docs. **Rework the eval to measure the thesis (R41):** retire the cases pinning
+  obsolete expectations (vibe product, legacy `query.search`, legacy QUALITY) and add cases measuring
+  thesis-correct behaviour (stored surprise ranks; significance-weighted κ_sem; knowable-only evidence).
+  Update `docs/architecture.md` and `docs/DESIGN.md` to the rebuilt shape.
   Mark the absorbed `trusted-reextraction-pipeline` tasks (6.2/7/8) resolved here.
