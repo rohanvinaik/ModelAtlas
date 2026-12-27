@@ -309,3 +309,35 @@ def test_a_superseded_anchor_link_is_not_an_edge(conn):
     dropped = db.get_or_create_anchor(conn, "dropped-anchor", "CAPABILITY")
     db.link_anchor(conn, "org/m", dropped, reader_version="frontmatter:1", status="superseded")
     assert "anchor:dropped-anchor" not in load_graph(conn).neighbors("org/m")
+
+
+# --- R43: an inferred (interpolated) lineage link or anchor is not an edge, even when stamped ---
+
+
+def test_an_interpolated_lineage_link_is_not_an_edge_and_a_known_one_is(conn):
+    for model_id in ("org/child", "org/parent", "org/inferred-child", "org/inferred-parent"):
+        db.insert_model(conn, model_id, author="")
+    conn.execute(
+        "INSERT INTO model_links (source_id, target_id, relation, reader_version, status) "
+        "VALUES ('org/child', 'org/parent', 'fine_tuned_from', 'frontmatter:1', 'known')"
+    )
+    conn.execute(
+        "INSERT INTO model_links (source_id, target_id, relation, reader_version, status) "
+        "VALUES ('org/inferred-child', 'org/inferred-parent', 'fine_tuned_from', "
+        "'frontmatter:1', 'interpolated')"
+    )
+    graph = load_graph(conn)
+    assert graph.adjacency["org/child"] == {"org/parent": 1.0}
+    assert graph.neighbors("org/inferred-child") == {}
+    assert graph.neighbors("org/inferred-parent") == {}
+
+
+def test_an_interpolated_anchor_row_is_not_an_edge_and_a_known_one_is(conn):
+    db.insert_model(conn, "org/m", author="")
+    known = db.get_or_create_anchor(conn, "known-anchor", "CAPABILITY")
+    inferred = db.get_or_create_anchor(conn, "inferred-anchor", "CAPABILITY")
+    db.link_anchor(conn, "org/m", known, reader_version="frontmatter:1", status="known")
+    db.link_anchor(conn, "org/m", inferred, reader_version="frontmatter:1", status="interpolated")
+    graph = load_graph(conn)
+    assert "anchor:known-anchor" in graph.neighbors("org/m")
+    assert "anchor:inferred-anchor" not in graph.neighbors("org/m")

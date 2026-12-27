@@ -129,14 +129,30 @@ def test_the_migration_is_idempotent(legacy):
     assert names.count("reader_version") == 1
 
 
-# ── The composite gate (R36, T-Enc2): a superseded row is not evidence ─────────
+# ── The composite gate (R36, R43, T-Enc2): only a KNOWN stamped row is evidence ──
 
 
-def test_the_one_argument_answer_is_unchanged_for_a_non_superseded_row():
+def test_the_one_argument_answer_is_known_for_a_stamped_row():
     assert is_trusted("card_reader:1") is True
     assert is_trusted("frontmatter:1", "known") is True
-    assert is_trusted("frontmatter:1", "interpolated") is True
-    assert is_trusted("frontmatter:1", None) is True
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("known", True),
+        ("interpolated", False),
+        ("proposed", False),
+        ("superseded", False),
+        (None, False),
+    ],
+)
+def test_a_stamped_row_is_trusted_only_when_its_status_is_known(status, expected):
+    assert is_trusted("frontmatter:1", status) is expected
+
+
+def test_an_interpolated_row_is_not_trusted_even_though_a_reader_stamped_it():
+    assert is_trusted("frontmatter:1", "interpolated") is False
 
 
 def test_a_superseded_row_is_not_trusted_even_though_a_reader_stamped_it():
@@ -156,4 +172,13 @@ def test_a_superseded_anchor_drops_out_of_the_warranted_set_that_surprise_reads(
     db.link_anchor(
         conn, "org/m", retracted, reader_version="frontmatter:1", status="superseded"
     )
+    assert batch_get_warranted_anchor_sets(conn, ["org/m"]) == {"org/m": {"kept-label"}}
+
+
+def test_an_interpolated_anchor_drops_out_of_the_warranted_set_too(conn):
+    db.insert_model(conn, "org/m", author="")
+    kept = db.get_or_create_anchor(conn, "kept-label", "CAPABILITY")
+    inferred = db.get_or_create_anchor(conn, "inferred-label", "CAPABILITY")
+    db.link_anchor(conn, "org/m", kept, reader_version="frontmatter:1")
+    db.link_anchor(conn, "org/m", inferred, reader_version="frontmatter:1", status="interpolated")
     assert batch_get_warranted_anchor_sets(conn, ["org/m"]) == {"org/m": {"kept-label"}}

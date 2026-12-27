@@ -266,9 +266,9 @@ def batch_get_anchor_sets(
 def batch_get_warranted_anchor_sets(
     conn: sqlite3.Connection, model_ids: list[str]
 ) -> dict[str, set[str]]:
-    """Like `batch_get_anchor_sets`, but only anchors whose row `is_trusted` (T-A3, T-Enc2): a legacy
-    (reader_version NULL) anchor is not admitted evidence, and neither is a superseded one.
-    Returns {model_id: {label, ...}}."""
+    """Like `batch_get_anchor_sets`, but only anchors whose row `is_trusted` (T-A3, T-Enc2, R43):
+    a legacy (reader_version NULL) anchor is not admitted evidence, and neither is a superseded or
+    an interpolated one. Returns {model_id: {label, ...}}."""
     if not model_ids:
         return {}
     result: dict[str, set[str]] = {}
@@ -359,14 +359,19 @@ def network_stats(conn: sqlite3.Connection) -> dict:
 
 
 def is_trusted(reader_version: str | None, status: str | None = "known") -> bool:
-    """Whether a position/link/anchor row is trusted as evidence on the new path (R36).
+    """Whether a position/link/anchor row is trusted as evidence on the new path (R36, R43).
 
-    The composite gate: a row is trusted iff it was stamped by the new reader (non-NULL
-    `reader_version`) AND it is not superseded (`status != 'superseded'`). A legacy row (NULL)
-    is NOT trusted — its standing came from the old guesswork and must be re-read before it
-    counts as evidence (T-A3). A row retracted by a re-read card is NOT trusted either: its fact
-    must not count as independent corroboration (T-Enc2). `status` defaults to KNOWN, so a
-    caller that passes only `reader_version` gets the answer for a non-superseded row.
-    The standing-blind search is unaffected until migrated.
+    The composite gate: a row is trusted iff it was stamped by a reader (non-NULL `reader_version`)
+    AND its status is the knowable one, KNOWN (`'known'`, `standing.Status.KNOWN`). Only observed
+    or stated facts are evidence. An INTERPOLATED row (`'interpolated'`) is inferred, so it is NOT
+    trusted even when a reader stamped it (the knowable/inferable fence, R5, R43). A PROPOSED row
+    (`'proposed'`) is not knowable either, and a superseded row (`'superseded'`) is retracted
+    (T-Enc2). A status of None is not KNOWN, so it is not trusted. A legacy row (NULL
+    `reader_version`) is NOT trusted — its standing came from the old guesswork and must be
+    re-read before it counts as evidence (T-A3). A row retracted by a re-read card is NOT trusted
+    either: its fact must not count as independent corroboration (T-Enc2). `status` defaults to
+    KNOWN, so a caller that passes only `reader_version` gets the knowable answer. This is a read
+    gate only: the writers are unchanged, so a card-stated inferred row keeps its reader stamp and
+    T-Enc2 retraction can still find it. The standing-blind search is unaffected until migrated.
     """
-    return reader_version is not None and status != "superseded"
+    return reader_version is not None and status == "known"

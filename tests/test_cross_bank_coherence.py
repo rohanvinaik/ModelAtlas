@@ -239,15 +239,32 @@ def test_the_cell_layer_wins_over_the_position_status(conn):
 
 def test_a_trusted_position_with_no_cell_reads_its_sign_as_mask_and_its_status_as_layer(conn):
     db.insert_model(conn, "m")
-    db.set_position(conn, "m", "LINEAGE", -1, 1, confidence=1.0, status="interpolated")
+    db.set_position(conn, "m", "LINEAGE", -1, 1, confidence=1.0, status="known")
     _stamp(conn, "m", "LINEAGE")
     assert decompose(conn, "m").cells["LINEAGE"] == BankCell(
         bank="LINEAGE",
-        presence="interpolated",
+        presence="known",
         sign=-1,
         depth=1,
         confidence=1.0,
-        layer="interpolated",
+        layer="known",
+        anchors=(),
+        warrant="",
+    )
+
+
+def test_a_stamped_interpolated_position_is_not_evidence_so_its_bank_reads_absent(conn):
+    db.insert_model(conn, "m")
+    db.set_position(conn, "m", "LINEAGE", -1, 1, confidence=1.0, status="interpolated")
+    _stamp(conn, "m", "LINEAGE")
+    _cell(conn, "m", "LINEAGE", "interpolated", NEG, "[]")
+    assert decompose(conn, "m").cells["LINEAGE"] == BankCell(
+        bank="LINEAGE",
+        presence="absent",
+        sign=0,
+        depth=0,
+        confidence=0.0,
+        layer="",
         anchors=(),
         warrant="",
     )
@@ -702,14 +719,15 @@ def test_a_corpus_with_only_legacy_positions_is_dormant_all_none_with_no_surpris
         assert readings[model_id].config_surprise == 0.0
 
 
-def test_an_interpolated_position_with_no_known_neighbourhood_is_additive_not_agreeing(conn):
+def test_an_interpolated_position_is_not_evidence_so_it_neither_agrees_nor_overrules(conn):
     db.insert_model(conn, "m1")
     db.insert_model(conn, "m2")
     db.set_position(conn, "m1", "QUALITY", 1, 1, status="interpolated")
     _stamp(conn, "m1", "QUALITY")
     graph = _graph([("m1", "m2", 1.0)], {"m1": "model", "m2": "model"})
     readings = coherence_readings(graph, {m: decompose(conn, m) for m in ("m1", "m2")})
-    assert readings["m1"].relations["QUALITY"] == "additive"
+    # R43: the stamped INTERPOLATED position reads absent, so m1 does not assert QUALITY at all.
+    assert readings["m1"].relations["QUALITY"] == "none"
     relations = [r for reading in readings.values() for r in reading.relations.values()]
     assert "agree" not in relations
     assert "overruled" not in relations
@@ -747,7 +765,7 @@ def test_a_known_neighbour_sharing_a_bank_agrees_and_a_lone_known_position_is_ad
     assert readings["lone"].config_surprise == pytest.approx(-math.log(1 / 3))
 
 
-def test_an_interpolated_model_is_overruled_by_a_known_neighbourhood_that_opposes_it(conn):
+def test_an_interpolated_model_is_not_evidence_so_nothing_is_overruled(conn):
     db.insert_model(conn, "m1")
     db.insert_model(conn, "n1")
     db.set_position(conn, "m1", "TRAINING", 1, 1, status="interpolated")
@@ -756,9 +774,27 @@ def test_an_interpolated_model_is_overruled_by_a_known_neighbourhood_that_oppose
     _stamp(conn, "n1", "TRAINING")
     graph = _graph([("m1", "n1", 1.0)], {"m1": "model", "n1": "model"})
     readings = coherence_readings(graph, {m: decompose(conn, m) for m in ("m1", "n1")})
-    assert readings["m1"].relations["TRAINING"] == "overruled"
-    # n1's known - stands alone: the interpolated + neighbour does not seed, so nothing opposes it.
+    # R43: m1's stamped INTERPOLATED position is not evidence, so nothing overrules it: it reads none.
+    assert readings["m1"].relations["TRAINING"] == "none"
+    # n1's known position stands alone: its neighbour asserts nothing in TRAINING, so it is additive.
     assert readings["n1"].relations["TRAINING"] == "additive"
+
+
+# ── R43: an inferred (interpolated) position is not evidence, even when stamped ───
+
+
+def test_an_interpolated_only_model_gets_no_decompose_cell_while_a_known_one_does(conn):
+    db.insert_model(conn, "observed")
+    db.insert_model(conn, "inferred")
+    db.set_position(conn, "observed", "EFFICIENCY", 1, 1, status="known")
+    _stamp(conn, "observed", "EFFICIENCY")
+    db.set_position(conn, "inferred", "EFFICIENCY", 1, 1, status="interpolated")
+    _stamp(conn, "inferred", "EFFICIENCY")
+
+    assert decompose(conn, "observed").cells["EFFICIENCY"].presence == "known"
+    assert decompose(conn, "inferred").cells["EFFICIENCY"].presence == "absent"
+    decomps = {m: decompose(conn, m) for m in ("observed", "inferred")}
+    assert present_by_bank(decomps)["EFFICIENCY"] == {"observed"}
 
 
 # ── T-Enc2: a superseded position and its cell read absent (R36) ─────────────────────

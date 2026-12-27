@@ -235,6 +235,20 @@ def test_a_quality_row_alone_is_not_basis(conn):
     assert _reread_models(conn) == {"genuine"}
 
 
+def test_a_model_whose_only_stamped_position_is_interpolated_has_no_basis(conn):
+    """R43: an inferred position is not evidence, so a stamped INTERPOLATED row gives no basis.
+    A KNOWN stamped position of another model still does."""
+    db.insert_model(conn, "inferred")
+    db.insert_model(conn, "observed")
+    db.set_position(conn, "inferred", "EFFICIENCY", 0, 0, status="interpolated")
+    conn.execute(
+        "UPDATE model_positions SET reader_version = 'card_reader:1' WHERE model_id = 'inferred'"
+    )
+    _trust(conn, "observed")
+
+    assert _reread_models(conn) == {"observed"}
+
+
 # --- compute_quality: the shell over the graph, the store and the trust fence -------
 
 
