@@ -150,8 +150,8 @@ once by `derive` and stored (R27, R32), so consumers read them cheaply.
 |---|---|---|
 | `query.py` | Public engine: search, similar, compare, lineage; re-exports `navigate` | `search`, `similar_to`, `compare`, `lineage` |
 | `query_navigate.py` | Navigation: the five-factor scoring and the kappa_sem refinement loop | `navigate`, `bank_score_case`, `surprise_factor`, `coherence_contribution`, `coherence_factor`, `kappa_sem`, `build_refinement_guidance` |
-| `spreading.py` | Bellman-Ford spreading activation across the network | `spread` |
-| `spreading_activation.py` | Two-layer spreading activation | `spread`, `spread_and_summarize` |
+| `spreading.py` | Bellman-Ford spreading activation — **leftover**, live only through the retiring `query.search` | `spread` |
+| `spreading_activation.py` | Two-layer spreading activation — **DEAD** (only its test imports it); holds the sparse-wiki §3.2 per-bank vector to salvage into the spine spread | `spread`, `spread_and_summarize` |
 | `search/structured.py`, `search/fuzzy.py` | HF-API structured layer and fuzzy string layer for the HF search tools | `search`, `score_models` |
 | `_formatting.py` | Response formatting for the MCP layer | `format_network_results`, `format_fuzzy_results` |
 | `server.py` | The MCP server and its tools | `hf_search_models`, `navigate_models`, `hf_get_model_detail`, `hf_compare_models`, `search_models`, `main` |
@@ -267,3 +267,37 @@ Honest status of the overlap:
 | `python -m model_atlas.coherence` | the weekly health audit (read-only) |
 | `python -m model_atlas.evaluation` | the corpus-quality eval |
 | `python -m model_atlas.wiki` | the wiki materializer |
+
+## 6. Thesis-form rebuild — the target (R40)
+
+A full census (local, `docs/internal/audit/01–03`) graded every module correct-per-thesis, not by
+green tests (R39). The verdict: the mess is in the *live* spine, not only the retired phase pipeline.
+This project is a thesis first; the rebuild brings every piece to its proper form. The legacy dies
+entirely; where patching the old shape cannot reach proper, the piece is killed and rewritten. The
+build is one OpenSpec change, cut into disjoint-file tasks for parallel cheap-agent waves (one worktree
+per task, merged as its gate passes), the lead holding the thesis.
+
+**One population path.** `hf_build_index`'s HF branch rewires onto `ingest_model`; the legacy
+`extract_and_store`/`extract_batch`/`infer_relationships` die. Lineage comes from the card reader, the
+single source (name-prefix link guessing is dropped as inferred-not-knowable).
+
+**De-shard to one of each** (the live duplicates the census found): search → `navigate` (retire
+`query.search`, rewire `hf_search_models`); spread → the in-memory trust-fenced spine spread, porting
+sparse-wiki §3.2's per-bank activation vector from the dead `spreading_activation` (both SQL walkers
+die); coherence → `cross_bank_coherence` (retire `bank_coherence`; `coherence.py` is the unrelated
+health audit); trust → `is_trusted`; one param-parser; one benchmark route (`cards/encode`); one card
+fetch; one bank-list constant. Split the modules doing two jobs.
+
+**Wire the full thesis** (built-but-unconnected today — the 15-node Hamilton target ingest DAG):
+`stored_surprise` + `kappa_sem_weights` (surprise ranks / gain chooses, made real); the metric-snapshot
+writer (velocity activates once ≥2 snapshots exist over time); kind recognition (R8) into `read_card`;
+alias seeds; and the dropped card residuals + `ModelContext.base_model` carried into `ModelRecord`.
+
+**Remove the dropped concepts from live code.** The vibe product (`vibe_summary`, `vibe_e/p/a` reads in
+`query`/`_formatting`/`navigate`) goes — a model's character is its signed banks + anchors, not an LLM
+sentiment read (R32).
+
+**Delete-set** (verify each DEAD verdict with Serena first; migrate ~20 test fixtures + `conftest.py`
+off the unaudited raw writers before removing them): the phase cluster, the LLM vibe/quality layer,
+`pagerank`/`gating`/`vibe_axes`/`db_ingest`/`ground_truth`/`merge_bridge`, `cache`/`hierarchy`, and the
+obsolete-green tests that pin the superseded design.
