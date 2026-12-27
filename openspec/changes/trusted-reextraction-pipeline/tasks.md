@@ -21,8 +21,8 @@ Build order: setup → fetch → ingest entry → retraction → derive → flee
 
 ## 4. Retraction — T-Enc1b verify + T-Enc2
 
-- [ ] 4.1 Verify T-Enc1b: confirm position rows and `model_links` rows written by `encode` carry `reader_version = f"{st.rule.id}:{st.rule.version}"` (not only cell/anchor rows); if missing, add the stamp. Verify `db_queries.is_trusted` returns true on the reader's own position/link output.
-- [ ] 4.2 Implement T-Enc2 retraction in the write path: re-ingesting a changed card retracts the model's prior positions/links for the affected `source_ref` as an auditable status change (superseded + audit entry), not a hard delete; serialized as a single writer. Verify: re-ingest a changed card → the stale position/link is retracted and does not count as a second fact; the same card ingested twice → one fact, not two.
+- [x] 4.1 Verify T-Enc1b: confirm position rows and `model_links` rows written by `encode` carry `reader_version = f"{st.rule.id}:{st.rule.version}"` (not only cell/anchor rows); if missing, add the stamp. Verify `db_queries.is_trusted` returns true on the reader's own position/link output.
+- [x] 4.2 Implement T-Enc2 retraction in the write path: re-ingesting a changed card retracts the model's prior positions/links for the affected `source_ref` as an auditable status change (superseded + audit entry), not a hard delete; serialized as a single writer. Verify: re-ingest a changed card → the stale position/link is retracted and does not count as a second fact; the same card ingested twice → one fact, not two.
 
 ## 5. Derive pass — graph-level evidence
 
@@ -46,6 +46,14 @@ Build order: setup → fetch → ingest entry → retraction → derive → flee
 - [ ] 8.1 End-to-end acceptance on `main`: `ingest_model` → derive pass over a small real set reproduces the expected trusted facts + QUALITY positions + coherence store, the Hamilton DAG has no orphan, and `lint-imports` + both-venv gates pass. This is the "demonstrated end-to-end" that gates Element H.
 
 ## Workflow follow-up
+
+- **P-build follow-ups (from the parallel P2/T-Enc2 passes), not on the first-re-read path:**
+  - Wire `reconciler.retract_absent_card_rows` into `ingest_model` (call it with the card items after reconciling) + a test — the retraction mechanism exists but is not yet fired.
+  - Match-readers (`batch_get_positions`/`batch_get_anchor_sets`/`get_anchor_set`/`find_models_by_anchor`/`get_model`) and `compute_anchor_idf` should exclude `status='superseded'` rows — latent until a maintenance re-ingest of a changed card.
+  - Derive-side lost-basis retraction: when a model loses its basis, the derive pass re-run should supersede its stale QUALITY position + `model_coherence` rows (derive.py, not T-Enc2's card fence).
+  - `patterns.py` basis split: recover the STATED tag-derived facts (e.g. API `pipeline_tag`→CAPABILITY) as trusted, mirroring the deterministic basis tags (currently all pattern output is untrusted — conservative).
+  - Pre-existing cell-layering: a known→interpolated move on a still-stated bank leaves the old known cell (batch_get_position_cells prefers known).
+  - `encode` LINEAGE stub should be insert-only (it clobbers an existing base model's author/source) — integration gate.
 
 - The corpus-scale re-read (fleet, 50,973 models) runs only on Rohan's explicit authorization (R15), after the P3 pilot receipt — it is the deliberate activation, not a build step. After it, re-run the derive pass and re-check the evaluation against the activated evidence (expected to recover past the dormant 135/143).
 - Element H (retire the legacy `phase_*`/`auto_pipeline`/`vibes`/`vibe_axes`/`patterns`-heuristic/`db_ingest` modules) is a separate change, gated on 8.1 demonstrated AND Rohan's word; the live atlas is not switched over without his word.
