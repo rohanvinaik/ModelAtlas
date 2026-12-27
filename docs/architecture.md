@@ -244,8 +244,14 @@ Honest status of the overlap:
   paths, not sanctioned exceptions (`.claude/CLAUDE.md`); new code must not copy them.
 - The live corpus is still largely legacy rows (NULL `reader_version`). Until the P3b re-read runs,
   `derive` has little trusted input, QUALITY is mostly absent, and the coherence factor is neutral (R27).
-- `extraction/pipeline.py` and `server.search_models` still use the legacy extract-and-store path; the
-  MCP `server` is not yet driven by the trusted ingest.
+- The live legacy population path is `hf_build_index` → `_build_index_huggingface` → `extract_batch`
+  (which loops `extract_and_store` + `infer_relationships`), in `extraction/pipeline.py`. That chain
+  still runs tier-3 LLM `vibes` and the card-quality heuristic and writes `vibe_summary` — the Mode-2
+  layer R32 drops. `pipeline.py` imports `vibes` at module level and also holds the trusted helpers
+  (`_build_canonical_items`, `_certified_anchor_specs`) that `ingest_model` depends on, so it is a
+  *mixed* module: its legacy half cannot be removed until `hf_build_index`'s population path is decided
+  (fleet re-read vs. on-demand), which is the open pull/record/compute question. The Ollama index path
+  was rewired to `ingest_model` in H1.
 - Some held content has no regenerating writer in the tree (`web_*`, `gemini_*`, `benchmark:*`) and is
   preserved as Mode-2 content (R32 decision 2).
 - The eval ground truth reads legacy `smol_summary`/`vibe_summary` and is to be reworked onto the new
