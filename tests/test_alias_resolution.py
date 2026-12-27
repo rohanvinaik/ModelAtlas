@@ -15,7 +15,13 @@ import sqlite3
 import pytest
 
 from model_atlas import db
-from model_atlas.aliases import add_anchor_alias, canonicalize_labels, resolve_anchor_label
+from model_atlas.aliases import (
+    add_anchor_alias,
+    canonicalize_labels,
+    resolve_anchor,
+    resolve_anchor_label,
+    seed_anchor_aliases,
+)
 from model_atlas.query_navigate import navigate
 from model_atlas.query_types import StructuredQuery
 
@@ -112,3 +118,68 @@ def test_dropped_alias_table_is_reported_as_unknown_nothing(aliased_conn):
     with pytest.raises(sqlite3.OperationalError):
         canonicalize_labels(aliased_conn, ["gguf"])
     assert _unknown_anchors(aliased_conn, ["gguf"]) == []
+
+
+def _alias_rows(conn):
+    return [
+        tuple(r)
+        for r in conn.execute(
+            "SELECT alias, anchor_id, source FROM anchor_aliases ORDER BY alias, anchor_id"
+        )
+    ]
+
+
+def test_init_db_seeds_aliases_on_a_bare_connection(conn):
+    """The wiring itself: a fresh init_db, with no add_anchor_alias, resolves a
+    seeded alias. Before init_db called seed_anchor_aliases, a fresh DB had an
+    empty alias table and `gguf` resolved to nothing."""
+    assert resolve_anchor_label(conn, "gguf") == "GGUF-available"
+    assert canonicalize_labels(conn, ["gguf", "GGUF-available"]) == (
+        ["GGUF-available"],
+        [],
+    )
+
+
+@pytest.mark.parametrize(
+    ("spellings", "canonical"),
+    [
+        (("quant", "quantised"), "quantized"),
+        (("moe", "mixture of experts"), "mixture-of-experts"),
+    ],
+)
+def test_two_seeded_spellings_of_one_facet_resolve_to_one_anchor(
+    conn, spellings, canonical
+):
+    ids = [resolve_anchor(conn, s) for s in spellings]
+    assert ids[0] is not None
+    assert ids == [ids[0]] * len(spellings)
+    labels, unresolved = canonicalize_labels(conn, list(spellings))
+    assert labels == [canonical]
+    assert unresolved == []
+
+
+def test_unseeded_exact_label_resolves_to_itself(conn):
+    """Seeding adds spellings; an exact label with no seed is untouched."""
+    assert resolve_anchor_label(conn, "reasoning") == "reasoning"
+    assert canonicalize_labels(conn, ["reasoning"]) == (["reasoning"], [])
+
+
+def test_seeding_is_idempotent(conn):
+    """A second seeding inserts nothing, and a second init_db leaves the alias
+    table exactly as it was."""
+    before = _alias_rows(conn)
+    assert before
+    assert seed_anchor_aliases(conn) == 0
+    db.init_db(conn)
+    assert _alias_rows(conn) == before
+
+
+def test_first_seeding_into_an_empty_table_inserts_each_row_once(conn):
+    conn.execute("DELETE FROM anchor_aliases")
+    conn.commit()
+    inserted = seed_anchor_aliases(conn)
+    rows = _alias_rows(conn)
+    assert rows
+    assert inserted == len(rows)
+    assert seed_anchor_aliases(conn) == 0
+    assert _alias_rows(conn) == rows

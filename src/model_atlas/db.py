@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .admin import PatchError, _audit_log_path_for, _utc_iso_z
-from .aliases import _ALIAS_SCHEMA
+from .aliases import _ALIAS_SCHEMA, seed_anchor_aliases
 from .config import NETWORK_DB_PATH
 from .db_bootstrap import BOOTSTRAP_ANCHORS
 
@@ -314,7 +314,7 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
 
 
 def init_db(conn: sqlite3.Connection | None = None) -> None:
-    """Create tables and bootstrap anchor dictionary."""
+    """Create tables, bootstrap anchor dictionary, and seed its alias table."""
     with transaction(conn) as c:
         c.executescript(_SCHEMA)
         c.executescript(_PHASE_D_SCHEMA)
@@ -329,6 +329,10 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
             "INSERT OR IGNORE INTO anchors (label, bank, category, source) VALUES (?, ?, ?, 'bootstrap')",
             BOOTSTRAP_ANCHORS,
         )
+        # Alias seeds. Each seed resolves its canonical label against `anchors`,
+        # so this runs after the bootstrap insert above. Idempotent: a re-run
+        # inserts nothing (INSERT OR IGNORE on the (alias, anchor_id) key).
+        seed_anchor_aliases(c)
 
 
 # --- CRUD Operations ---
