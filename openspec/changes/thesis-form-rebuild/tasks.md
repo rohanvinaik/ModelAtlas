@@ -85,16 +85,16 @@ at dispatch and serializes any pair that shares a file into different waves.**
 
 ## 4. Wave 4 — lead: full-DAG consolidation, integration, acceptance
 
-- [ ] 4.1 Consolidate `ingest_model` into the full 15-node target DAG (D2). Files: `ingest_model.py`,
+- [x] 4.1 Consolidate `ingest_model` toward the target DAG (D2) — DONE (2610af5); re-scoped in build: pattern anchors KEPT (they feed the MATCH factors, R26), and the residuals/`base_model` carry is deferred (no consumer yet — issue #2). Files: `ingest_model.py`,
   `record.py`, `db.py` (the metric-snapshot table + audited writer), `extraction/deterministic.py` +
   `patterns.py` (stop emitting the dropped `det_quality`/`pat_lineage`/`pat_base_models`). Carry the card
   residuals and `ModelContext.base_model` into `ModelRecord`; record a timestamped metric snapshot at
   ingest (the dynamism input). Verify: no stage computed-and-dropped; a snapshot is written per ingest;
   gate + eval.
-- [ ] 4.2 Split the modules doing two jobs (lead). Files: `db.py`, `contract.py`, `config.py`,
+- [~] 4.2 DEFERRED to future work (GH issue #1; Rohan 2026-12-28 "log 4.2 for future work") — the substantive SICP separation is done; this is the marginal remainder (splitting `db.py` schema/writers, etc.). Files: `db.py`, `contract.py`, `config.py`,
   `cards/statement.py` — each separated into its single-responsibility parts with imports updated. Verify:
   gate + `lint-imports` (add a contract if the split warrants one).
-- [ ] 4.3 Integration + acceptance (lead). Run the whole-spec acceptance: `ingest_model` → `derive` →
+- [x] 4.3 Integration + acceptance (lead) — acceptance DONE (b50c740: `tests/test_thesis_acceptance.py`, the full ingest→derive→navigate slice) and docs synced to the rebuilt shape (16309e0). The eval REWORK is deferred into the pull/refresh session (Rohan 2026-12-28), since it can only measure the thesis against a trusted corpus. Run the whole-spec acceptance: `ingest_model` → `derive` →
   `navigate` over a recorded real-model slice reproduces the trusted behavior (trusted positions/links/
   anchors; QUALITY present; surprise stored; no vibe field); the three Import Linter contracts;
   the MCP tool count and docs. **Rework the eval to measure the thesis (R41):** retire the cases pinning
