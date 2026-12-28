@@ -98,6 +98,17 @@ the silent swallow; G5 null-vs-zero in the snapshot; G3 fetch `adapter_config.js
 is wired (deferred otherwise). *Rationale*: the "single coherent pipeline" (his words) must produce a
 faithful observation the readers can fully consume.
 
+### D9. The metric snapshot is observation-sourced (surfaced by W2.3)
+The per-model metric snapshot that feeds velocity carries the **observation's `captured_at`** — when HF was
+observed — never the interpretation time; re-interpreting an old observation must not restamp its metrics
+with a recent time (that would break velocity). It also preserves null (unreported ≠ 0) and the window
+labels from the observation's `metrics`. So the snapshot is threaded `observation → interpret → record`, not
+reconstructed through `ModelInput` (whose `likes or 0` collapses null→0 and drops windows). Concretely:
+`interpret_one` builds the record via `build_model_record`, then overrides `record.metric_snapshot` with
+`{captured_at: obs.captured_at, metrics: obs.metadata.metrics}` (window-labeled, null-preserving).
+Implemented in the W2.3 re-dispatch; the fuller snapshot schema (windows, `downloads_all_time`) lands in
+Wave 4's temporal task.
+
 ## Risks / Trade-offs
 
 - **Shared outbound IP + HF rate/quota across the five nodes** → a shared request budget with backoff and
