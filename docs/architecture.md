@@ -1,297 +1,396 @@
 # ModelAtlas architecture
 
-A map of the whole codebase. Each module is stated by its one responsibility, what it consumes, what it
-produces, and how it composes. Decisions cited as `R<n>` are the rulings in `docs/internal/rulings.md`;
-the design rationale is in `docs/DESIGN.md`. The package is `src/model_atlas/`.
+A map of the code as it stands after the thesis rebuild. It says what each part is and how data moves between
+the parts, with `module.py:symbol` citations. Package root: `src/model_atlas/`. Design rationale lives in
+`docs/DESIGN.md`; rulings cited as `R<n>` are in `docs/internal/rulings.md`.
 
-ModelAtlas is an MCP server over a navigable semantic network of ML models: each model has a signed
-position in each of eight orthogonal **banks** (ARCHITECTURE, CAPABILITY, EFFICIENCY, COMPATIBILITY,
-LINEAGE, DOMAIN, QUALITY, TRAINING), is linked to **anchors** (shared labelled facets), and to other models
-by links. Search is navigation over that network, not keyword lookup.
+## The system in one paragraph
 
-## 1. The system at a glance
+ModelAtlas is an MCP server over a navigable semantic network of about 51K HuggingFace models. A model's
+identity is its **position in eight signed banks** (ARCHITECTURE, CAPABILITY, EFFICIENCY, COMPATIBILITY,
+LINEAGE, DOMAIN, QUALITY, TRAINING), plus its **anchors** (a closed vocabulary of labels) and its **links**
+(lineage edges to other models). There is one trusted ingest path that populates the network, one navigate
+engine that searches it, and one derive pass that computes graph-level evidence over it. Every canonical write
+is audit-logged, and every anchor passes the certifier.
 
 ```
- HuggingFace / Ollama
+ source adapter (sources/)  ->  ModelContext
         |
-        v
-  sources/            fetch one model once  ->  ModelContext (structural ModelInput + card text)
-        |
-        +--> extraction/deterministic   config.json, safetensors, tags      (OBSERVED / STATED facts)
-        +--> extraction/patterns        name / tag / file-list patterns     (tier 2)
-        +--> cards/read_card -> encode  card text -> Statements -> canonical items (STATED facts)
-        |         (three independent siblings, sharing extraction/primitives)
-        v
-  record.ModelRecord  (plain data, no connection; one JSONL line)       <- build_model_record
-        |
-        v
-  reconciler          the ONE canonical write owner (line-hash idempotent, audit-logged)
-  + Mode-2 writers    db.link_anchor, db.set_metadata (anchors / held metadata)
-        |
-        v
-  canonical DB (SQLite: models, model_positions, model_position_cells, model_links,
-                anchors, model_anchors, model_metadata, model_metric_history, model_coherence)
-        |
-        v
-  derive              graph-level evidence, run AFTER the reconciler:
-                      significance (graph) + dynamism -> QUALITY position;  coherence readings,
-                      surprise and significance (stored)
-        |
-        v
-  query_navigate / query              five-factor scoring + kappa_sem refine loop
-        |
-        v
-  server              the MCP tools
+        v   build_model_record (pure, no connection)              apply_record (local write)
+ extraction/ + cards/ + certifier/ + kinds/  ->  ModelRecord  ->  reconciler -> admin primitives -> SQLite
+                                                  (one JSONL line)                                    |
+                                                                                                      v
+                        navigate (query_navigate.py)  <-  derive_evidence (derive.py): QUALITY, coherence,
+                        served by server.py (5 tools)      surprise, significance
 ```
 
-Two write modes govern the picture (R32, R38):
+## 1. Data model
 
-- **Mode 1, deterministic and derived.** Everything that is a fact about the model (observed, stated, or
-  derived by a pure re-runnable pass) goes through the reconciler as items. Workers and the fleet *emit*
-  JSONL; only the local reconciler applies it.
-- **Mode 2, held content.** Un-regenerable external content already in the corpus (web summaries, Gemini
-  verdicts, `benchmark:*` keys) is kept as held metadata and written by `db.set_metadata` / `db.link_anchor`.
-  No writer for the retired phase pipeline remains in the tree.
+Schema: `db.py:_SCHEMA`, created by `db.py:init_db` (which also seeds the anchor vocabulary and the alias
+tables). Database path: `config.py:NETWORK_DB_PATH` (`~/.cache/model-atlas/network.db`).
 
-The entry that composes the whole left half for one model is `ingest_model.ingest_model`
-(`build_model_record` then `apply_record`); it is the one population path. The fleet re-read (`reread/`)
-distributes `build_model_record` over remote nodes and applies the collected JSONL locally.
+**Canonical tables** (`admin.py:CANONICAL_TABLES`): `models`, `model_positions`, `model_position_cells`,
+`model_links`, `anchors`. Writes to these go through the write discipline (section 2).
 
-## 2. Module map
-
-Grouped by layer, lowest first. "Deps" lists the principal intra-package imports.
-
-### 2.1 Vocabulary and pure decisions (no I/O)
-
-| Module | One responsibility | Key symbols | Deps |
-|---|---|---|---|
-| `config.py` | Constants: paths, limits, scoring parameters | `NETWORK_DB_PATH`, `DEFAULT_*_LIMIT` | none |
-| `cell.py` | The four-state mask for one bank's position on one entity | `start`, `intersect`, `is_decided`, `is_conflict`, `entropy_bits` | none |
-| `standing.py` | How a claim is held: status, resolution, weakest-link | `Status`, `Resolution`, `Standing`, `weakest`, `accepts` | none |
-| `contract.py` | Typed contract for anchor emissions (audit foundation) | `Bank`, `EvidenceType`, `Provenance`, `AnchorEmission`, `CertifiedEmission` | none |
-| `record.py` | The emittable record of one model's ingest: plain data, JSONL round-trip (R38) | `ModelRecord`, `to_jsonl`, `from_jsonl` | none |
-| `query_types.py` | Data types of the navigational engine | `ParsedQuery`, `SearchResult`, `NavigationResult`, `RefinementGuidance` | none |
-| `aliases.py` | First-class alias resolution for anchors and models | `resolve_anchor`, `canonicalize_labels`, `resolve_model` | db schema |
-
-### 2.2 Storage and the write owners
-
-| Module | One responsibility | Key symbols | Deps |
-|---|---|---|---|
-| `db.py` | The SQLite schema, connection, and the Mode-2 row writers (the raw canonical writers are removed) | `get_connection`, `init_db`, `link_anchor`, `supersede_model_anchor`, `set_metadata`, `record_metric_snapshot`, `record_coherence_reading`, `BANKS`, `ZERO_STATES` | `admin`, `aliases`, `db_bootstrap` |
-| `db_bootstrap.py` | The bootstrap anchor dictionary | `BOOTSTRAP_ANCHORS` | none |
-| `db_queries.py` | Read-only query helpers, batch readers, and the trust fence | `batch_get_positions`, `batch_get_position_cells`, `compute_anchor_idf`, `fetch_coherence_relations`, `is_trusted` | `db` |
-| `admin.py` | The audit-logged single-field write primitives for canonical tables | `patch_field`, `insert_canonical`, `ensure_anchor`, `read_audit_log` | none |
-| `reconciler.py` | **The one canonical write owner.** JSONL/items to canonical tables, line-hash idempotent; retracts absent card rows | `reconcile_items`, `reconcile_file`, `retract_absent_card_rows`, `is_card_sourced` | `admin`, `db.supersede_model_anchor` |
-
-Rule from `.claude/CLAUDE.md`: code that mutates canonical tables uses `patch_field`,
-`insert_canonical`, or the reconciler. The raw canonical writers that once bypassed them
-(`db.insert_model`, `set_position`, `add_link`, `get_or_create_anchor`) are removed (R40, Wave 3).
-
-### 2.3 Fetch and extraction (the producers)
-
-| Module | One responsibility | Key symbols |
-|---|---|---|
-| `sources/base.py` | The source-adapter protocol | `SourceAdapter`, `SourceSearchResult` |
-| `sources/context.py` | One model, fetched once: structural facts plus the card | `ModelContext` |
-| `sources/huggingface.py`, `sources/ollama.py` | Concrete adapters | `HuggingFaceAdapter`, `OllamaAdapter` |
-| `sources/registry.py` | Adapter registry | `register_source`, `get_source`, `list_sources` |
-| `extraction/primitives.py` | Shared extraction vocabulary: bank-position and anchor types, param-count parsing (R33) | `BankPosition`, `AnchorTag` |
-| `extraction/deterministic.py` | Tier 1: positions and anchors from HF API fields and config metadata; each fact carries a trust basis | `ModelInput`, `DeterministicResult`, `extract` |
-| `extraction/patterns.py` | Tier 2: pattern matching on tags, names, file lists | `PatternResult`, `extract` |
-| `cards/` | The card reader (see below) | `read_card`, `encode` |
-| `extraction/pipeline.py` | The trusted canonical-item helpers `ingest_model` builds on (the legacy `extract_and_store` / `extract_batch` / `infer_relationships` are removed) | `_build_canonical_items`, `_certified_anchor_specs` |
-| `kinds/` | Symbolic kind recognition: class fingerprints, exemplar resemblance, presumption/censor rules (R8, R14) | `fingerprint`, `resemblance`, `apply_kind`, `KindReading` |
-
-`cards/` reads a model card deterministically, with no model in the loop, in this order:
-
-| Module | One responsibility | Key symbols |
-|---|---|---|
-| `cards/blocks.py` | Markdown structure: front matter and blocks | `split_card`, `line_role` |
-| `cards/frontmatter.py` | YAML front matter as direct KNOWN statements | `read_frontmatter` |
-| `cards/sections.py` | The authored section table, purpose lookup, admission veto | `section_purpose`, `section_admission` |
-| `cards/atoms.py` | Recognised mentions of a structural form | `read_atoms` |
-| `cards/units.py` | Contextual objects, one per section | `read_objects` |
-| `cards/claims.py` | Closed facet vocabulary and the prose reader of capability claims | `read_claims`, `classify_filler`, `facet_polarity` |
-| `cards/statement.py` | One claim, its standing, its admission decision | `Statement`, `admission_code`, `canonical` |
-| `cards/read.py` | Entry point: composes the readers into one `CardReading` | `read_card`, `CardReading`, `Residual` |
-| `cards/encode.py` | Statements to the atlas's canonical items for the reconciler; the one benchmark route | `encode`, `predicate_destination` |
-
-### 2.4 Composition: the trusted ingest
-
-| Module | One responsibility | Key symbols | Deps |
-|---|---|---|---|
-| `ingest_model.py` | Ingest one model: build a record (pure), apply it locally (R38) | `build_model_record`, `apply_record`, `ingest_model`, `IngestReport` | `sources`, `extraction`, `cards`, `reconciler`, `record`, `db` |
-
-`build_model_record(ctx: ModelContext) -> ModelRecord` composes deterministic + patterns + `read_card` and
-`encode`, performs no DB write, and can run on a remote worker. `apply_record` runs `reconcile_items`,
-`link_anchor` and `set_metadata` locally, and calls `retract_absent_card_rows` so a corrected card
-retracts old facts by status change rather than by deletion (T-Enc2, R32). Lineage is card-only: the card
-reader is the single lineage source, and name-prefix link guessing is gone (R40 D1).
-
-### 2.5 Derivation (graph-level evidence)
-
-| Module | One responsibility | Key symbols |
-|---|---|---|
-| `graph.py` | The model graph (lineage, anchors) that significance runs over, trust-fenced | `ModelGraph`, `build_graph`, `load_graph` |
-| `significance.py` | Pure reachability measures: coverage, marginal coverage, bridges, bands | `measure_significance`, `reachable`, `marginal_coverage`, `band_of` |
-| `dynamism.py` | The QUALITY sign from a model's metric velocity | `velocity`, `dynamism_sign`, `dynamism_of` |
-| `quality.py` | QUALITY as a computed position: significance depth x dynamism sign; emitted as reconciler items (R9, R18) | `quality_position_codes`, `compute_quality` |
-| `cross_bank_coherence.py` | Cross-bank coherence: a model's banks read together against its neighbourhood (R10, R19-R24) | `decompose`, `coherence_relation`, `coherence_reading`, `coherence_readings`, `spread_expected` |
-| `derive.py` | The derive pass: runs graph, significance, dynamism, QUALITY and coherence after the reconciler; stores QUALITY, coherence readings, surprise and significance | `derive_evidence`, `DeriveReport` |
-| `health_audit.py` | Periodic read-only health report of the canonical network (not a coherence reading; `python -m model_atlas.health_audit`) | `run_audit`, `CoherenceReport` |
-
-QUALITY, the per-model coherence readings, and each model's surprise and significance are computed once by
-`derive` and stored (R27, R32), so consumers read them cheaply. `cross_bank_coherence` is the one coherence
-engine; the cross-source `bank_coherence` is retired.
-
-### 2.6 Search and navigation (the consumers)
-
-| Module | One responsibility | Key symbols |
-|---|---|---|
-| `query.py` | Public engine: compare and lineage; re-exports `navigate` (the additive `search` scorer and `similar_to` are removed) | `compare`, `lineage`, `navigate` |
-| `query_navigate.py` | Navigation: the five-factor scoring and the kappa_sem refinement loop | `navigate`, `bank_score_case`, `surprise_factor`, `coherence_contribution`, `coherence_factor`, `kappa_sem`, `build_refinement_guidance` |
-| `_formatting.py` | The live-HF detail fetch used by `hf_get_model_detail` | `fetch_from_hf_api` |
-| `reread/` | The fleet re-read as a Hamilton DAG: corpus ids, emitted records, local apply, derive, report | `run_reread`, `reread_one` |
-| `server.py` | The MCP server and its 5 tools | `navigate_models`, `search_models`, `hf_get_model_detail`, `hf_compare_models`, `list_model_sources`, `main` |
-
-There is one search engine, `navigate`. The `search/` package (structured and fuzzy layers), `spreading.py`
-and `spreading_activation.py` are removed.
-
-The navigate score is `final = bank_alignment x anchor x seed x coherence x surprise`: five bounded,
-neutral-at-1 factors (R26). Bank, anchor and seed are query-match factors, presence-based and not
-trust-gated. Surprise (the model's own -log P, ranks) and coherence (a stored per-model reading, lifts only
-where coherent disagreement is query-relevant) are evidence factors, gated by the trust fence (R26, R27).
-The refine loop picks the question with maximum kappa_sem, the information gain over the live residual,
-significance-weighted (R25, R30).
-
-### 2.7 Supporting subpackages
-
-| Module | One responsibility |
+| Table | Holds |
 |---|---|
-| `certifier/` | Answer-certifier: a deterministic rule library (HF fact implies anchor) applied to proposed anchors (`certify`, `rules`) |
-| `evaluation/` | Corpus-quality eval: canonical questions (`cases`), read-only fact predicates (`facts`), runner and diff (`harness`); `python -m model_atlas.evaluation` |
-| `wiki/` | Deterministic wiki materializer with provenance: source map (`config`), section extraction, rendering, manifest hashes, drift detection; `python -m model_atlas.wiki` |
+| `models` | `model_id`, `author`, `source`, `display_name`. |
+| `model_positions` | One row per (model, bank): `path_sign` in {-1, 0, +1}, `path_depth`, `path_nodes`, `zero_state`, `confidence`, `evidence`, `status`, `resolution`, `reader_version`. |
+| `model_position_cells` | The cell layer: per (model, bank, `layer` = known or interpolated), a hex `mask` and a canonical-JSON `warrant`. |
+| `model_links` | Lineage edges: `source_id`, `target_id`, `relation` (`fine_tuned_from`, `quantized_from`, `merged_from`, ...), `weight`, standing columns. |
+| `anchors` | The closed anchor vocabulary: `label`, `bank`, `category`, `source`. Seeded from `db_bootstrap.py:BOOTSTRAP_ANCHORS` (141 labels); extended only through `admin.ensure_anchor`. |
+| `anchor_aliases`, `model_aliases` | Alias to canonical id, case-insensitive (`aliases.py`). |
 
-## 3. Layers and contracts
+**Non-canonical tables** (direct writes allowed, not audit-logged per row):
 
-Dependency direction, from the top:
+| Table | Holds |
+|---|---|
+| `model_anchors` | Model-to-anchor assignments with `weight`, `confidence`, standing columns, `warrant`, `reader_version`. Written by `db.py:link_anchor`; retracted by `db.py:supersede_model_anchor`. |
+| `model_metadata` | Held content and overflow facts as (`key`, `value`, `value_type`). Written by `db.py:set_metadata`. Derived floats `surprise` and `significance` live here (`significance.py:SURPRISE_KEY`, `SIGNIFICANCE_KEY`). |
+| `model_metric_history` | Popularity snapshots (likes, downloads) with `captured_at`; the input to dynamism. `db.py:record_metric_snapshot`, `fetch_metric_history`. |
+| `model_coherence` | The coherence store: per (model, bank) a `relation`. `db.py:record_coherence_reading` (whole-set replace per model). |
+| `reconciler_processed` | Line hashes already applied (`reconciler.py:_RECONCILER_PROCESSED_SCHEMA`). |
+| `phase_d_runs`, `audit_findings`, `correction_events` | Run and audit bookkeeping (`db.py:_PHASE_D_SCHEMA`). |
 
-```
-server  ->  query / query_navigate  ->  db_queries  ->  db
-ingest_model  ->  { sources, extraction/deterministic, extraction/patterns, cards }  ->  reconciler  ->  db / admin
-derive  ->  { graph, significance, dynamism, quality, cross_bank_coherence }  ->  reconciler  ->  db
-```
+### The banks and positions
 
-### Import Linter (`pyproject.toml`, `[tool.importlinter]`, root `model_atlas`)
+`contract.py:Bank` is the eight-member enum. `db.py:BANKS` and `db.py:ZERO_STATES` give the same eight names and
+the semantic origin of each. A position is the tuple `(path_sign, path_depth, path_nodes)`: sign is the pole,
+depth the distance from the zero state, nodes the named path. `status` and `reader_version` carry its standing.
 
-Three contracts are enforced today:
+### The cell layer
 
-1. **Independence**: `extraction.deterministic`, `extraction.patterns` and `cards` do not import one
-   another. Their shared vocabulary lives in `extraction/primitives.py` (R33).
-2. **The reconciler never depends on its callers**: `reconciler` may not import `sources`, `extraction`
-   or `cards`.
-3. **The fetch layer never writes**: `sources` may not import `reconciler`, `db` or `db_queries`.
+`cell.py` is a pure module (stdlib only). A cell is an int mask OR-ing the states still legal: `POS`, `NEG`,
+`ZERO` (a warranted neutral), `SILENT` (the bank does not apply). `start(bipolar)` opens a cell,
+`intersect` narrows it, `is_decided`, `is_residual` (two or more states open), `is_conflict` (none left), `sign_of`
+and `entropy_bits` read it. A residual is an open degree of freedom, not a default. Masks are stored in
+`model_position_cells`.
 
-Together these give the intended chain sources, then extraction/cards, then reconciler, then db, with the
-extractors mutually independent. The chain is the result of these three forbidden/independence contracts,
-not a single `layers` contract; the upward direction (db importing the reconciler) is not separately
-forbidden.
+### The typed emission contract
 
-### The trust fence
+`contract.py` is the pure type layer. It imports `db_bootstrap` only, and nothing that writes.
 
-`db_queries.is_trusted(reader_version, status="known")` is true iff `reader_version is not None` and
-`status == "known"` (R36, R43). A legacy row (NULL `reader_version`) was stamped by the old guesswork and
-is not evidence until re-read. A row retracted by a re-read card is not evidence either, so a corrected
-card cannot leave an old fact standing as independent corroboration. The re-read stamps `reader_version`
-only on knowable facts (OBSERVED and STATED); INFERRED facts stay unstamped (R34, R36).
+- `AnchorEmission`: a proposed anchor. Construction enforces a closed vocabulary (label must be in
+  `contract.py:VOCABULARY`, loaded from `BOOTSTRAP_ANCHORS`) and bank consistency (the emission's bank must be
+  the vocabulary's bank for that label). Violations fail at construction.
+- `EvidenceType`: where evidence lives, in three tiers. Tier 1 structural (`PIPELINE_TAG`, `MODEL_TYPE`,
+  `CONFIG_JSON`, `SAFETENSORS_METADATA`, `LIBRARY_NAME`, `LICENSE`, `BASE_MODEL`, `LANGUAGE`, `DATASETS`).
+  Tier 2 semi-structural (`TAG_STRING`, `NAME_PATTERN`). Tier 3 inferred (`MODEL_CARD`, `WEB_SOURCE`,
+  `LLM_INFERENCE`, `BENCHMARK`, `DERIVED`). `TRUSTED_EVIDENCE` is the structural subset that may veto.
+- `Provenance`: `source_type`, `source_ref`, `extractor`. A pointer, never free text.
+- `CertificationOutcome`, `CertifiedEmission`, `CertificationResult`: the certifier's verdict types.
 
-`is_trusted` enforces knowable-only evidence (R43): the status must be KNOWN, so a stamped INTERPOLATED
-(inferred) row is not evidence, though it stays stamped so retraction still works.
+### Standing and the trust fence
 
-The gate is applied by the evidence consumers (`quality._reread_models`, `graph`,
-`cross_bank_coherence.decompose`) and by the surprise and coherence factors of navigate. The query-match
-factors read presence and are deliberately not gated, so search keeps working on the legacy corpus (R26).
+`standing.py` holds the pure types: `Status` (`known`, `interpolated`, `proposed`; `superseded` is written by
+retraction), `Resolution`, `Standing`, and the decisions `weakest` and `accepts`. Rows carry `status`,
+`resolution` and `reader_version`.
 
-## 4. The trusted spine (the legacy is removed)
+The fence is `db_queries.py:is_trusted(reader_version, status)`: a row is evidence iff it is stamped
+(`reader_version` not NULL) **and** `status == "known"`. A legacy unstamped row, an interpolated row, a proposed
+row and a superseded row are all untrusted. The graph, the derive pass and the coherence decomposition read
+through this fence (`graph.py:load_graph`, `quality.py:_reread_models`, `db_queries.py:batch_get_warranted_anchor_sets`).
 
-The legacy has been removed (R40, Waves 1 to 4): there is one engine per concern, and nothing of the
-phase pipeline remains in the tree.
+## 2. The write discipline
 
-### The trusted spine
+All canonical writes funnel through two audit-logged primitives in `admin.py`, both dry-run by default
+(`apply=False`) and both requiring a non-empty `reason`:
 
-| Element | What it is | Modules |
+- `admin.py:patch_field(table, key, field, value, reason, *, apply, conn)`: change one field on one existing
+  canonical row; the key must match exactly one row.
+- `admin.py:insert_canonical(table, row, reason, *, apply, conn)`: insert a new canonical row.
+- `admin.py:ensure_anchor(conn, label, bank, *, source, reason)`: get-or-insert an anchor, logging on creation.
+
+Every applied write appends a JSON line to `data/patches.jsonl` (`admin.py:DEFAULT_AUDIT_LOG_PATH`; override with
+`MODEL_ATLAS_PATCHES_PATH`, which is required for `:memory:` connections). The log lives outside the database it
+audits. `admin.py:rotate_audit_log`, `read_audit_log` and `read_audit_archive` manage and read it.
+
+JSONL ingestion goes through `reconciler.py`. Items have the shape `{op, table, key, row, source_url, host,
+captured_at}`.
+
+- `reconcile_file(path, conn, ...)`: reads a file, skips lines whose SHA-256 line hash (first 32 hex chars of the
+  raw line bytes, `reconciler.py:_line_hash`) is already in `reconciler_processed`, and applies the rest.
+- `reconcile_items(items, conn, *, apply, source_label)`: the in-process variant with no file and no line-hash
+  idempotency.
+- `_reconcile_one`: if the row is absent it calls `insert_canonical`; if present it calls `patch_field` for each
+  differing field, and key columns are never patched.
+- `retract_absent_card_rows`: on a re-read, marks a model's prior card-sourced rows `superseded` when the new card
+  no longer states them (T-Enc2, R36). `is_card_sourced` recognises the card reader's `reader_version` prefixes.
+
+The raw unaudited writers that predate this discipline are gone (R40). `ingest_model` is the one population path
+(section 3). New code that mutates a canonical table must use `patch_field`, `insert_canonical` or the reconciler.
+
+`health_audit.py:check_uncited_canonical_writes` checks the discipline after the fact (section 10).
+
+## 3. The trusted ingest spine
+
+One way a model enters the network: `ingest_model.py:ingest_model(conn, model_id, *, source)` composes three
+steps, fetch, `build_model_record`, `apply_record`.
+
+### Fetch: `sources/`
+
+`sources/base.py:SourceAdapter` is the ABC (`name`, `search`, `get_detail`, optional `fetch_config`).
+`sources/huggingface.py:HuggingFaceAdapter` and `sources/ollama.py:OllamaAdapter` implement it;
+`sources/registry.py` registers them (`register_source`, `get_source`, `list_sources`). `get_detail` returns a
+`sources/context.py:ModelContext`: `model_input` (the structural `extraction.deterministic.ModelInput`),
+`card_text` (full README, front matter included, or empty), `base_model`, `last_modified`. The fetch layer never
+writes (import contract, section 9).
+
+### Build: `ingest_model.py:build_model_record(ctx) -> ModelRecord`
+
+Pure and connection-free (R38): it can run on a remote node where the canonical database is absent. It runs
+three independent extractors over the same context and combines them.
+
+1. **Deterministic**: `extraction/deterministic.py:extract` reads HF API fields, `config.json`, safetensors and
+   tags into positions, anchors and metadata (Tier 1 evidence).
+2. **Pattern**: `extraction/patterns.py:extract` reads name, tag and file-list patterns (Tier 2).
+3. **Card**: `cards/read.py:read_card(card_text, presumptions=, censors=)` reads the card into `Statement`s with
+   standing (zero model calls); `cards/encode.py:encode` turns admitted statements into reconciler-shaped
+   items. `_route_card_items` splits that output into canonical items, held content (to metadata) and facet
+   anchors.
+
+Supporting pieces:
+
+- `cards/`: `blocks` (markdown and front-matter split), `frontmatter` (KNOWN statements), `units` (contextual
+  objects per section), `sections` (section table and admission veto), `atoms` (structural mentions), `claims`
+  (the closed facet vocabulary and the bounded prose reader), `statement` (`Statement`, `admission_code`).
+- `kinds/`: kind recognition. `kinds/profiles.py:kind_rules(config)` maps an architecture class to presumptions
+  and censors, which `read_card` applies through `kinds/rules.py:apply_kind`. `fingerprint.py` and `library.py`
+  hold the class fingerprint and exemplar resemblance.
+- `extraction/pipeline.py`: helpers only (`_build_canonical_items`, `_certified_anchor_specs`,
+  `_infer_hardware_requirement`); `extraction/primitives.py` holds the shared position and anchor types and
+  parameter-count parsing.
+- **Certifier**: `_certified_anchor_specs` passes deterministic and pattern anchors through
+  `certifier/certifier.py:certify` (below), on the static vocabulary only.
+
+Trust stamping (module docstring of `ingest_model.py`): `reader_version` is set only on knowable facts:
+deterministic positions with status KNOWN, deterministic anchors that are not inferred, certifier AUTO_ADDED
+anchors, and card facts. Inferred deterministic facts and pattern facts are written unstamped. QUALITY is
+derive-only (R35): ingest writes no QUALITY position or anchor. Lineage comes only from the card reader (R34).
+Card items are appended last, so a card-stated value wins over an extracted one for the same key.
+
+`record.py:ModelRecord` is a frozen dataclass of plain data: `model_id`, `canonical_items`, `certified_anchors`,
+`card_facet_anchors`, `metadata`, `card_encode_output`, `metric_snapshot`. `to_jsonl` / `from_jsonl` round-trip
+it as one sorted-key JSON line. This is what lets the fleet build records remotely while only the local side writes.
+
+### Apply: `ingest_model.py:apply_record(conn, record) -> IngestReport`
+
+In order: canonical items through `reconcile_items`; certified anchors then card facet anchors through
+`admin.ensure_anchor` plus `db.link_anchor`; metadata rows through `db.set_metadata` (card-held license after
+the deterministic one, so the stated one wins); the metric snapshot through `db.record_metric_snapshot` (empty
+writes nothing); last, `retract_absent_card_rows` against the card's full encode output.
+
+### The certifier: `certifier/`
+
+`certifier.py:certify(facts, proposed, *, live_vocab, rules)` is pure: no DB, no I/O, no model. Given an `HFFacts`
+bundle and proposed `AnchorEmission`s it applies `rules.py:ALL_RULES`, 43 declarative `Rule` objects (39 Tier-1
+structural, 4 Tier-2 semi-structural; `RuleTier` also defines `INFERRED`). Rule groups: pipeline tag, model type,
+library name, safetensors, quantization, tags, family evidence, code language. A Tier-1 structural fact vetoes a
+contradicting inferred emission. Outcomes (`contract.CertificationOutcome`): `CERTIFIED`, `REJECTED` (hard veto),
+`DEMOTED` (tier collision lowered confidence), `AUTO_ADDED` (a rule required a label the emitter did not propose),
+`WARNING` (soft flag, emission survives).
+
+### The card reader is deterministic
+
+`read_card` fits the card to expected fields in a fixed order (blocks, front matter, objects, body claims, kind
+hook) and surfaces what it cannot settle as `Residual`s (`unmodelled_facet`, `unbound_atom`,
+`unresolved_section`, `conflict`) instead of guessing. No LLM is involved anywhere in the spine.
+
+## 4. The derive pass
+
+`derive.py:derive_evidence(conn, *, apply=True, explain=None) -> DeriveReport` computes graph-level evidence after
+the reconciler. CLI: `python -m model_atlas.derive [--dry-run] [--explain MODEL_ID]`.
+
+1. **Graph**: `graph.py:load_graph` builds a `ModelGraph` of model, publisher (`org:<author>`) and anchor
+   (`anchor:<label>`) nodes. Lineage and anchor rows are kept only where `is_trusted` holds. Models connect to each
+   other only through lineage edges (`fine_tuned_from`, `quantized_from`, `merged_from`) and through shared anchor
+   nodes, so edge count grows with `model_anchors` rows, not quadratically.
+2. **Significance**: one `significance.py:measure_significance(graph)` pass computes per model reach kappa
+   (`coverage`), lineage reach, activation (`spread_from_core` from `live_core_seed`), `pagerank` and lineage
+   articulation points (`articulation_points`). `band_of` turns these and the `GraphStats` percentile cuts into
+   a band.
+3. **QUALITY**: `quality.py:quality_items_from_significance` emits QUALITY reconciler items for models with a
+   basis. `quality_position_codes(band, dynamism_sign, has_basis)` gives depth (the significance band; a dead
+   branch is `low`) and sign (`dynamism.py:dynamism_of`, from metric velocity: trending +1, legacy -1, unresolved
+   as a POS|NEG residual until two snapshots exist). `quality_depth_layer` marks the depth `known` or
+   `interpolated`. The items are applied through `reconciler.reconcile_items`.
+4. **Surprise and significance**: `significance.py:surprise` is the sum of corpus idf (`db_queries.py:compute_anchor_idf`)
+   over a model's warranted (trusted) anchors; the reach kappa is stored as significance. Both are stored with
+   `db.set_metadata` under `SURPRISE_KEY` and `SIGNIFICANCE_KEY`.
+5. **Coherence**: `cross_bank_coherence.py:decompose` splits a model into per-bank `BankCell`s with a presence
+   state (`presence_state`); `coherence_readings` compares each bank to the model's known neighbourhood and assigns
+   a relation by `coherence_relation`: `agree`, `additive` (neighbourhood silent, a standout), `overruled`,
+   `unsettled`, or `none`. Stored through `db.record_coherence_reading`. Coherence is read after the QUALITY write,
+   because QUALITY is itself a bank.
+
+**Abstention.** The basis set is `quality.py:_reread_models`: models with at least one trusted position outside
+QUALITY. A model with no basis gets no QUALITY position; a model with no warranted anchors gets no surprise or
+significance; a model outside the basis gets no coherence reading. Nothing is written as a default. On a corpus
+not yet re-read the basis set is empty and the whole pass writes nothing.
+
+`apply=False` writes nothing and reports the counts an apply would; its coherence step reads the store without this
+run's QUALITY writes, so its relations can differ from an apply's. `explain=<id>` reports one model's band, sign,
+basis and QUALITY code and writes nothing.
+
+## 5. The query engine
+
+`query_navigate.py:navigate(conn, StructuredQuery) -> list[NavigationResult]`. `query_types.py:StructuredQuery` is
+what the calling LLM fills in: a direction in {-1, 0, +1} per bank, `require_anchors`, `prefer_anchors`,
+`avoid_anchors`, `similar_to`, depth bounds, `bank_weights`, `limit`.
+
+**Alias canonicalisation first.** `_canonical` runs every anchor mention through `aliases.py:canonicalize_labels`,
+so `gguf` finds `GGUF-available`. An unresolvable mention passes through unchanged. The alias table is seeded in
+`init_db` (`aliases.py:seed_anchor_aliases`).
+
+**Candidates by hard filters.** `_nav_candidates` intersects `require_anchors` with one set-intersection leg per
+depth-constrained bank (`_depth_constrained_ids`, `_depth_bounded_ids`). It returns nothing if a required anchor
+does not exist or a depth constraint admits nothing. Filtering and ranking are separate concerns.
+
+**Five multiplicative factors** (R28): `final_score = bank_alignment * anchor_relevance * seed_similarity *
+coherence * surprise_factor(surprise)`.
+
+| Factor | Function | Behaviour |
 |---|---|---|
-| **Q** | Significance, dynamism, QUALITY as a computed position | `graph`, `significance`, `dynamism`, `quality` |
-| **C** | Cross-bank coherence: decompose, relation, stored readings | `cross_bank_coherence`, `db.record_coherence_reading` |
-| **G** | The five-factor search and the kappa_sem refine loop | `query_navigate`, `query_types` |
-| **P** | The trusted ingest: `ingest_model` (build then apply), T-Enc2 retraction, the derive pass, the fleet re-read (JSONL emitted by remote workers, applied by the local reconciler, wired as a Hamilton DAG per R37/R38) | `ingest_model`, `record`, `reconciler`, `derive`, `reread/`, `cards/`, `sources/`, `extraction/{deterministic,patterns,primitives}` |
+| bank alignment | `_nav_bank_alignment_weighted` (`_bank_score_single`, `bank_score_case`) | Per queried bank: `aligned`, `want_zero`, `warranted_zero` (half credit), `absent` (penalised only on banks some candidate evidences, `NAVIGATE_MISSING_BANK_PENALTY`), `opposed` (`NAVIGATE_OPPOSITION_PENALTY` = 0.05). Per-bank weights act as exponents (`_apply_bank_weights`). |
+| anchor relevance | `_nav_anchor_relevance` | idf-weighted share of preferred anchors matched, times `NAVIGATE_AVOID_DECAY ** n_avoided`. 1.0 with no anchor constraints. |
+| seed similarity | `_nav_seed_similarity` | idf-weighted Jaccard against `similar_to`'s anchors. 1.0 without a seed. |
+| coherence | `coherence_factor` (`coherence_contribution`) | Query-relevant `additive` lifts 0.1 each, `overruled` or `unsettled` lowers 0.1 each, bounded to [0.5, 1.5]. 1.0 with no stored reading. |
+| surprise | `surprise_factor` | `1 + 0.5 * s / (s + 5)`, saturating below 1.5; 1.0 at surprise 0. |
 
-### Removed
+The two evidence factors (coherence, surprise) are neutral at 1.0 until the corpus is re-read and the derive pass
+has stored readings, so on the legacy corpus they are dormant. The anchor and position reads in `navigate` come
+from `db_queries.batch_get_*`, which are standing-blind; only the stored evidence factors depend on the trusted
+path (see discrepancies below).
 
-| Group | What went |
+**The refine loop.** `build_refinement_guidance(results, query, idf, corpus_total)` is a pure function of the
+returned window and the query. It reports what the query left unsaid: unspecified axes (`_axis_hints`,
+`_axis_options` from the observed window) and splitting anchors (`_anchor_hints`). `kappa_sem` ranks a binary
+question by information gain (binary entropy of the significance-weighted split, 0 for a universal or absent
+anchor); `kappa_sem_buckets` does the multi-way case for axis questions. `_phrase_question` chooses the question
+and `render_question` fills a template. `_mark_tie_clusters` names clusters of near-equal scores in the result.
+Surprise ranks models; kappa_sem chooses the question.
+
+`query.py` is now small: `compare` (anchor set operations and per-bank deltas, used by `hf_compare_models`) and
+`lineage`. `db_queries.py` holds the read helpers; `db_queries.SQL_VAR_CHUNK`-sized `chunked` batches keep every
+`IN (...)` under SQLite's bind-parameter cap.
+
+## 6. The MCP surface
+
+`server.py` is a FastMCP server (`uv run model-atlas`, entry `server.py:main`) with exactly **5 tools**
+(`grep -Rho "@mcp.tool()" src/model_atlas/server.py | wc -l` gives 5):
+
+| Tool | What it does |
 |---|---|
-| Phase pipeline (A to E) | `ingest.py`, `ingest_seed.py`, `ingest_vibes.py`, `ingest_phase_c*.py`, `ingest_phase_e*.py`, `phase_c*_worker.py`, `phase_d_*.py`, `ingest_cli.py` and the `model-atlas-ingest` console script |
-| LLM quality/vibe layer | `extraction/vibes.py`, `extraction/benchmarks.py`, `vibe_axes.py`, `gating.py`, the vibe product (`vibe_summary`, `vibe_e/p/a`) and `set_model_vibe` |
-| Legacy population path | `extract_and_store`, `extract_batch`, `infer_relationships` in `extraction/pipeline.py` (the module keeps only the trusted helpers `ingest_model` uses) |
-| Duplicate engines | `query.search` (the additive scorer), `similar_to`, the `search/` package, `spreading.py`, `spreading_activation.py`, `bank_coherence.py` |
-| Orphaned measures and second DB | `pagerank.py`, `db_ingest.py` and `INGEST_DB_PATH` (collapsed into the one DB) |
-| Certification bridge | `certifier/merge_bridge.py` (`certifier/` itself stays, for inline certification) |
-| Raw canonical writers | `db.insert_model`, `db.set_position`, `db.add_link`, `db.get_or_create_anchor` |
-| MCP tools | `hf_search_models`, `hf_build_index`, `hf_index_status`, `set_model_vibe`, `phase_e_status` |
+| `navigate_models` | Builds a `StructuredQuery`, calls `navigate`, returns ranked results plus `build_refinement_guidance` output (`_refine_payload`). Reports unknown anchor mentions (`_unknown_anchors`). |
+| `hf_get_model_detail` | Full profile from the network (positions, anchors, links, metadata) via `db.get_model`, falling back to the HF API (`_formatting.py:fetch_from_hf_api`). `_surfaced_metadata` filters retired keys (`smol_summary`, `qwen_summary`, `audit_score`, `vibe_*`, `quality_*`); held content is not filtered. |
+| `hf_compare_models` | `query.py:compare` over several models. |
+| `search_models` | Live-registry discovery through the source adapters (`huggingface`, `ollama`, or `all`). Distinct from `navigate_models`, which is atlas lookup over the stored network. |
+| `list_model_sources` | Registered adapters and availability (`sources/registry.py:list_sources`). |
 
-Status of the corpus:
+The server never writes the canonical network.
 
-- The live corpus is still largely legacy rows (NULL `reader_version`) until the fleet re-read runs.
-  Until then `derive` has little trusted input, QUALITY is mostly absent, and the coherence factor is
-  neutral (R27).
-- Some held content already in the corpus has no regenerating writer in the tree (`web_*`, `gemini_*`,
-  `benchmark:*`) and is preserved as Mode-2 content (R32 decision 2).
-- Lookup never touches HuggingFace live (R44): the atlas is a frozen record built by the fleet pull and
-  kept current by an incremental re-pull. Live HF stays available as a thin wrapper (`search_models`,
-  `hf_get_model_detail`) that feeds targeted ingestion, not as a ranking engine.
+## 7. The fleet re-read
 
-## 5. Entry points
+`reread/` runs a corpus re-read as a Hamilton DAG.
 
-| Entry | Target |
+- `reread/driver.py:reread_one(model_id, *, source)`: the remote unit. Fetch, `build_model_record`, `to_jsonl`.
+  Writes nothing and takes no connection.
+- `reread/driver.py:run_reread(conn, *, source, dispatcher, shard_size)`: the local side. Builds a
+  `hamilton.driver.Builder().with_modules(nodes)` driver and executes `run_report`.
+- `reread/nodes.py`: the five nodes, wired by parameter name:
+  `corpus_model_ids(conn)` (every model with `source='huggingface'`) -> `emitted_records(corpus_model_ids, dispatcher)`
+  -> `apply_report(emitted_records, conn)` (dedups lines by the same SHA-256 hash, routes `fleet.schedule.record/1`
+  cost lines aside, applies each record with `apply_record`) -> `derive_report(apply_report, conn)`
+  (`derive.derive_evidence`, once, after every line is applied) -> `run_report`.
+- `reread/__init__.py`: the plain-data reports `ApplyReport` and `RereadReport`.
+
+Records are emitted on remote nodes and reconciled locally. The DAG and the remote unit are built and tested;
+the production pull/refresh dispatcher that supplies `dispatcher` is future work.
+
+## 8. Module map
+
+Top-level modules (`src/model_atlas/`):
+
+| Module | Responsibility |
 |---|---|
-| `model-atlas` | `model_atlas.server:main` (the MCP server) |
-| `python -m model_atlas.derive` | the derive pass |
-| `python -m model_atlas.health_audit` | the weekly health audit (read-only) |
-| `python -m model_atlas.evaluation` | the corpus-quality eval |
-| `python -m model_atlas.wiki` | the wiki materializer |
+| `__init__.py` | Package marker. |
+| `config.py` | Paths, cache TTL, navigate constants. |
+| `contract.py` | Typed emission contract: `Bank`, `EvidenceType`, `Provenance`, `AnchorEmission`, certification types. Pure. |
+| `cell.py` | Four-state mask for one bank cell. Pure. |
+| `standing.py` | `Status`, `Resolution`, `Standing`, `weakest`, `accepts`. Pure. |
+| `db.py` | Schema, connection, `init_db`, and the non-canonical writers (`link_anchor`, `set_metadata`, `record_metric_snapshot`, `record_coherence_reading`, audit tables). |
+| `db_bootstrap.py` | `BOOTSTRAP_ANCHORS`, the seeded vocabulary. |
+| `db_queries.py` | Read-only helpers, batch fetches, `compute_anchor_idf`, `is_trusted`. |
+| `admin.py` | `patch_field`, `insert_canonical`, `ensure_anchor`, audit-log rotation and reading. |
+| `reconciler.py` | JSONL and in-process reconciliation, line-hash idempotency, retraction. |
+| `aliases.py` | Alias resolution for anchors and models. |
+| `record.py` | `ModelRecord` and its JSONL form. |
+| `ingest_model.py` | `ingest_model`, `build_model_record`, `apply_record`, `IngestReport`. |
+| `graph.py` | `ModelGraph`, `build_graph` (pure), `load_graph` (trust-gated shell). |
+| `significance.py` | Reachability, pagerank, articulation points, significance band, surprise. |
+| `dynamism.py` | QUALITY sign from metric velocity. |
+| `quality.py` | QUALITY position codes and reconciler items. |
+| `cross_bank_coherence.py` | Per-model bank decomposition and coherence readings. |
+| `derive.py` | The derive pass and its CLI. |
+| `query_types.py` | `StructuredQuery`, `NavigationResult`, `RefinementGuidance` and related types. |
+| `query_navigate.py` | `navigate`, factors, refinement loop. |
+| `query.py` | `compare`, `lineage`. |
+| `server.py` | The 5 MCP tools. |
+| `_formatting.py` | HF API fallback for model detail. |
+| `health_audit.py` | Read-only coherence audit and its CLI. |
 
-## 6. Thesis-form rebuild — the target (R40)
+Subpackages:
 
-*Status: Waves 1 to 4 are committed; sections 2 to 5 above describe the built result. This section records the target the rebuild was cut to, in its original tense.*
+| Package | Responsibility |
+|---|---|
+| `sources/` | Fetch adapters (`base`, `huggingface`, `ollama`, `registry`) and `ModelContext`. Never writes. |
+| `extraction/` | Deterministic and pattern extractors, shared `primitives`, ingest helpers in `pipeline`. |
+| `cards/` | Deterministic model-card reader and `encode` into canonical items. |
+| `kinds/` | Symbolic kind recognition: presumptions and censors per architecture class. |
+| `certifier/` | Rule-based anchor certification (`certifier.py`, `rules.py`). |
+| `reread/` | Hamilton DAG for the fleet corpus re-read. |
+| `evaluation/` | Corpus-quality harness: canonical questions (`cases.py`), predicates (`facts.py`), scoring (`harness.py`), CLI (`__main__.py`). Read-only; runs `navigate` as the MCP tool does. |
+| `wiki/` | Deterministic doc materializer with provenance (`config`, `extractor`, `renderer`, `manifest`, `drift`); `python -m model_atlas.wiki`. |
 
-A full census (local, `docs/internal/audit/01–03`) graded every module correct-per-thesis, not by
-green tests (R39). The verdict: the mess is in the *live* spine, not only the retired phase pipeline.
-This project is a thesis first; the rebuild brings every piece to its proper form. The legacy dies
-entirely; where patching the old shape cannot reach proper, the piece is killed and rewritten. The
-build is one OpenSpec change, cut into disjoint-file tasks for parallel cheap-agent waves (one worktree
-per task, merged as its gate passes), the lead holding the thesis.
+## 9. Import contracts
 
-**One population path.** `hf_build_index`'s HF branch rewires onto `ingest_model`; the legacy
-`extract_and_store`/`extract_batch`/`infer_relationships` die. Lineage comes from the card reader, the
-single source (name-prefix link guessing is dropped as inferred-not-knowable).
+Three `import-linter` contracts in `pyproject.toml` (`[tool.importlinter]`, root package `model_atlas`):
 
-**De-shard to one of each** (the live duplicates the census found): search → `navigate` (retire
-`query.search`, rewire `hf_search_models`); spread → the in-memory trust-fenced spine spread, porting
-sparse-wiki §3.2's per-bank activation vector from the dead `spreading_activation` (both SQL walkers
-die); coherence → `cross_bank_coherence` (retire `bank_coherence`; `coherence.py` is the unrelated
-health audit); trust → `is_trusted`; one param-parser; one benchmark route (`cards/encode`); one card
-fetch; one bank-list constant. Split the modules doing two jobs.
+1. **Independence**: `extraction.deterministic`, `extraction.patterns` and `cards` import none of one another. The
+   three extractors are sibling readers of the same context; they share only `extraction.primitives`.
+2. **Reconciler never depends on its callers**: `model_atlas.reconciler` may not import `sources`, `extraction` or
+   `cards`. The reconciler is the one write owner; this is why it restates the card rule families
+   (`reconciler.py:CARD_RULE_FAMILIES`) instead of importing them.
+3. **The fetch layer never writes**: `model_atlas.sources` may not import `reconciler`, `db` or `db_queries`.
 
-**Wire the full thesis** (built-but-unconnected today — the 15-node Hamilton target ingest DAG):
-`stored_surprise` + `kappa_sem_weights` (surprise ranks / gain chooses, made real); the metric-snapshot
-writer (velocity activates once ≥2 snapshots exist over time); kind recognition (R8) into `read_card`;
-alias seeds; and the dropped card residuals + `ModelContext.base_model` carried into `ModelRecord`.
+Beyond these three, the layering is by convention and documented in module docstrings: the type layer
+(`contract.py`, `cell.py`, `standing.py`) imports nothing that writes, `build_model_record` and `read_card` take no
+connection, and the pure decisions in `significance.py`, `quality.py` and `query_navigate.py` are separated from
+their thin database shells.
 
-**Remove the dropped concepts from live code.** The vibe product (`vibe_summary`, `vibe_e/p/a` reads in
-`query`/`_formatting`/`navigate`) goes — a model's character is its signed banks + anchors, not an LLM
-sentiment read (R32).
+## 10. Gate
 
-**Delete-set** (verify each DEAD verdict with Serena first; migrate ~20 test fixtures + `conftest.py`
-off the unaudited raw writers before removing them): the phase cluster, the LLM vibe/quality layer,
-`pagerank`/`gating`/`vibe_axes`/`db_ingest`/`ground_truth`/`merge_bridge`, `cache`/`hierarchy`, and the
-obsolete-green tests that pin the superseded design.
+Run from the repo root; the project keeps two virtualenvs (`.venv` and `.venv313`), and the checks are run in both.
+
+- `ruff check src/ tests/`
+- `mypy` with **no path argument** (the config's `files` is the source of truth; a path drags in `scripts/`).
+- `pytest tests/ -q`
+- `lint-imports` (3 contracts kept).
+- `python -m model_atlas.evaluation`: the corpus-quality score (`--json`, `--save-baseline`, `--baseline` to diff).
+- `python -m model_atlas.health_audit`: read-only health report (bank orthogonality, NULL coverage, anchor
+  orphans and oversaturation, uncited canonical writes); never modifies the database. See `docs/coherence.md`.
+
+CI (`.github/workflows/ci.yml`) runs ruff, mypy and pytest with coverage via `uv`.
+
+## Discrepancies and caveats found while writing this
+
+- The seeded vocabulary is 141 labels (`len(BOOTSTRAP_ANCHORS)`); the "about 192" figure is not what the code
+  seeds. A shipped corpus can carry more through `ensure_anchor`.
+- `navigate` is not trust-gated on its candidate reads (`batch_get_positions`, `batch_get_anchor_sets` are
+  standing-blind, as the `is_trusted` docstring says). Only graph, derive and coherence read through the fence.
+- `query.py` still exists, reduced to `compare` and `lineage`; the search path lives in `query_navigate.py`.
+- `query_types.py:StructuredQuery` still declares `vibe_e`, `vibe_p`, `vibe_a`; nothing in `navigate` or
+  `server.py` reads them (the vibe product is retired, R32).
+- Stale comments remain: `cross_bank_coherence.py` and `db.py` refer to a removed `bank_coherence.py` and to
+  `docs/architecture-upgrade.md` (now archived).
+- All 43 certifier rules are Tier 1 or Tier 2; `RuleTier.INFERRED` exists but no rule uses it.

@@ -1,23 +1,26 @@
 # ModelAtlas
 
-**Google for open-source AI models. Search by what you *mean*, not by keywords.**
+**Search open-source AI models by what you *mean*, not by keywords.**
 
 [![CI](https://github.com/rohanvinaik/ModelAtlas/actions/workflows/ci.yml/badge.svg)](https://github.com/rohanvinaik/ModelAtlas/actions/workflows/ci.yml)
 [![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=rohanvinaik_ModelAtlas&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=rohanvinaik_ModelAtlas)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=rohanvinaik_ModelAtlas&metric=coverage)](https://sonarcloud.io/summary/new_code?id=rohanvinaik_ModelAtlas)
-[![Tests](https://raw.githubusercontent.com/rohanvinaik/ModelAtlas/badges/.github/badges/test-count.svg)](https://github.com/rohanvinaik/ModelAtlas/actions/workflows/spec-badges.yml)
-[![Mutation Kill Rate](https://raw.githubusercontent.com/rohanvinaik/ModelAtlas/badges/.github/badges/mutation-kill-rate.svg)](https://github.com/rohanvinaik/ModelAtlas/actions/workflows/spec-badges.yml)
 
-`~51K models · 192 semantic anchors · 5 MCP tools · certifier-enforced · <100ms queries · no embeddings · no GPU`
+`8 signed banks · 141 seeded anchors · 5 MCP tools · certifier-enforced · <100 ms queries · no embeddings · no GPU`
 
-You want a small code model with tool-calling. HuggingFace gives you the biggest, most popular code models:
+> **What this is.** ModelAtlas is not a keyword index over model names. It is a navigable semantic network in
+> which a model's identity is its **position** in a signed space of capabilities — and search is the act of
+> working out what it would *mean* for a model to fit your query, then resolving the distinctions your query
+> leaves open from facts the system can actually stand behind. The full idea is in **[`docs/thesis.md`](docs/thesis.md)**
+> ("What a Model Is"); the code map is in **[`docs/architecture.md`](docs/architecture.md)**.
 
-```
-Qwen2.5-Coder-32B-Instruct          32B   2,081 likes
-Qwen3-Coder-480B-A35B-Instruct     480B   1,353 likes
-```
+---
 
-480B parameters is not small. HuggingFace sorts by popularity, and it cannot express "small" as a *direction*. ModelAtlas can:
+## The problem keywords can't solve
+
+You want a small code model with tool-calling. HuggingFace gives you the biggest, most popular code models,
+because it sorts by likes and cannot express "small" as a *direction* — only match it as a substring, where a
+480B model's filename matches as readily as a 1B one's. ModelAtlas can:
 
 ```python
 navigate_models(efficiency=-1, capability=+1, quality=+1,
@@ -25,152 +28,35 @@ navigate_models(efficiency=-1, capability=+1, quality=+1,
                 prefer_anchors=["tool-calling", "high-downloads"])
 ```
 
-```
-jgebbeken/gemma-4-coder-gguf              3B  | 3B-class, C++-code, GGUF-available    1.829
-Qwen/Qwen2.5-1.5B-Instruct              1.5B  | 3B-class, Qwen-family, base-model     1.813
-deadbydawn101/gemma-4-E4B-Agentic-...     3B  | 3B-class, Apple-Silicon, Gemma-family 1.808
-```
-
-Every result is small, code-focused, and popular. One tool call, ~500 tokens, under 100 ms. `efficiency=-1` is not a word to match. It is a direction in a coordinate system.
-
----
+`efficiency=-1` is not a word to match. It is a direction in a coordinate system. That single move — meaning
+as *position*, not *string* — is what everything below is built on.
 
 ## Four queries, both systems
 
-HuggingFace is free and works. So the only case worth making is output you can compare, and every block below is a real HF API call and a real `navigate_models` call on the same intent. Nothing is illustrative.
+> <!-- FILL AFTER RE-PULL --> **Examples pending the re-read.** The side-by-side comparisons (a real HF API
+> call beside a real `navigate_models` call on the same intent, for the *floor*, *direction*, *intent*, and
+> *choice* cases) are regenerated from the freshly re-read corpus once the full pull completes. Until then the
+> evidence factors (`surprise`, `coherence`) are dormant by design — see *The knowable fence* below — so the
+> showcase would be filtered but not meaningfully ordered. The query shapes are stable; only the result tables
+> get filled in.
 
-### The floor: ask for a task, get models that do the task
-
-*"A model that captions images."*
-
-```
-HF  pipeline_tag=image-to-text&sort=likes    MA  require=[image-understanding]
-────────────────────────────────────────     ────────────────────────────────────────
-1477  Salesforce/blip-image-captioning-large  2.037  Qwen/Qwen3.6-27B
- 931  nlpconnect/vit-gpt2-image-captioning    1.957  openai/clip-vit-base-patch32
- 865  Salesforce/blip-image-captioning-base   1.975  Qwen/Qwen2.5-VL-7B-Instruct
- 500  microsoft/trocr-base-handwritten        1.972  google/vit-base-patch16-224-in21k
- 477  numind/NuMarkdown-8B-Thinking           1.986  Qwen/Qwen3.6-35B-A3B
-```
-
-Both sides return real image models. That is the floor, and it is the least interesting thing here — but without it, nothing else counts.
-
-Now read *which* models. HF's top three are BLIP and ViT-GPT2, 2021–2022 vintage. They lead because likes accumulate and never decay, so the ranking measures how long a model has been popular, not whether you should use it. ModelAtlas returns current VLMs. Qwen2.5-VL captions better than BLIP and has for a while. Nobody is going to un-like BLIP.
-
-### Direction: "small" is a coordinate, not a substring
-
-*"A small code model."*
-
-```
-HF  search="small code model"&sort=likes
-────────────────────────────────────────────────────────────────
-   0  G-WOO/model_150mil-CodeBERTa-small-v1
-   0  penguinman73/codeparrot-model-small
-   0  Shawn156/models-small-codeparrot
-   0  codecfakev2/model_LA_WCE_4_14_1e-06_wavtokenizer_small_320_24k
-   0  BernardJoshua/codet5-small-text-to-sql-prompt-final_model
-```
-
-Zero likes, every one. Strangers' abandoned checkpoints — and a wavtokenizer, an *audio* model, because "small" appeared in the filename.
-
-```
-MA  efficiency=-1, require=[code-generation], prefer=[tool-calling, high-downloads]
-────────────────────────────────────────────────────────────────
-1.853  google/gemma-2-2b-it
-1.823  DavidAU/gemma-4-E4B-it-The-DECKARD-Expresso-Universe
-1.830  Abiray/gemma-4-E4B-it-heretic-GGUF
-1.839  bartowski/gemma-2-2b-it-GGUF
-1.825  google/gemma-2-2b-jpn-it
-```
-
-`efficiency=-1` is a direction in a coordinate system. It does not know what the word "small" looks like, and it does not need to.
-
-### Intent: you asked for code
-
-*"A code model I can run locally, in GGUF."* Skip keywords and use HF's own structured filters — the strongest form of the query it supports:
-
-```
-HF  filter=gguf&pipeline_tag=text-generation&sort=likes
-────────────────────────────────────────────────────────────────
-3375  google/gemma-7b        ← not a code model
-2713  yuxinlu1/gemma-4-12B-coder-fable5-composer2.5-v1-GGUF
-1250  google/gemma-7b-it     ← not a code model
-1208  google/gemma-2b        ← not a code model
- 933  google/gemma-2b-it     ← not a code model
-```
-
-The filter was honoured. The question was ignored. Four of the top five are general-purpose Gemma, because `sort=likes` cannot know you meant *code*. It only knows what is popular among things that survived the filter.
-
-### Choice: ten results, ten models
-
-Same intent, by keyword:
-
-```
-HF  search="code gguf"&sort=likes
-────────────────────────────────────────────────────────────────
-2713  yuxinlu1/gemma-4-12B-coder-...-GGUF
- 804  unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF
- 767  unsloth/Qwen3-Coder-Next-GGUF
- 595  DavidAU/Qwen3.6-40B-...-NEO-CODE-Di-IMatrix-MAX-GGUF
- 398  DavidAU/Qwen3.6-27B-...-NEO-CODE-Di-IMatrix-MAX-GGUF
- 396  DavidAU/GLM-4.7-Flash-...-NEO-CODE-Imatrix-MAX-GGUF
- 329  Jackrong/Qwopus3.6-27B-Coder-MTP-GGUF
- 325  Qwen/Qwen2.5-Coder-7B-Instruct-GGUF
- 309  Jackrong/Qwopus3.5-9B-Coder-GGUF
- 266  Qwen/Qwen3-Coder-Next-GGUF
-```
-
-Ten results, five publishers. DavidAU ×3, unsloth ×2, Jackrong ×2, Qwen ×2 — one person's merge recipe, three times.
-
-> _Illustrative of the target behaviour once the corpus is re-read: the specialists surface via the `surprise` factor — rare, high-information models lift (T-G1). On today's legacy corpus the evidence factors are dormant (trust fence, T-A3), so this query is filtered but not ordered._
-
-```
-MA  require=[code-generation, GGUF-available], quality=+1
-────────────────────────────────────────────────────────────────
-1.339  huihui-ai/Huihui-gpt-oss-20b-BF16-abliterated
-1.261  sweepai/sweep-next-edit-1.5B              ← predicts your next edit
-1.317  defog/sqlcoder-7b-2                       ← writes SQL
-1.287  bartowski/Codestral-22B-v0.1-GGUF
-1.310  yuxinlu1/gemma-4-12B-coder-...-GGUF
-1.290  stabilityai/stable-code-3b
-1.261  TheBloke/phi-2-GGUF
-1.258  prism-ml/Bonsai-4B-gguf
-1.259  mradermacher/gemma-4-19b-a4b-it-REAP-i1-GGUF
-1.289  FINAL-Bench/Darwin-28B-Coder-GGUF
-```
-
-Ten results, ten publishers, 1.5B to 28B. Two are specialists no keyword reaches: one writes SQL, one predicts your next edit. The scores are not in descending order, and that is the `surprise` factor surfacing the unlike specialists once the corpus is re-read; until then the window is filtered but not ordered.
-
-### Honesty: it says when it can't rank
-
-```
-MA  require=[code-generation, GGUF-available], prefer=[tool-calling, high-downloads]
-────────────────────────────────────────────────────────────────
-1.938  ─      huihui-ai/Huihui-gpt-oss-20b-BF16-abliterated
-1.824  tie#0  ubergarm/Kimi-K2.6-GGUF                       axis=EFFICIENCY
-1.830  tie#0  TheBloke/Mistral-7B-Instruct-v0.2-GGUF        axis=EFFICIENCY
-1.827  tie#0  bartowski/gemma-2-2b-it-GGUF                  axis=EFFICIENCY
-1.805  tie#0  DavidAU/Qwen3.6-40B-...-NEO-CODE-MAX-GGUF     axis=EFFICIENCY
-```
-
-One clear winner, then a band the engine declines to order. Your constraints do not separate them, so it will not pretend they do. Every ranked list you have ever used presented its arbitrary tail as a ranking. This one names the tie and names the way out:
-
-> *"These range from -2 to +3 on EFFICIENCY, which is rather a wide field. Would you prefer smaller, or larger?"*
-> `{"answer": "smaller", "apply": {"efficiency": -1}}`
-
-Answer one word, merge the patch, the band resolves. [How the refinement loop works →](#refining-a-query)
-
-Both systems clear the floor. Past it, every dimension that matters — recency, direction, intent, choice, and knowing what it does not know — needs coordinates, and a keyword index has none.
-
----
+<!--
+  Placeholder structure to fill post-re-pull, four cases, each HF-vs-MA on one intent:
+    1. The floor      — "a model that captions images"        (both return real image models)
+    2. Direction      — "a small code model"                  (MA: efficiency=-1 is a coordinate)
+    3. Intent         — "a code model I can run locally, GGUF"(HF honours the filter, ignores the question)
+    4. Choice         — same intent, by keyword               (HF: ten results, few publishers; MA: ten publishers)
+  Plus the honesty case: navigate names the tie-band it declines to order and asks the refining question.
+-->
 
 ## What the LLM gets
 
-ModelAtlas is an MCP tool. An LLM calls it mid-conversation, and one call returns a full profile:
+ModelAtlas is an MCP tool. An LLM calls it mid-conversation, and one call returns a full, structured profile —
+positions, anchors, and a score breakdown that explains *why this model and not another*:
 
 ```json
 {
-  "model_id": "jgebbeken/gemma-4-coder-gguf",
+  "model_id": "<example pending re-pull>",
   "score": 1.0,
   "score_breakdown": {
     "bank_alignment": 1.0, "anchor_relevance": 1.0, "seed_similarity": 1.0,
@@ -180,12 +66,13 @@ ModelAtlas is an MCP tool. An LLM calls it mid-conversation, and one call return
     "CAPABILITY": "+1", "COMPATIBILITY": "+2", "DOMAIN": "+2",
     "EFFICIENCY": "-1", "LINEAGE": "+3", "QUALITY": "+1"
   },
-  "anchors": ["3B-class", "C++-code", "GGUF-available", "Gemma-family",
-              "base-model", "chat-template-available"]
+  "anchors": ["3B-class", "C++-code", "GGUF-available", "base-model", "chat-template-available"]
 }
 ```
 
-From this the LLM immediately knows the model is small, code-focused, GGUF-packaged for local inference, and Gemma-derived. The anchors are a vibe. The positions are a profile. The score explains *why this model and not another*. Without ModelAtlas, the LLM guesses from stale training data. With it, the LLM has live, structured awareness of ~51K models for ~500 tokens — less than the cost of a follow-up question.
+The anchors are a vibe; the positions are a profile; the score breakdown is the reason. Without ModelAtlas an
+LLM guesses from stale training data. With it, the LLM has live, structured awareness of the model landscape
+for a few hundred tokens — less than the cost of a follow-up question.
 
 | Approach | Latency | Tokens | Quality |
 |----------|---------|--------|---------|
@@ -193,14 +80,15 @@ From this the LLM immediately knows the model is small, code-focused, GGUF-packa
 | HuggingFace API + parse | 2–5 s | ~2,000 | Tag filter + popularity sort |
 | **ModelAtlas** | **<100 ms** | **~500** | **Scored, ranked, auditable, certifier-verified** |
 
-### Refining a query
+### Refining a query — the engine asks what you mean
 
-Because the coordinate system is explicit, the engine can tell you which coordinates you did *not* specify. Every response carries a `refine` block naming the highest-value unspecified dimension and the delta that answers it:
+Because the coordinate system is explicit, the engine can see which coordinates you did *not* specify, and
+ask the one question whose answer most narrows the field. Every response carries a `refine` block:
 
 ```json
 "refine": {
-  "question": "These range from +0 to +3 on DOMAIN, which is rather a wide
-                field. Would you prefer general knowledge, or domain-specialized?",
+  "question": "These range from +0 to +3 on DOMAIN, which is rather a wide field.
+               Would you prefer general knowledge, or domain-specialized?",
   "options": [{"answer": "general knowledge", "apply": {"domain": 0}},
               {"answer": "domain-specialized", "apply": {"domain": 1}}],
   "scope_unfiltered": false,
@@ -209,13 +97,18 @@ Because the coordinate system is explicit, the engine can tell you which coordin
 }
 ```
 
-The caller merges `apply` into the arguments it already sent — scalars replace, lists append — and re-calls. No query rebuild. `unspecified_axes` ranks the unspecified banks with κ_sem > 0 by κ_sem, the information gain of asking about each, and drops κ_sem-0 banks, so it never asks a question that would not narrow anything. Options come from the observed range, never a fixed ±1: a window at `+0..+3` offers `{"domain": 0}` vs `{"domain": 1}`, because offering `-1` would return an empty set. `ranking_degraded: true` means no `prefer_anchors` were passed, so `anchor_relevance` goes constant, and `surprise`/`coherence` are neutral until the corpus is re-read — the window is filtered correctly but not meaningfully ordered, and it says so. `scope_unfiltered: true` is the same honesty one stage earlier: `require_anchors` is the only parameter that narrows the candidate set, so without it all 50,906 models are scored and `limit` just lops off the tail — the top slice of an unfiltered corpus, not the best of a considered field. One required anchor typically cuts the field by three orders of magnitude (`require=["Java-code"]` → 27 candidates), so it is asked first: no ordering signal repairs a field that was never narrowed. A keyword engine can offer none of this, because it has no coordinates to be missing.
-
----
+The caller merges `apply` into the query it already sent and re-calls — no rebuild. The question is chosen by
+**κ_sem**, the information gain of asking it (the binary entropy of the split, maximal at 50/50, zero for a
+feature every result shares). Options come from the *observed* window, never a fixed ±1, so it never offers a
+direction that would return nothing. `scope_unfiltered` and `ranking_degraded` are the same honesty one stage
+earlier: it tells you when the field was never narrowed, or when it has no basis to order what it found. A
+keyword engine can offer none of this, because it has no coordinates to be missing. This is the "ask" system
+— the epistemology made conversational; see [`docs/thesis.md`](docs/thesis.md) §8.
 
 ## How it works
 
-Eight signed dimensions. Each has a zero state — the thing most queries assume by default.
+**Eight signed dimensions.** Each has a zero state — the thing most queries assume by default — and signed
+travel away from it:
 
 ```
 ARCHITECTURE    zero = transformer decoder       →  +novel (Mamba, MoE)
@@ -223,42 +116,37 @@ CAPABILITY      zero = general language model     →  +rich (code, tools, reaso
 EFFICIENCY      zero = ~7B parameters             →  +larger  / -smaller
 COMPATIBILITY   zero = PyTorch + transformers     →  +specific (GGUF, MLX)
 LINEAGE         zero = base/foundational model    →  +derived (fine-tune, quant)
-DOMAIN          zero = general knowledge           →  +specialized (code, medical)
-QUALITY         zero = established mainstream      →  +trending  / -legacy
+DOMAIN          zero = general knowledge          →  +specialized (code, medical)
+QUALITY         zero = established mainstream     →  +trending  / -legacy
 TRAINING        zero = standard supervised (SFT)  →  +complex (RLHF, DPO) / -simpler
 ```
 
-On top of coordinates, models share **anchors** — 192 semantic labels like `tool-calling`, `GGUF-available`, `Llama-family`. Similarity is emergent from shared labels, weighted by rarity (IDF). Nothing is an opaque embedding, and every score traces back to specific anchors.
+On top of coordinates, models share **anchors** — a closed vocabulary (seeded at 141 labels, extended only by
+deterministically-materialized family variants like `Qwen-family`, never free text) of labels like
+`tool-calling`, `GGUF-available`, `Llama-family`. Similarity is emergent from shared labels weighted by rarity
+(IDF). Nothing is an opaque embedding; every score traces to specific anchors.
 
-Scoring is multiplicative: `bank_alignment × anchor_relevance × seed_similarity × coherence ×
-surprise`. A model that nails efficiency but misses capability gets zero, not fifty percent.
-Wrong-direction models score a flat 0.05. Avoided anchors stack exponentially. Required anchors
-are hard filters. `coherence` is the bounded cross-bank coherence reading and `surprise` the bounded
-−log P self-information over warranted anchors — both evidence factors, neutral (1.0) until a
-trusted reader re-reads the corpus (T-A3), so the search is "built last on real standing."
-[Full scoring math →](docs/DESIGN.md)
+**Scoring is multiplicative:** `bank_alignment × anchor_relevance × seed_similarity × coherence × surprise`.
+A model that nails efficiency but misses capability scores ~0, not 50%. Wrong-direction models collapse to
+0.05. Required anchors are hard filters. `coherence` is the bounded cross-bank coherence reading; `surprise`
+is the bounded −log P self-information over a model's *warranted* anchors — rare, high-information models lift.
+[Full scoring math → `docs/DESIGN.md`](docs/DESIGN.md)
 
-## The audit pipeline: certifier-enforced anchor emissions
+**The knowable fence.** A fact counts as *evidence* only if it is knowable — observed in a structural field or
+stated in the card — never merely inferred (`db_queries.is_trusted`: stamped **and** status `known`). Inferred
+labels still help you *find* a model (the match factors aren't gated); they cannot testify to what it *is*
+(the evidence factors — surprise, coherence, QUALITY — are). Where the record is silent, the engine abstains
+rather than invent: no warranted anchors → surprise 0, not a low score; no basis → no QUALITY, not a default.
+A consequence: the evidence factors are correct but **dormant** until a trusted reader re-reads the corpus —
+built last, on real standing.
 
-One discipline holds the whole corpus together: **every anchor on a model must trace to a structural HuggingFace fact.** Not "the LLM inferred it from the name." Not "the web scrape saw the word nearby." A rule fires on a specific HF field — `pipeline_tag`, `model_type`, `library_name`, quantization level, the safetensors index, `config.json` — and either requires an anchor or forbids one. The certifier lives at `src/model_atlas/certifier/` and enforces at every write path: the trusted ingest (`ingest_model`) and the retroactive recert tool.
+## The audit pipeline — certifier-enforced, no model in the loop
 
-```
-    HF raw_json                    Deterministic anchors (config.json → decoder-only, GQA)
-        │                               │
-        ▼                               ▼
-    HFFacts ──────────────────► AnchorEmission[]  (typed, immutable, with Provenance)
-                                        │
-                                        ▼
-                                   certify()      ── 43 declarative Rule objects
-                                        │
-                     ┌──────────────────┼──────────────────┐
-                     ▼                  ▼                  ▼
-                 CERTIFIED           REJECTED           AUTO_ADDED
-              (write as-is)      (Tier-1 veto)    (rule required it,
-                                                    extractor missed it)
-```
-
-Rules are declarative data, not code:
+One discipline holds the corpus together: **every anchor on a model must trace to a structural HuggingFace
+fact.** A declarative rule fires on a specific field — `pipeline_tag`, `model_type`, `library_name`,
+quantization, the safetensors index, `config.json` — and either requires or forbids an anchor. The certifier
+(`src/model_atlas/certifier/`) enforces 43 such rules, tiered by evidence trust: a **Tier-1** structural
+fact vetoes a contradicting **Tier-3** inference outright. Rules are data, not code:
 
 ```python
 Rule(
@@ -267,24 +155,21 @@ Rule(
     trigger=lambda f: f.pipeline_tag == "image-text-to-text",
     requires=("multimodal", "image-understanding"),
     forbids=("image-generation",),
-    reason_template="pipeline_tag=image-text-to-text implies image UNDERSTANDING, not generation",
 )
 ```
 
-43 rules across 8 categories cover the common structural implications, and their tier is their evidence trust. **Tier 1 (STRUCTURAL)** triggers on an HF-published field; a contradiction from a Tier-3 emission (LLM inference, web scrape) is REJECTED, non-negotiable. **Tier 2 (SEMI-STRUCTURAL)** is tag conventions and family names in the repo; a contradiction is DEMOTED. **Tier 3 (INFERRED)** is advisory; a contradiction emits a WARNING and the emission survives. Every model carries a `certification_score`, and 99.95% score ≥ 0.99 — no contradictions surfaced. The rest are surfaced in `navigate_models`, which folds in the cross-bank `coherence` factor: coherent evidence ranks above internally-contradictory evidence when all other constraints match.
+The certifier, the deterministic extractors and the card reader are all symbolic — nothing can emit an
+off-vocabulary or wrong-bank label.
 
-No model sits in the loop: the certifier, the deterministic extractors and the card reader are all symbolic, so nothing can emit an off-vocabulary or wrong-bank label.
+## One trusted ingest
 
-## Extraction — one trusted ingest, all certifier-enforced
-
-`ingest_model` is the one way a model enters the network: fetch it once, build a record, apply it.
-
-- **Tier 1 — deterministic.** Positions and anchors from HuggingFace API fields, `config.json`, and safetensors metadata. Every anchor routes through the certifier before writing, so a pattern-inferred anchor that contradicts a Tier-1 fact (Falcon-family on a non-Falcon repo) is REJECTED at write time.
-- **Tier 2 — patterns.** Tags, names and file lists.
-- **The card reader.** Reads the model card deterministically, with no model in the loop, into statements with a standing; lineage comes from the card alone.
-- **Derive.** After the reconciler, a derive pass computes QUALITY, cross-bank coherence, and each model's stored surprise and significance. A fact counts as evidence only if it is knowable (observed or stated), never merely inferred.
-
-A record is built with no database connection, so the fleet builds records on remote nodes and emits JSONL; only the local reconciler writes. A retroactive recertifier (`scripts/recertify_corpus.py`) walks the whole DB and applies drops for contradictions and adds for missing implied anchors, idempotent and dry-run by default. [`docs/pipeline.md`](docs/pipeline.md) has the full reference.
+`ingest_model` is the one way a model enters the network: fetch it once (`sources/` adapters → a
+`ModelContext`), **build** a connection-free `ModelRecord` (deterministic + pattern extraction → the certifier;
+the card reader, deterministic, with no model in the loop; kind recognition from the architecture class), then
+**apply** it through the audit-logged writers. Because a record carries no database connection, the fleet
+builds records on remote nodes and emits JSONL; only the local reconciler writes. After the writes, a
+**derive** pass computes QUALITY, cross-bank coherence, and each model's stored surprise and significance —
+reading only the knowable. [`docs/architecture.md`](docs/architecture.md) is the full map; [`docs/pipeline.md`](docs/pipeline.md) the ingest reference.
 
 ## Quick start
 
@@ -292,13 +177,12 @@ A record is built with no database connection, so the fleet builds records on re
 # 1. Clone and install
 git clone https://github.com/rohanvinaik/ModelAtlas.git && cd ModelAtlas && uv sync
 
-# 2. Download the pre-built network (~51K models, certifier applied)
-#    Pinned to a release that carries the asset. `--fail` so an HTTP error is an
-#    error, not an error page silently saved as your database.
+# 2. Download the pre-built network
 mkdir -p ~/.cache/model-atlas
 curl -L --fail -o ~/.cache/model-atlas/network.db \
-  https://github.com/rohanvinaik/ModelAtlas/releases/download/v0.4.3/network.db
+  https://github.com/rohanvinaik/ModelAtlas/releases/download/<release>/network.db
 ```
+<!-- FILL AFTER RE-PULL: pin the release tag that carries the freshly re-read network.db asset. -->
 
 ```json
 {
@@ -317,32 +201,41 @@ Add that to any MCP-compatible client (Claude Code, Cursor, VS Code). Your LLM c
 
 | Tool | What it does |
 |------|-------------|
-| `navigate_models` | **Primary.** Bank directions + `min_depth` + anchor constraints + `bank_weights` → scored, ranked results (five-factor: bank · anchor · seed · coherence · surprise; tie-clusters named), plus a [`refine`](#refining-a-query) block. |
-| `hf_get_model_detail` | Full profile of one model: all 8 positions, anchors, lineage, `certification_score` |
-| `hf_compare_models` | Structural diff between two models: shared/unique anchors, position deltas, Jaccard |
-| `search_models` | Live-registry discovery — query one adapter (HuggingFace, Ollama) or fan out across all. Distinct from atlas lookup (`navigate_models`) |
-| `list_model_sources` | Which model sources are registered and reachable |
+| `navigate_models` | **Primary.** Bank directions + `min_depth` + anchor constraints + `bank_weights` → scored, ranked results (five factors: bank · anchor · seed · coherence · surprise; tie-clusters named), plus a `refine` block. |
+| `hf_get_model_detail` | Full profile of one model: all 8 positions, anchors, lineage. |
+| `hf_compare_models` | Structural diff between two models: shared/unique anchors, position deltas, Jaccard. |
+| `search_models` | Live-registry discovery — query one adapter (HuggingFace, Ollama) or fan out across all. Distinct from atlas lookup (`navigate_models`). |
+| `list_model_sources` | Which model sources are registered and reachable. |
 
 ## What this is not
 
 - **Not a vector store.** No embeddings. Similarity comes from shared structure.
-- **Not a HuggingFace wrapper.** HF is a data source; the value is the extracted structure HF does not expose, plus the certifier that keeps it honest.
+- **Not a HuggingFace wrapper.** HF is a data source; the value is the extracted structure HF does not expose,
+  plus the certifier that keeps it honest.
 - **Not a leaderboard.** There is no "best model" score. Navigation, not ranking.
 
 ## Operational discipline
 
-Every write to a canonical table goes through one of two audit-logged primitives in `src/model_atlas/admin.py` — `patch_field` (single-field update, dry-run by default, requires a sourced rationale) and `insert_canonical` (new row, same discipline). Worker JSONL ingestion routes through `reconcile_file()`, which dispatches via the same primitives with SHA-256 line-hash idempotency. Every anchor emission passes the certifier before it hits those primitives, and every successful write appends one line to `data/patches.jsonl`. See [`docs/admin.md`](docs/admin.md), [`docs/reconciler.md`](docs/reconciler.md), and [`docs/coherence.md`](docs/coherence.md) (the audit is `python -m model_atlas.health_audit`).
+Every write to a canonical table goes through one of two audit-logged primitives in `src/model_atlas/admin.py`
+— `patch_field` and `insert_canonical` — each dry-run by default and requiring a sourced rationale. Worker
+JSONL ingestion routes through `reconcile_file()` with SHA-256 line-hash idempotency. Every anchor passes the
+certifier first, and every successful write appends one line to `data/patches.jsonl`. The weekly health audit
+is `python -m model_atlas.health_audit`. See [`docs/admin.md`](docs/admin.md), [`docs/reconciler.md`](docs/reconciler.md).
 
 ## Status
 
-Around 51,000 models across 8 signed banks, on a closed vocabulary of 192 anchors and ~406K bank positions. 99.6% bank coverage. 43 declarative rules enforced at every write, 100% of models certifier-scored, 99.95% at perfect coherence. Models with fewer than 5 likes are not indexed — the corpus is the active, community-validated portion of HuggingFace, and it is a periodic snapshot: it tells you *what to look at*, not *what is trending this minute*.
+> <!-- FILL AFTER RE-PULL --> Corpus-size and coverage figures are regenerated from the re-read corpus. The
+> engine is built and verified; the evidence layer is dormant until the full pull re-reads the corpus through
+> the trusted reader (the "cutover"). Models with fewer than 5 likes are not indexed — the corpus is the
+> active, community-validated portion of HuggingFace, and it is a periodic snapshot: it tells you *what to look
+> at*, not *what is trending this minute*.
 
 | | |
 |---|---|
-| Full docs | [rohanv.me/ModelAtlas](https://rohanv.me/ModelAtlas/) |
-| Ingest pipeline reference | [`docs/pipeline.md`](docs/pipeline.md) |
+| The thesis | [`docs/thesis.md`](docs/thesis.md) — *What a Model Is* |
+| Architecture map | [`docs/architecture.md`](docs/architecture.md) |
 | Design deep dive | [`docs/DESIGN.md`](docs/DESIGN.md) |
-| Niche query showcase | [`docs/comparison.md`](docs/comparison.md) |
+| Ingest pipeline reference | [`docs/pipeline.md`](docs/pipeline.md) |
 
 ---
 
