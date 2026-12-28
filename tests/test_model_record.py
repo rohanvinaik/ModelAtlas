@@ -7,6 +7,7 @@ where a test stubs `encode` to a crafted card output, as the existing suite does
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from typing import Any
 
@@ -123,6 +124,7 @@ def _dump(conn: sqlite3.Connection) -> dict[str, list[tuple[Any, ...]]]:
         "model_metadata",
         "anchors",
         "model_anchors",
+        "model_metric_history",
     )
     return {
         table: sorted((tuple(row) for row in conn.execute(f"SELECT * FROM {table}")), key=repr)
@@ -215,12 +217,12 @@ def test_build_model_record_states_the_record_and_writes_nothing(monkeypatch: py
         for item in record.canonical_items
     )
 
-    # Certified specs keep the source and reason the writer always gave them. A deterministic anchor's source is
-    # "extract_and_store" (the certifier's Provenance.extractor), and an AUTO_ADDED one's is "certifier".
+    # Certified specs keep the source and reason the writer gives them. A deterministic anchor's source is
+    # "ingest_model" (the Provenance.extractor the ingest sets), and an AUTO_ADDED one's is "certifier".
     specs = {spec["label"]: spec for spec in record.certified_anchors}
-    assert specs["commercial-use-allowed"]["source"] == "extract_and_store"
+    assert specs["commercial-use-allowed"]["source"] == "ingest_model"
     assert specs["commercial-use-allowed"]["reader_version"] == "deterministic:1"
-    assert specs["commercial-use-allowed"]["reason"].startswith(f"extract_and_store for {TINY} (")
+    assert specs["commercial-use-allowed"]["reason"].startswith(f"ingest_model for {TINY} (")
     auto = specs["llama-cpp-compatible"]
     assert (auto["source"], auto["reader_version"], auto["confidence"]) == ("certifier", "certifier:1", 1.0)
     assert auto["reason"] == f"certifier for {TINY} (auto_added)"
@@ -258,6 +260,36 @@ def test_apply_record_writes_the_trusted_rows_the_record_states() -> None:
     assert anchors["safetensors"][2] == 1.0  # the certifier's confidence, written as confidence
     assert len(anchors) == report.anchors
     assert len(_metadata(conn, OBSERVED)) == report.metadata
+
+
+# --- The metric snapshot: the dynamism input, written at every ingest (R40) -----------------------------------------
+
+
+def test_each_ingest_writes_a_timestamped_snapshot_of_the_nonzero_counts() -> None:
+    record = build_model_record(_ctx(TINY_INPUT, CARD, last_modified=LAST_MODIFIED))
+    assert record.metric_snapshot["metrics"] == {"likes": 5, "downloads": 40}
+
+    conn = _fresh_conn()
+    _ingest(conn, TINY_INPUT, CARD)
+
+    downloads = db.fetch_metric_history(conn, TINY, "downloads")
+    likes = db.fetch_metric_history(conn, TINY, "likes")
+    assert [value for _, value in downloads] == [40.0]
+    assert [value for _, value in likes] == [5.0]
+    stamp = downloads[0][0]
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", stamp)
+    assert likes[0][0] == stamp
+
+
+def test_a_zero_or_missing_count_writes_no_metric_row() -> None:
+    conn = _fresh_conn()
+    _ingest(conn, ModelInput(model_id="acme/Quiet-Model", likes=0, downloads=7))
+    _ingest(conn, ModelInput(model_id="acme/Unseen-Model"))
+
+    assert db.fetch_metric_history(conn, "acme/Quiet-Model", "likes") == []
+    assert [value for _, value in db.fetch_metric_history(conn, "acme/Quiet-Model", "downloads")] == [7.0]
+    assert db.fetch_metric_history(conn, "acme/Unseen-Model", "downloads") == []
+    assert db.fetch_metric_history(conn, "acme/Unseen-Model", "likes") == []
 
 
 # --- The JSON line and the compose -----------------------------------------------------------------------------

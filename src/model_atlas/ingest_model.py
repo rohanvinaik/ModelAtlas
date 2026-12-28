@@ -3,8 +3,8 @@
 `build_model_record(ctx)` is the extraction. It takes the fetched `ModelContext`, runs the deterministic and pattern
 extractors and the card reader with `encode`, the reader given its kind's presumptions and censors (`kinds/profiles`),
 and returns a `ModelRecord`: the trust-stamped canonical items, the
-certified anchor specs, the card's facet anchor specs, the metadata rows in write order, and encode's full output. It
-writes nothing and takes no connection, so it can run where the canonical database is not.
+certified anchor specs, the card's facet anchor specs, the metadata rows in write order, encode's full output, and the
+metric snapshot. It writes nothing and takes no connection, so it can run where the canonical database is not.
 
 `apply_record(conn, record)` is the local write, in this order:
 
@@ -12,6 +12,8 @@ writes nothing and takes no connection, so it can run where the canonical databa
 - the certified anchors, then the card's facet anchors, through `ensure_anchor` + `db.link_anchor` (Mode 2;
   `model_anchors` is not canonical);
 - the metadata rows through `db.set_metadata`;
+- the metric snapshot through `db.record_metric_snapshot` (telemetry in `model_metric_history`, not canonical; an empty
+  snapshot writes nothing);
 - the retraction, through `retract_absent_card_rows`, of the model's prior card-sourced rows that a re-read card no
   longer states (T-Enc2, R36). It is given the card's full encode output and runs last, so a restated fact, already
   written live, is skipped.
@@ -122,6 +124,14 @@ def build_model_record(ctx: ModelContext) -> ModelRecord:
     mid = inp.model_id
     captured_at = _utc_iso_z()
 
+    # The metric snapshot (the dynamism input): the popularity counts the fetch returned as non-zero, at the fetch time.
+    # A zero or missing count is not written, since a stored 0 would be a faked observation.
+    metrics: dict[str, Any] = {}
+    if inp.likes:
+        metrics["likes"] = inp.likes
+    if inp.downloads:
+        metrics["downloads"] = inp.downloads
+
     det = extract_deterministic(inp)
     pat = extract_patterns(
         model_id=mid,
@@ -137,10 +147,10 @@ def build_model_record(ctx: ModelContext) -> ModelRecord:
 
     # Canonical items: deterministic and pattern first, the card last, so a card-stated value overrides the
     # extracted value for the same key (later write wins).
-    canonical = _build_canonical_items(inp, det, pat, captured_at, trusted=True) + card_canonical
+    canonical = _build_canonical_items(inp, det, pat, captured_at) + card_canonical
 
     # Certified anchors: deterministic and pattern through the certifier, on the static vocabulary (no connection).
-    certified = _certified_anchor_specs(inp, det.anchors, pat.anchors, live_vocab={}, trusted=True)
+    certified = _certified_anchor_specs(inp, det.anchors, pat.anchors, live_vocab={})
 
     # Metadata, in write order: deterministic, then pattern, then the hardware class (recomputed as extract_and_store
     # does), then the card's held content (so the stated license wins over the deterministic one), then last_modified.
@@ -175,6 +185,7 @@ def build_model_record(ctx: ModelContext) -> ModelRecord:
         card_facet_anchors=tuple(_facet_spec(item, mid) for item in facet_items),
         metadata=tuple(metadata),
         card_encode_output=tuple(card_output),
+        metric_snapshot={"captured_at": captured_at, "metrics": metrics},
     )
 
 
@@ -212,6 +223,15 @@ def apply_record(conn: sqlite3.Connection, record: ModelRecord) -> IngestReport:
     # Metadata, in record order: the card's held license is written after the deterministic one, so the stated one wins.
     for row in record.metadata:
         db.set_metadata(conn, record.model_id, row["key"], row["value"], row["value_type"])
+
+    # The metric snapshot (R40): telemetry in model_metric_history, not canonical. Its rows carry the fetch time, and an
+    # empty snapshot writes nothing.
+    db.record_metric_snapshot(
+        conn,
+        record.model_id,
+        record.metric_snapshot["metrics"],
+        record.metric_snapshot["captured_at"],
+    )
 
     # Retraction (T-Enc2, R36): given the card's full encode output, and last, so a restated fact is skipped.
     retraction = retract_absent_card_rows(conn, record.model_id, list(record.card_encode_output))

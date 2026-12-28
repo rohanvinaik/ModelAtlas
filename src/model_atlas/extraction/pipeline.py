@@ -51,15 +51,12 @@ def _build_canonical_items(
     det: DeterministicResult,
     pat: PatternResult,
     captured_at: str,
-    *,
-    trusted: bool = False,
 ) -> list[dict[str, Any]]:
-    """Build the list of reconciler-shaped items for one extraction.
+    """Build the list of reconciler-shaped items for one extraction, on the trusted path.
 
-    With ``trusted=False`` the items carry no reader_version, include every known position (QUALITY and LINEAGE
-    included), and include the pattern-tag lineage links. With ``trusted=True`` (the trusted ingest) each position
-    carries its trust stamp (see `_position_reader_version`), the QUALITY and LINEAGE positions are not written, and
-    the pattern-tag lineage links are not written.
+    Each position carries its trust stamp (see `_position_reader_version`). No QUALITY position is produced: QUALITY
+    is derive-only (R35). The LINEAGE position is dropped and no pattern-tag lineage link is written: the card is the
+    only lineage source (R34).
     """
     items: list[dict[str, Any]] = []
 
@@ -75,7 +72,7 @@ def _build_canonical_items(
                 "source": inp.source,
                 "display_name": display_name,
             },
-            "host": "extract_and_store",
+            "host": "ingest_model",
             "captured_at": captured_at,
         }
     )
@@ -84,7 +81,6 @@ def _build_canonical_items(
     position_specs: list[tuple[str, BankPosition, list[str] | None]] = [
         ("ARCHITECTURE", det.architecture, det.architecture.nodes),
         ("EFFICIENCY", det.efficiency, None),
-        ("QUALITY", det.quality, None),
         ("CAPABILITY", pat.capability, None),
         ("COMPATIBILITY", pat.compatibility, None),
         ("LINEAGE", pat.lineage, None),
@@ -94,7 +90,7 @@ def _build_canonical_items(
     from ..db import ZERO_STATES
 
     for bank, pos, nodes in position_specs:
-        if trusted and bank in _TRUSTED_DROPPED_BANKS:
+        if bank in _TRUSTED_DROPPED_BANKS:
             continue
         # An unknown position is left ABSENT. Writing the zero state instead
         # would claim "this model sits at the corpus mode", which is a very
@@ -116,42 +112,14 @@ def _build_canonical_items(
             "status": pos.status.value,
             "resolution": pos.resolution.value,
         }
-        if trusted:
-            row["reader_version"] = _position_reader_version(bank, pos)
+        row["reader_version"] = _position_reader_version(bank, pos)
         items.append(
             {
                 "op": "upsert",
                 "table": "model_positions",
                 "key": {"model_id": inp.model_id, "bank": bank},
                 "row": row,
-                "host": "extract_and_store",
-                "captured_at": captured_at,
-            }
-        )
-
-    # Lineage links: stub the target model if absent, then add the link
-    for base_id, relation in ([] if trusted else pat.base_models):
-        items.append(
-            {
-                "op": "upsert",
-                "table": "models",
-                "key": {"model_id": base_id},
-                "row": {"source": "stub", "author": "", "display_name": base_id.split("/")[-1]},
-                "host": "extract_and_store",
-                "captured_at": captured_at,
-            }
-        )
-        items.append(
-            {
-                "op": "upsert",
-                "table": "model_links",
-                "key": {
-                    "source_id": inp.model_id,
-                    "target_id": base_id,
-                    "relation": relation,
-                },
-                "row": {"weight": 1.0},
-                "host": "extract_and_store",
+                "host": "ingest_model",
                 "captured_at": captured_at,
             }
         )
@@ -174,7 +142,6 @@ def _certified_anchor_specs(
     pat_anchors: list[AnchorTag],
     *,
     live_vocab: dict[str, Bank],
-    trusted: bool = False,
 ) -> list[dict[str, Any]]:
     """Route deterministic + pattern anchors through the certifier and return the anchors it writes, as specs.
 
@@ -221,7 +188,7 @@ def _certified_anchor_specs(
         [(a, EvidenceType.CONFIG_JSON, "extract_deterministic", 1.0) for a in det_anchors]
         + [(a, EvidenceType.NAME_PATTERN, "extract_patterns", 0.8) for a in pat_anchors]
     ):
-        if trusted and anchor.bank == "QUALITY":
+        if anchor.bank == "QUALITY":
             continue  # QUALITY is derive-only (R35): no QUALITY anchor is written at ingest
         if anchor.label in seen:
             continue
@@ -245,31 +212,28 @@ def _certified_anchor_specs(
                 label=anchor.label,
                 bank=bank_v,
                 confidence=conf,
-                evidence=Provenance(ev_type, extractor, "extract_and_store"),
+                evidence=Provenance(ev_type, extractor, "ingest_model"),
             ))
         except ValueError:
             continue
 
     result = certify(facts, proposed, live_vocab=live_vocab)
 
-    # Every verdict except REJECTED is written. On the trusted path an AUTO_ADDED anchor is derived from trusted facts
-    # ("certifier:1"); any other anchor takes the stamp of its origin.
+    # Every verdict except REJECTED is written. An AUTO_ADDED anchor is derived from trusted facts ("certifier:1"); any
+    # other anchor takes the stamp of its origin.
     specs: list[dict[str, Any]] = []
     for v in result.verdicts:
         if v.outcome is CertificationOutcome.REJECTED:
             continue
         e = v.emission
-        reader_version: str | None = None
-        if trusted:
-            if v.outcome is CertificationOutcome.AUTO_ADDED:
-                reader_version = "certifier:1"
-            else:
-                reader_version = stamp_of.get(e.label)
+        reader_version: str | None = (
+            "certifier:1" if v.outcome is CertificationOutcome.AUTO_ADDED else stamp_of.get(e.label)
+        )
         specs.append(
             {
                 "label": e.label,
                 "bank": e.bank.value,
-                "source": e.evidence.extractor or "extract_and_store",
+                "source": e.evidence.extractor or "ingest_model",
                 "reason": f"{e.evidence.extractor} for {inp.model_id} ({v.outcome.value})",
                 "confidence": e.confidence,
                 "reader_version": reader_version,

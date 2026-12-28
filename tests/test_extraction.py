@@ -45,18 +45,6 @@ class TestDeterministic:
         anchors = [a[0] for a in result.anchors]
         assert "7B-class" in anchors
 
-    def test_quality_popular(self):
-        inp = ModelInput(
-            model_id="test/Popular",
-            likes=5000,
-            downloads=10_000_000,
-        )
-        result = extract_det(inp)
-        assert result.quality.sign == 1
-        anchors = [a[0] for a in result.anchors]
-        assert "high-downloads" in anchors
-        assert "community-favorite" in anchors
-
     def test_metadata_collected(self):
         inp = ModelInput(
             model_id="test/Model-7B",

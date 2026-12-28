@@ -23,6 +23,8 @@ class ModelRecord:
         reader_version}.
     metadata: set_metadata rows {key, value, value_type}, in write order. A held row has value_type "held_content".
     card_encode_output: encode's full raw output for the card. It is the input to the retraction (T-Enc2).
+    metric_snapshot: {captured_at, metrics}: the popularity counts the fetch returned as non-zero (likes, downloads), with
+        the fetch time. apply_record writes them through db.record_metric_snapshot; empty metrics write nothing.
     """
 
     model_id: str
@@ -31,6 +33,7 @@ class ModelRecord:
     card_facet_anchors: tuple[dict[str, Any], ...]
     metadata: tuple[dict[str, Any], ...]
     card_encode_output: tuple[dict[str, Any], ...]
+    metric_snapshot: dict[str, Any]
 
 
 def to_jsonl(record: ModelRecord) -> str:
@@ -42,6 +45,7 @@ def to_jsonl(record: ModelRecord) -> str:
         "card_facet_anchors": list(record.card_facet_anchors),
         "metadata": list(record.metadata),
         "card_encode_output": list(record.card_encode_output),
+        "metric_snapshot": record.metric_snapshot,
     }
     return json.dumps(payload, sort_keys=True)
 
@@ -56,4 +60,5 @@ def from_jsonl(line: str) -> ModelRecord:
         card_facet_anchors=tuple(payload["card_facet_anchors"]),
         metadata=tuple(payload["metadata"]),
         card_encode_output=tuple(payload["card_encode_output"]),
+        metric_snapshot=payload["metric_snapshot"],
     )

@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from functools import lru_cache
 
 from ..standing import Status
@@ -48,7 +46,6 @@ class DeterministicResult:
 
     architecture: BankPosition = field(default_factory=BankPosition)
     efficiency: BankPosition = field(default_factory=BankPosition)
-    quality: BankPosition = field(default_factory=BankPosition)
     metadata: dict[str, tuple[str, str]] = field(default_factory=dict)
     anchors: list[AnchorTag] = field(default_factory=list)
 
@@ -232,40 +229,6 @@ def _extract_efficiency(
     return BankPosition(
         confidence=0.0, evidence=f"parameter_count_b={param_b:g} unbucketed"
     ), anchors
-
-
-def _extract_quality(
-    likes: int, downloads: int, created_at: str | None
-) -> tuple[BankPosition, list[str]]:
-    """Map popularity signals to QUALITY bank position."""
-    anchors: list[str] = []
-    pop_score = math.log1p(likes) * 2 + math.log1p(downloads) * 0.5
-
-    # Recency boost
-    if created_at:
-        try:
-            dt = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
-            days = (datetime.now(timezone.utc) - dt).days
-            if days < 90:
-                pop_score *= 1.5
-                anchors.append("trending")
-        except (ValueError, TypeError):
-            pass
-
-    if downloads > 1_000_000:
-        anchors.append("high-downloads")
-    if likes > 1000:
-        anchors.append("community-favorite")
-
-    if pop_score > 25:
-        return BankPosition(sign=1, depth=2), anchors
-    if pop_score > 15:
-        return BankPosition(sign=1, depth=1), anchors
-    if pop_score > 5:
-        return BankPosition(sign=0, depth=0), anchors
-    if pop_score > 1:
-        return BankPosition(sign=-1, depth=1), anchors
-    return BankPosition(sign=-1, depth=2), anchors
 
 
 def _compute_structural_fingerprint(cfg: ConfigSignals) -> str | None:
@@ -547,15 +510,12 @@ def extract(inp: ModelInput) -> DeterministicResult:
     eff_status = Status.KNOWN if (est is None or est[1] == "safetensors") else Status.INTERPOLATED
     efficiency, eff_anchors = _extract_efficiency(param_b, status=eff_status)
 
-    # Quality
-    quality, qual_anchors = _extract_quality(inp.likes, inp.downloads, inp.created_at)
-
     # License anchors
     lic_anchors = _license_anchors(inp.license_str)
 
     # Combine anchors. Each carries its basis (R36): an anchor is inferred when the fact it names rests on an
-    # inferred basis, namely the architecture pipeline_tag fallback, the EFFICIENCY name parse, and popularity
-    # (QUALITY). Config-observed and author-stated anchors are not inferred.
+    # inferred basis, namely the architecture pipeline_tag fallback and the EFFICIENCY name parse. Config-observed and
+    # author-stated anchors are not inferred.
     arch_inferred = arch.status is Status.INTERPOLATED
     eff_inferred = eff_status is Status.INTERPOLATED
     all_anchors: list[AnchorTag] = [
@@ -563,14 +523,12 @@ def extract(inp: ModelInput) -> DeterministicResult:
     ]
     all_anchors.extend(AnchorTag(a, "EFFICIENCY", inferred=eff_inferred) for a in eff_anchors)
     all_anchors.extend(AnchorTag(a, "EFFICIENCY") for a in ctx_anchors)
-    all_anchors.extend(AnchorTag(a, "QUALITY", inferred=True) for a in qual_anchors)
     all_anchors.extend(cfg_anchors)
     all_anchors.extend(lic_anchors)
 
     return DeterministicResult(
         architecture=arch,
         efficiency=efficiency,
-        quality=quality,
         metadata=_collect_metadata(inp, param_b, cfg),
         anchors=all_anchors,
     )

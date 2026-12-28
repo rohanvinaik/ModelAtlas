@@ -134,13 +134,13 @@ def test_pipeline_writes_known_and_proposed_statuses():
         for item in items
         if item["table"] == "model_positions"
     }
+    # The trusted path writes no QUALITY position (derive-only, R35) and no LINEAGE position (the card is the only
+    # lineage source, R34), so the statuses of the positions it does write are what this pins.
     assert {bank: row["status"] for bank, row in rows.items()} == {
         "ARCHITECTURE": "known",
         "EFFICIENCY": "known",
-        "QUALITY": "known",
         "CAPABILITY": "proposed",
         "COMPATIBILITY": "proposed",
-        "LINEAGE": "proposed",
         "DOMAIN": "proposed",
         "TRAINING": "proposed",
     }

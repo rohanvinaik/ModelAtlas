@@ -193,14 +193,11 @@ def test_pattern_positions_are_untrusted_and_the_card_overrides_them(conn: sqlit
 
 
 def test_quality_is_not_written_and_neither_are_its_anchors(conn: sqlite3.Connection) -> None:
-    # extract() does emit QUALITY and its popularity anchors for this model, so the test checks that first.
-    det = extract(POPULAR_INPUT)
-    assert det.quality.known is True
-    popularity = {"high-downloads", "community-favorite"}
-    assert popularity <= {a.label for a in det.anchors if a.bank == "QUALITY"}
+    # QUALITY is derive-only (R35): extract() carries no QUALITY position or anchor, and the ingest writes neither.
+    assert not [a for a in extract(POPULAR_INPUT).anchors if a.bank == "QUALITY"]
     _ingest(conn, POPULAR_INPUT)
     assert "QUALITY" not in _positions(conn, POPULAR)
-    assert not popularity & set(_anchors(conn, POPULAR))
+    assert not {"high-downloads", "community-favorite"} & set(_anchors(conn, POPULAR))
 
 
 # --- Lineage --------------------------------------------------------------------------------------------------
@@ -345,10 +342,10 @@ def test_counts_for_a_card_that_overlaps_the_extractors(conn: sqlite3.Connection
     assert len(_positions(conn, TINY)) == 7
 
 
-# --- The legacy default, and the basis tags the trusted path reads --------------------------------------------
+# --- The basis tags the trusted path reads --------------------------------------------------------------------
 
 
-def test_legacy_default_keeps_quality_and_lineage_unstamped() -> None:
+def test_trusted_items_write_no_quality_or_lineage_position_and_stamp_every_position() -> None:
     inp = TINY_INPUT
     pat = extract_patterns(
         model_id=inp.model_id,
@@ -358,9 +355,14 @@ def test_legacy_default_keeps_quality_and_lineage_unstamped() -> None:
         pipeline_tag=inp.pipeline_tag,
     )
     items = _build_canonical_items(inp, extract(inp), pat, "T")
+    position_rows = [item["row"] for item in items if item["table"] == "model_positions"]
     banks = {item["key"]["bank"] for item in items if item["table"] == "model_positions"}
-    assert {"QUALITY", "LINEAGE"} <= banks
-    assert all("reader_version" not in item["row"] for item in items)
+    # QUALITY is derive-only (R35) and the card is the only lineage source (R34): neither position is written here.
+    assert "QUALITY" not in banks
+    assert "LINEAGE" not in banks
+    assert "ARCHITECTURE" in banks
+    # Every position carries the trust-stamp field: None for an unstamped (inferred or pattern) position.
+    assert all("reader_version" in row for row in position_rows)
 
 
 def test_pipeline_tag_architecture_is_inferred_and_config_architecture_is_observed() -> None:
@@ -382,5 +384,3 @@ def test_anchor_inferred_flags_follow_their_basis() -> None:
     observed = {a.label: a.inferred for a in extract(OBSERVED_INPUT).anchors}
     assert observed["decoder-only"] is False  # config architecture
     assert observed["7B-class"] is False  # safetensors count
-    popular = {a.label: a.inferred for a in extract(POPULAR_INPUT).anchors}
-    assert popular["high-downloads"] is True  # popularity
