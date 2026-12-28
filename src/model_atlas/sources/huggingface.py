@@ -76,6 +76,43 @@ DEFAULT_EXPAND: list[ExpandModelProperty_T] = [
     "cardData",
 ]
 
+# The acquisition expand: every property HF 1.4.1 offers for `model_info(expand=...)`, so a frozen observation
+# captures the whole model_info surface (R45, audit-04 section C.2). It is never sent together with files_metadata or
+# securityStatus: the library raises ValueError for that combination, so siblings come back names-only from this call.
+FULL_EXPAND: list[ExpandModelProperty_T] = [
+    "author",
+    "baseModels",
+    "cardData",
+    "childrenModelCount",
+    "config",
+    "createdAt",
+    "disabled",
+    "downloads",
+    "downloadsAllTime",
+    "evalResults",
+    "gated",
+    "gguf",
+    "inference",
+    "inferenceProviderMapping",
+    "lastModified",
+    "library_name",
+    "likes",
+    "mask_token",
+    "model-index",
+    "pipeline_tag",
+    "private",
+    "resourceGroup",
+    "safetensors",
+    "sha",
+    "siblings",
+    "spaces",
+    "tags",
+    "transformersInfo",
+    "trendingScore",
+    "usedStorage",
+    "widgetData",
+]
+
 # The discovery listing's lighter set. Never sent together with `full=`: the library forbids the pair.
 DISCOVERY_EXPAND: list[ExpandModelProperty_T] = [
     "author",
