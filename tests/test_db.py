@@ -845,3 +845,82 @@ class TestCoherenceRelations:
                 db.fetch_coherence_relations(broken, ["org/m1"])
         finally:
             broken.close()
+
+
+# --- the window-labelled, null-preserving metric history (W4.3) ---
+
+_METRIC_MODEL = "test/Model-Metric"
+_T1 = "2026-01-01T00:00:00Z"
+_T2 = "2026-01-02T00:00:00Z"
+_ROLL = "rolling-30d"
+_CUM = "cumulative"
+
+
+def _insert_metric_model(conn: sqlite3.Connection) -> None:
+    admin.insert_canonical(
+        "models",
+        {"model_id": _METRIC_MODEL, "author": "", "source": "huggingface", "display_name": "Model-Metric"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+
+
+def test_a_null_metric_is_a_row_with_a_null_value_and_its_window(conn):
+    """A metric HuggingFace did not supply is stored as a row: value NULL, its window kept. It is not dropped, and it is
+    not 0.0 (float(None) would raise)."""
+    _insert_metric_model(conn)
+    db.record_metric_snapshot(conn, _METRIC_MODEL, {"downloads_all_time": {"value": None, "window": _CUM}}, _T1)
+
+    row = conn.execute(
+        "SELECT value, window FROM model_metric_history WHERE model_id = ? AND metric = ?",
+        (_METRIC_MODEL, "downloads_all_time"),
+    ).fetchone()
+    assert row["value"] is None
+    assert row["window"] == _CUM
+    assert db.fetch_metric_history(conn, _METRIC_MODEL, "downloads_all_time") == [(_T1, None, _CUM)]
+
+
+def test_a_true_zero_is_stored_as_zero_not_as_null(conn):
+    """A count HuggingFace supplied as 0 is a real reading: 0.0, distinct from the null of a missing count."""
+    _insert_metric_model(conn)
+    db.record_metric_snapshot(conn, _METRIC_MODEL, {"likes": {"value": 0.0, "window": _CUM}}, _T1)
+
+    assert db.fetch_metric_history(conn, _METRIC_MODEL, "likes") == [(_T1, 0.0, _CUM)]
+
+
+def test_values_round_trip_with_their_windows(conn):
+    """Each metric is stored with the window it covers; fetch returns that window beside the value, oldest first."""
+    _insert_metric_model(conn)
+    db.record_metric_snapshot(
+        conn,
+        _METRIC_MODEL,
+        {"downloads": {"value": 40.0, "window": _ROLL}, "likes": {"value": 5.0, "window": _CUM}},
+        _T1,
+    )
+    db.record_metric_snapshot(conn, _METRIC_MODEL, {"downloads": {"value": None, "window": _ROLL}}, _T2)
+
+    assert db.fetch_metric_history(conn, _METRIC_MODEL, "downloads") == [(_T1, 40.0, _ROLL), (_T2, None, _ROLL)]
+    assert db.fetch_metric_history(conn, _METRIC_MODEL, "likes") == [(_T1, 5.0, _CUM)]
+
+
+def test_migrate_adds_the_window_column_once_to_a_table_created_without_it(conn):
+    """A metric-history table created before the window column gets it from _migrate_schema, and a second run adds
+    nothing. A row that predates the column reads window NULL."""
+    _insert_metric_model(conn)
+    conn.execute("DROP TABLE model_metric_history")
+    conn.execute(
+        "CREATE TABLE model_metric_history (model_id TEXT REFERENCES models(model_id), metric TEXT, value REAL, "
+        "captured_at TEXT, PRIMARY KEY (model_id, metric, captured_at))"
+    )
+    conn.execute(
+        "INSERT INTO model_metric_history (model_id, metric, value, captured_at) VALUES (?, ?, ?, ?)",
+        (_METRIC_MODEL, "downloads", 7.0, _T1),
+    )
+
+    db._migrate_schema(conn)
+    db._migrate_schema(conn)
+
+    columns = [r[1] for r in conn.execute("PRAGMA table_info(model_metric_history)")]
+    assert columns == ["model_id", "metric", "value", "captured_at", "window"]
+    assert db.fetch_metric_history(conn, _METRIC_MODEL, "downloads") == [(_T1, 7.0, None)]

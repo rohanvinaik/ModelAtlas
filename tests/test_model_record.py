@@ -267,15 +267,20 @@ def test_apply_record_writes_the_trusted_rows_the_record_states() -> None:
 
 def test_each_ingest_writes_a_timestamped_snapshot_of_the_nonzero_counts() -> None:
     record = build_model_record(_ctx(TINY_INPUT, CARD, last_modified=LAST_MODIFIED))
-    assert record.metric_snapshot["metrics"] == {"likes": 5, "downloads": 40}
+    assert record.metric_snapshot["metrics"] == {
+        "likes": {"value": 5.0, "window": "cumulative"},
+        "downloads": {"value": 40.0, "window": "rolling-30d"},
+    }
 
     conn = _fresh_conn()
     _ingest(conn, TINY_INPUT, CARD)
 
     downloads = db.fetch_metric_history(conn, TINY, "downloads")
     likes = db.fetch_metric_history(conn, TINY, "likes")
-    assert [value for _, value in downloads] == [40.0]
-    assert [value for _, value in likes] == [5.0]
+    assert [value for _, value, _ in downloads] == [40.0]
+    assert [window for _, _, window in downloads] == ["rolling-30d"]
+    assert [value for _, value, _ in likes] == [5.0]
+    assert [window for _, _, window in likes] == ["cumulative"]
     stamp = downloads[0][0]
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", stamp)
     assert likes[0][0] == stamp
@@ -287,7 +292,7 @@ def test_a_zero_or_missing_count_writes_no_metric_row() -> None:
     _ingest(conn, ModelInput(model_id="acme/Unseen-Model"))
 
     assert db.fetch_metric_history(conn, "acme/Quiet-Model", "likes") == []
-    assert [value for _, value in db.fetch_metric_history(conn, "acme/Quiet-Model", "downloads")] == [7.0]
+    assert [value for _, value, _ in db.fetch_metric_history(conn, "acme/Quiet-Model", "downloads")] == [7.0]
     assert db.fetch_metric_history(conn, "acme/Unseen-Model", "downloads") == []
     assert db.fetch_metric_history(conn, "acme/Unseen-Model", "likes") == []
 

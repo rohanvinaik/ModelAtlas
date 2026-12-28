@@ -11,12 +11,15 @@ import sqlite3
 from .db import fetch_metric_history
 
 
-def velocity(history: list[tuple[str, float]]) -> float | None:
-    """Relative change of the latest value vs the mean of the prior snapshots. None when there are
-    fewer than two snapshots (cold-start) — never a faked 0."""
-    if len(history) < 2:
+def velocity(history: list[tuple[str, float | None, str]]) -> float | None:
+    """Relative change of the latest value vs the mean of the prior snapshots, over one metric's history within one
+    window (dynamism_of calls this once per metric; each reading carries its window label).
+
+    A null reading (value None: the record cannot tell) is not a data point, so it is dropped first. None when fewer than
+    two non-null readings remain (cold-start) — never a faked 0."""
+    values = [v for _, v, _ in history if v is not None]
+    if len(values) < 2:
         return None
-    values = [v for _, v in history]
     prior = values[:-1]
     baseline = sum(prior) / len(prior)
     return (values[-1] - baseline) / (baseline if baseline > 0 else 1.0)

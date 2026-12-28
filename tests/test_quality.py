@@ -412,8 +412,8 @@ def test_a_growing_two_snapshot_model_is_trending_and_resolved(conn):
     raised above reach by activation, so its depth is interpolated."""
     _insert_models(conn)
     _trust(conn, "A")
-    db.record_metric_snapshot(conn, "A", {"downloads": 10.0}, T1)
-    db.record_metric_snapshot(conn, "A", {"downloads": 20.0}, T2)
+    db.record_metric_snapshot(conn, "A", {"downloads": {"value": 10.0, "window": "rolling-30d"}}, T1)
+    db.record_metric_snapshot(conn, "A", {"downloads": {"value": 20.0, "window": "rolling-30d"}}, T2)
 
     items = compute_quality(_chain_under_a_hub(), conn, CAPTURED)
 

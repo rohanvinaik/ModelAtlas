@@ -23,8 +23,12 @@ class ModelRecord:
         reader_version}.
     metadata: set_metadata rows {key, value, value_type}, in write order. A held row has value_type "held_content".
     card_encode_output: encode's full raw output for the card. It is the input to the retraction (T-Enc2).
-    metric_snapshot: {captured_at, metrics}: the popularity counts the fetch returned as non-zero (likes, downloads), with
-        the fetch time. apply_record writes them through db.record_metric_snapshot; empty metrics write nothing.
+    metric_snapshot: {captured_at, metrics: {name: {value, window}}}. Each metric carries the window its value covers, and
+        null is preserved: a None value means the source did not supply the metric, never 0. The live build carries the
+        non-zero counts it has (likes cumulative, downloads rolling-30d), so a zero is not written there; the observation
+        path (reread/driver.interpret_one) carries every metric the observation holds. captured_at is the fetch time (live)
+        or the observation's capture time (interpreted). apply_record writes them through db.record_metric_snapshot; empty
+        metrics write nothing.
     """
 
     model_id: str

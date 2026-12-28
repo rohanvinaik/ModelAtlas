@@ -30,8 +30,9 @@ def interpret_one(observation: Observation) -> ModelRecord:
 
     The observation is turned back into the ModelContext that `HuggingFaceAdapter.get_detail` builds from the live
     repository, with the same coercions, and `build_model_record` runs over that context. So an observation interprets
-    to the record the live fetch gives, except for the metric snapshot's capture stamp: D9 sets that to the
-    observation's own captured_at, so a re-interpreted observation keeps its time and not the interpretation clock.
+    to the record the live fetch gives, except for the metric snapshot. D9 replaces that snapshot with the observation's
+    own: its captured_at, so a re-interpreted observation keeps its time and not the interpretation clock, and every
+    metric the observation holds with its window, null preserved (not ModelInput, which collapses null to 0).
     """
     fields = observation.metadata.fields
     metrics = observation.metadata.metrics
@@ -71,9 +72,11 @@ def interpret_one(observation: Observation) -> ModelRecord:
         last_modified=str(datetime.fromisoformat(last_modified)) if last_modified else None,
     )
     record = build_model_record(ctx)
-    # D9: the snapshot's stamp is the observation's captured_at, in the UTC "Z" form that build_model_record writes.
+    # D9: the snapshot is the observation's own. Its stamp is the observation's captured_at, in the UTC "Z" form that
+    # build_model_record writes; its metrics are every metric the observation holds, with its window and its null.
     stamp = observation.captured_at.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    return replace(record, metric_snapshot={**record.metric_snapshot, "captured_at": stamp})
+    snapshot_metrics = {name: {"value": m.value, "window": m.window.value} for name, m in metrics.items()}
+    return replace(record, metric_snapshot={"captured_at": stamp, "metrics": snapshot_metrics})
 
 
 def run_interpretation(

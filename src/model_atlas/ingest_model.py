@@ -124,13 +124,15 @@ def build_model_record(ctx: ModelContext) -> ModelRecord:
     mid = inp.model_id
     captured_at = _utc_iso_z()
 
-    # The metric snapshot (the dynamism input): the popularity counts the fetch returned as non-zero, at the fetch time.
-    # A zero or missing count is not written, since a stored 0 would be a faked observation.
-    metrics: dict[str, Any] = {}
+    # The metric snapshot (the dynamism input): the popularity counts the fetch returned as non-zero, at the fetch time,
+    # each with its window (HF's fixed semantics: downloads is a rolling 30-day count, likes is cumulative). A zero or
+    # missing count is not written, since a stored 0 would be a faked observation. ModelInput cannot tell 0 from missing,
+    # so this live path keeps that convention; the observation path (reread/driver.interpret_one) preserves nulls.
+    metrics: dict[str, dict[str, Any]] = {}
     if inp.likes:
-        metrics["likes"] = inp.likes
+        metrics["likes"] = {"value": float(inp.likes), "window": "cumulative"}
     if inp.downloads:
-        metrics["downloads"] = inp.downloads
+        metrics["downloads"] = {"value": float(inp.downloads), "window": "rolling-30d"}
 
     det = extract_deterministic(inp)
     pat = extract_patterns(

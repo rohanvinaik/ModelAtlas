@@ -127,6 +127,7 @@ CREATE TABLE IF NOT EXISTS model_metric_history (
     metric      TEXT,
     value       REAL,
     captured_at TEXT,
+    window      TEXT,
     PRIMARY KEY (model_id, metric, captured_at)
 );
 
@@ -299,9 +300,16 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
                metric      TEXT,
                value       REAL,
                captured_at TEXT,
+               window      TEXT,
                PRIMARY KEY (model_id, metric, captured_at)
            )"""
     )
+    # model_metric_history.window (W4.3): the window each value covers. A table created before the column existed lacks
+    # it, so the ALTER adds it; a row that predates the column reads window NULL.
+    try:
+        conn.execute("SELECT window FROM model_metric_history LIMIT 1")
+    except sqlite3.OperationalError:  # pragma: no cover — legacy schema only
+        conn.execute("ALTER TABLE model_metric_history ADD COLUMN window TEXT")
     # model_coherence (T-G3b): the same DDL as the _SCHEMA entry.
     conn.execute(
         """CREATE TABLE IF NOT EXISTS model_coherence (
@@ -427,26 +435,33 @@ def set_metadata(
 
 
 def record_metric_snapshot(
-    conn: sqlite3.Connection, model_id: str, metrics: dict[str, float], captured_at: str
+    conn: sqlite3.Connection, model_id: str, metrics: dict[str, dict[str, Any]], captured_at: str
 ) -> None:
-    """Record one time-stamped snapshot of a model's shifting metrics (downloads/likes/...).
-    Telemetry for velocity (T-Q3), not a canonical standing claim."""
-    for metric, value in metrics.items():
+    """Record one time-stamped snapshot of a model's shifting metrics (downloads/likes/...), each with its window.
+
+    `metrics` maps a metric name to {"value": float | None, "window": str}. Every metric gets a row. A None value (the
+    metric was not supplied) is stored as SQL NULL, never as 0.0. Telemetry for velocity (T-Q3), not a canonical
+    standing claim."""
+    for metric, entry in metrics.items():
+        value = entry["value"]
         conn.execute(
-            "INSERT OR REPLACE INTO model_metric_history (model_id, metric, value, captured_at) "
-            "VALUES (?, ?, ?, ?)",
-            (model_id, metric, float(value), captured_at),
+            "INSERT OR REPLACE INTO model_metric_history (model_id, metric, value, captured_at, window) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (model_id, metric, None if value is None else float(value), captured_at, entry["window"]),
         )
 
 
-def fetch_metric_history(conn: sqlite3.Connection, model_id: str, metric: str) -> list[tuple[str, float]]:
-    """A model's (captured_at, value) snapshots for one metric, oldest first."""
+def fetch_metric_history(
+    conn: sqlite3.Connection, model_id: str, metric: str
+) -> list[tuple[str, float | None, str]]:
+    """A model's (captured_at, value, window) snapshots for one metric, oldest first. value is None where the metric
+    was not supplied."""
     rows = conn.execute(
-        "SELECT captured_at, value FROM model_metric_history WHERE model_id = ? AND metric = ? "
+        "SELECT captured_at, value, window FROM model_metric_history WHERE model_id = ? AND metric = ? "
         "ORDER BY captured_at",
         (model_id, metric),
     ).fetchall()
-    return [(r[0], r[1]) for r in rows]
+    return [(r[0], r[1], r[2]) for r in rows]
 
 
 def record_coherence_reading(

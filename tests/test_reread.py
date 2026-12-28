@@ -324,11 +324,10 @@ def _observation(
     )
 
 
-def _restamp(record: ModelRecord, captured_at: str) -> ModelRecord:
-    """The record with only its metric snapshot's capture stamp replaced."""
-    return replace(
-        record, metric_snapshot={**record.metric_snapshot, "captured_at": captured_at}
-    )
+def _without_snapshot(record: ModelRecord) -> ModelRecord:
+    """The record with its metric snapshot emptied: the part the determinism check compares. The snapshot is sourced
+    from the observation (D9), so it is checked on its own."""
+    return replace(record, metric_snapshot={})
 
 
 def test_interpret_one_reads_the_frozen_observation_to_the_live_record(
@@ -363,8 +362,16 @@ def test_interpret_one_reads_the_frozen_observation_to_the_live_record(
     )
     record = interpret_one(_observation())
     assert built == [live]
-    assert _restamp(record, FROZEN_NOW) == build_model_record(live)
-    assert record.metric_snapshot["captured_at"] == OBS_CAPTURED_STAMP
+    assert _without_snapshot(record) == _without_snapshot(build_model_record(live))
+    assert record.metric_snapshot == {
+        "captured_at": OBS_CAPTURED_STAMP,
+        "metrics": {
+            "downloads": {"value": 40, "window": "rolling-30d"},
+            "downloads_all_time": {"value": 400, "window": "cumulative"},
+            "likes": {"value": 5, "window": "cumulative"},
+            "trending_score": {"value": None, "window": "hf-computed"},
+        },
+    }
     stamp = record.metric_snapshot["captured_at"]
     assert datetime.fromisoformat(stamp.replace("Z", "+00:00")) == OBS_CAPTURED
     assert record.model_id == OBS_ID
@@ -414,8 +421,14 @@ def test_interpret_one_reads_an_absent_card_and_config_as_get_detail_did(
         last_modified=None,
     )
     record = interpret_one(replace(base, metadata=empty))
-    assert _restamp(record, FROZEN_NOW) == build_model_record(live)
-    assert record.metric_snapshot["captured_at"] == OBS_CAPTURED_STAMP
+    assert _without_snapshot(record) == _without_snapshot(build_model_record(live))
+    assert record.metric_snapshot == {
+        "captured_at": OBS_CAPTURED_STAMP,
+        "metrics": {
+            "likes": {"value": None, "window": "cumulative"},
+            "downloads": {"value": None, "window": "rolling-30d"},
+        },
+    }
 
 
 def test_interpret_one_makes_no_network_call(monkeypatch: pytest.MonkeyPatch) -> None:

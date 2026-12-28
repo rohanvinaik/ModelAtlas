@@ -177,8 +177,8 @@ def test_a_growing_model_is_trending_and_its_depth_is_interpolated(conn):
     raised above its reach by activation, so its depth is interpolated (R18)."""
     _chain(conn)
     _trust(conn, "A")
-    db.record_metric_snapshot(conn, "A", {"downloads": 10.0}, T1)
-    db.record_metric_snapshot(conn, "A", {"downloads": 20.0}, T2)
+    db.record_metric_snapshot(conn, "A", {"downloads": {"value": 10.0, "window": "rolling-30d"}}, T1)
+    db.record_metric_snapshot(conn, "A", {"downloads": {"value": 20.0, "window": "rolling-30d"}}, T2)
 
     derive_evidence(conn)
 
