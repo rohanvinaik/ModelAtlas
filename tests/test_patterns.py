@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from model_atlas.extraction.patterns import (
     PatternResult,
-    _compute_card_quality,
     _detect_capabilities,
     _detect_chat_template,
     _detect_compatibility,
@@ -653,45 +652,6 @@ class TestDetectTrainingDatasets:
     def test_no_datasets(self):
         datasets = _detect_training_datasets("generic model", [])
         assert datasets == []
-
-
-class TestCardQuality:
-    def test_full_card(self):
-        card = """
-## Description
-A great model.
-
-## Usage
-Use it like this.
-
-## Training
-Trained on data.
-
-## Evaluation
-Results here.
-
-## Limitations
-Some limitations.
-
-## License
-MIT
-"""
-        score = _compute_card_quality(card)
-        assert score == 1.0
-
-    def test_empty_card(self):
-        assert _compute_card_quality("") == 0.0
-
-    def test_partial_card(self):
-        card = """
-## Description
-A great model.
-
-## Evaluation
-Results here.
-"""
-        score = _compute_card_quality(card)
-        assert 0.0 < score < 1.0
 
 
 class TestExtractIntegration:

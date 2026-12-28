@@ -14,7 +14,6 @@ import pytest
 
 import model_atlas.db as db
 import model_atlas.ingest_model as im
-from model_atlas.extraction import pipeline
 from model_atlas.extraction.deterministic import ModelInput
 from model_atlas.ingest_model import IngestReport, apply_record, build_model_record, ingest_model
 from model_atlas.record import from_jsonl, to_jsonl
@@ -197,7 +196,6 @@ def test_build_model_record_states_the_record_and_writes_nothing(monkeypatch: py
     monkeypatch.setattr(im, "retract_absent_card_rows", no_write)
     monkeypatch.setattr(db, "link_anchor", no_write)
     monkeypatch.setattr(db, "set_metadata", no_write)
-    monkeypatch.setattr(pipeline, "ensure_anchor", no_write)
 
     record = build_model_record(_ctx(TINY_INPUT, CARD, last_modified=LAST_MODIFIED))
 

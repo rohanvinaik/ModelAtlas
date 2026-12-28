@@ -222,14 +222,7 @@ def test_a_list_of_base_models_gives_one_link_per_base(conn: sqlite3.Connection)
     assert all(rv == "frontmatter:1" for *_, rv in links)
 
 
-def test_the_trusted_path_writes_no_tag_lineage_and_no_relationships(
-    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def _not_called(*args: object, **kwargs: object) -> None:
-        raise AssertionError("the trusted path must not run this step")
-
-    monkeypatch.setattr("model_atlas.extraction.pipeline.infer_relationships", _not_called)
-    monkeypatch.setattr("model_atlas.extraction.pipeline.extract_vibe_summary", _not_called)
+def test_the_trusted_path_writes_no_tag_lineage_and_no_relationships(conn: sqlite3.Connection) -> None:
     _ingest(conn, TINY_INPUT)  # no card: the tag-derived base must not become a link
     assert _links(conn, TINY) == []
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 from model_atlas.extraction.deterministic import ModelInput
 from model_atlas.extraction.deterministic import extract as extract_det
 from model_atlas.extraction.patterns import extract as extract_pat
-from model_atlas.extraction.vibes import extract_vibe_summary
 
 
 class TestDeterministic:
@@ -472,27 +471,3 @@ class TestNewPatterns:
         assert "fr" in langs
         assert "de" in langs
 
-
-class TestVibes:
-    def test_stub_returns_empty(self):
-        """Vibes are now delegated to the LLM via set_model_vibe tool."""
-        card = """# Model Card
-
-This is a state-of-the-art language model for code generation. It excels at Python.
-"""
-        vibe = extract_vibe_summary("test/Model", card_text=card)
-        assert vibe == ""
-
-    def test_stub_with_signals(self):
-        """Vibes stub returns empty even with structured signals."""
-        vibe = extract_vibe_summary(
-            "meta-llama/Llama-3.1-8B-Instruct",
-            pipeline_tag="text-generation",
-            author="meta-llama",
-        )
-        assert vibe == ""
-
-    def test_stub_empty_card(self):
-        """Vibes stub returns empty for empty input."""
-        vibe = extract_vibe_summary("test/Model", card_text="")
-        assert vibe == ""

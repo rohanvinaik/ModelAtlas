@@ -314,27 +314,6 @@ def _detect_training_datasets(searchable: str, tags: list[str]) -> list[str]:
     return list(set(datasets))
 
 
-def _compute_card_quality(card_text: str) -> float:
-    """Compute a completeness score (0-1) for a model card.
-
-    Checks for presence of key sections: description, usage, training,
-    evaluation, limitations, license.
-    """
-    if not card_text:
-        return 0.0
-
-    sections = [
-        r"(?:##?\s*(?:description|about|overview|introduction))",
-        r"(?:##?\s*(?:usage|how to use|getting started|quick start))",
-        r"(?:##?\s*(?:training|fine-?tuning|methodology))",
-        r"(?:##?\s*(?:evaluation|benchmark|results|performance))",
-        r"(?:##?\s*(?:limitation|bias|risk|ethical))",
-        r"(?:##?\s*(?:license|citation|acknowledgment))",
-    ]
-    found = sum(1 for s in sections if re.search(s, card_text, re.IGNORECASE))
-    return round(found / len(sections), 2)
-
-
 # base_model: tag subtype -> link relation
 _TAG_RELATION_MAP: dict[str, str] = {
     "finetune": "fine_tuned_from",
