@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import inspect
 import sqlite3
+from dataclasses import FrozenInstanceError, is_dataclass
 from pathlib import Path
 
 import pytest
 
 from model_atlas.config import CACHE_DIR, LEDGER_DB_PATH
-from model_atlas.reread.ledger import Disposition, Ledger
+from model_atlas.reread.ledger import CorpusIncompleteError, CoverageReport, Disposition, Ledger
 
 RUN = "run-1"
 ALL = list(Disposition)
@@ -271,3 +272,142 @@ class TestRunIndependence:
         assert one.counts()[Disposition.PLANNED] == 1
         assert two.counts()[Disposition.PLANNED] == 1
         assert two.counts()[Disposition.ACQUIRED] == 0
+
+
+class TestAcquired:
+    def test_acquired_is_exactly_the_acquired_ids_sorted_by_id(self, ledger: Ledger) -> None:
+        ledger.plan(["f", "e", "d", "c", "b", "a"])
+        ledger.record("d", Disposition.ACQUIRED)
+        ledger.record("b", Disposition.ACQUIRED)
+        ledger.record("a", Disposition.UNAVAILABLE)
+        ledger.record("c", Disposition.EXCLUDED)
+        ledger.record("e", Disposition.UNRESOLVED)
+        assert ledger.acquired() == ["b", "d"]
+
+    def test_acquired_is_empty_when_no_item_is_acquired(self, ledger: Ledger) -> None:
+        ledger.plan(["a", "b"])
+        ledger.record("a", Disposition.UNAVAILABLE)
+        assert ledger.acquired() == []
+
+    def test_acquired_is_empty_for_a_run_with_no_records(self, ledger: Ledger) -> None:
+        assert ledger.acquired() == []
+
+    def test_an_unresolved_item_retried_to_acquired_is_listed(self, ledger: Ledger) -> None:
+        ledger.plan(["m"])
+        ledger.record("m", Disposition.UNRESOLVED)
+        assert ledger.acquired() == []
+        ledger.record("m", Disposition.ACQUIRED)
+        assert ledger.acquired() == ["m"]
+
+    def test_acquired_is_per_run(self, path: Path) -> None:
+        one = Ledger(path, run_id="run-1")
+        two = Ledger(path, run_id="run-2")
+        one.record("x", Disposition.ACQUIRED)
+        assert one.acquired() == ["x"]
+        assert two.acquired() == []
+
+
+class TestCoverage:
+    def test_a_membership_all_terminal_over_a_complete_run_is_complete(self, ledger: Ledger) -> None:
+        ledger.plan(["a", "b", "c"])
+        ledger.record("a", Disposition.ACQUIRED)
+        ledger.record("b", Disposition.UNAVAILABLE)
+        ledger.record("c", Disposition.EXCLUDED)
+        report = ledger.coverage(frozenset({"a", "b", "c"}))
+        assert report.complete
+        assert report.uncovered == ()
+
+    @pytest.mark.parametrize("held", TERMINAL, ids=lambda d: d.value)
+    def test_each_terminal_disposition_covers_its_member(self, ledger: Ledger, held: Disposition) -> None:
+        ledger.record("m", held)
+        report = ledger.coverage(frozenset({"m"}))
+        assert report.uncovered == ()
+        assert report.complete
+
+    def test_a_membership_id_absent_from_the_ledger_is_uncovered_and_incomplete(self, ledger: Ledger) -> None:
+        ledger.plan(["a"])
+        ledger.record("a", Disposition.ACQUIRED)
+        report = ledger.coverage(frozenset({"a", "b"}))
+        assert report.uncovered == ("b",)
+        assert not report.complete
+
+    def test_an_empty_ledger_against_a_non_empty_membership_reads_incomplete(self, ledger: Ledger) -> None:
+        report = ledger.coverage(frozenset({"a", "b"}))
+        assert report.uncovered == ("a", "b")
+        assert not report.complete
+
+    @pytest.mark.parametrize("held", [Disposition.PLANNED, Disposition.UNRESOLVED], ids=lambda d: d.value)
+    def test_a_membership_id_still_planned_or_unresolved_is_uncovered_and_incomplete(
+        self, ledger: Ledger, held: Disposition
+    ) -> None:
+        ledger.plan(["a", "b"])
+        ledger.record("a", Disposition.ACQUIRED)
+        ledger.record("b", held)
+        report = ledger.coverage(frozenset({"a", "b"}))
+        assert report.uncovered == ("b",)
+        assert not report.complete
+
+    def test_uncovered_is_sorted_by_id(self, ledger: Ledger) -> None:
+        report = ledger.coverage(frozenset({"d", "b", "f", "a", "e", "c"}))
+        assert report.uncovered == ("a", "b", "c", "d", "e", "f")
+
+    def test_members_is_the_size_of_the_membership(self, ledger: Ledger) -> None:
+        assert ledger.coverage(frozenset()).members == 0
+        assert ledger.coverage(frozenset({"a", "b", "c"})).members == 3
+
+    def test_the_count_fields_match_counts(self, ledger: Ledger) -> None:
+        """The five counts are pairwise distinct (1 to 5), so a field read from the wrong disposition shows."""
+        shape = {
+            Disposition.PLANNED: 1,
+            Disposition.ACQUIRED: 2,
+            Disposition.UNAVAILABLE: 3,
+            Disposition.EXCLUDED: 4,
+            Disposition.UNRESOLVED: 5,
+        }
+        members: set[str] = set()
+        for disposition, n in shape.items():
+            for i in range(n):
+                model_id = f"{disposition.value.lower()}-{i}"
+                members.add(model_id)
+                ledger.record(model_id, disposition)
+        report = ledger.coverage(frozenset(members))
+        tally = ledger.counts()
+        assert (report.planned, report.acquired, report.unavailable, report.excluded, report.unresolved) == (1, 2, 3, 4, 5)
+        assert report.planned == tally[Disposition.PLANNED]
+        assert report.acquired == tally[Disposition.ACQUIRED]
+        assert report.unavailable == tally[Disposition.UNAVAILABLE]
+        assert report.excluded == tally[Disposition.EXCLUDED]
+        assert report.unresolved == tally[Disposition.UNRESOLVED]
+
+    def test_an_acquired_id_outside_the_membership_is_not_uncovered(self, ledger: Ledger) -> None:
+        ledger.plan(["a"])
+        ledger.record("a", Disposition.ACQUIRED)
+        ledger.record("x", Disposition.ACQUIRED)
+        report = ledger.coverage(frozenset({"a"}))
+        assert report.uncovered == ()
+        assert report.complete
+
+    @pytest.mark.parametrize("held", [Disposition.PLANNED, Disposition.UNRESOLVED], ids=lambda d: d.value)
+    def test_a_planned_or_unresolved_id_outside_the_membership_still_blocks_completion(
+        self, ledger: Ledger, held: Disposition
+    ) -> None:
+        ledger.plan(["a"])
+        ledger.record("a", Disposition.ACQUIRED)
+        ledger.record("z", held)
+        report = ledger.coverage(frozenset({"a"}))
+        assert "z" not in report.uncovered
+        assert report.uncovered == ()
+        assert not report.complete
+
+
+class TestCoverageReport:
+    def test_the_report_is_a_frozen_dataclass(self, ledger: Ledger) -> None:
+        report = ledger.coverage(frozenset())
+        assert is_dataclass(CoverageReport)
+        with pytest.raises(FrozenInstanceError):
+            setattr(report, "complete", False)
+
+
+class TestCorpusIncompleteError:
+    def test_it_is_an_exception_subclass(self) -> None:
+        assert issubclass(CorpusIncompleteError, Exception)

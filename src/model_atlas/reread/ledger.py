@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
@@ -27,7 +28,10 @@ class Disposition(str, Enum):
     PLANNED = "PLANNED"
     ACQUIRED = "ACQUIRED"  # a sealed observation was written
     UNAVAILABLE = "UNAVAILABLE"  # the repository is definitively gone (repo-missing)
-    EXCLUDED = "EXCLUDED"  # not admitted by the membership policy
+    # EXCLUDED is a RESERVED terminal disposition for a planned member later excluded by a post-fetch policy. The
+    # acquisition flow in this change does not emit it: the corpus boundary (discovered vs admitted) lives in the
+    # membership manifest, not the ledger. coverage() still counts EXCLUDED for completeness.
+    EXCLUDED = "EXCLUDED"
     UNRESOLVED = "UNRESOLVED"  # a transient failure (unreachable); needs a retry
 
 
@@ -43,6 +47,29 @@ CREATE TABLE IF NOT EXISTS dispositions (
     PRIMARY KEY (run_id, model_id)
 )
 """
+
+
+class CorpusIncompleteError(Exception):
+    """Raised by a caller that asks for derive over an incomplete corpus. Defined here; the derive DAG raises it."""
+
+
+@dataclass(frozen=True)
+class CoverageReport:
+    """One run's completion measured against an admitted membership: the shared check of design D5.
+
+    ``members`` is the size of the membership. ``uncovered`` lists, sorted, the admitted ids with no terminal disposition
+    (absent, PLANNED or UNRESOLVED). The five counts tally every row of the run through ``Ledger.counts``, not only the
+    membership. ``complete`` holds only when ``Ledger.is_complete`` holds and nothing is uncovered.
+    """
+
+    members: int
+    acquired: int
+    unavailable: int
+    excluded: int
+    unresolved: int
+    planned: int
+    uncovered: tuple[str, ...]
+    complete: bool
 
 
 class Ledger:
@@ -113,6 +140,14 @@ class Ledger:
         ).fetchall()
         return [row[0] for row in rows]
 
+    def acquired(self) -> list[str]:
+        """The ids of this run's ACQUIRED items, sorted by id: the items whose sealed observation was written."""
+        rows = self._conn.execute(
+            "SELECT model_id FROM dispositions WHERE run_id = ? AND disposition = ? ORDER BY model_id",
+            (self._run_id, Disposition.ACQUIRED.value),
+        ).fetchall()
+        return [row[0] for row in rows]
+
     def is_complete(self) -> bool:
         """True iff no item of this run is PLANNED or UNRESOLVED: every planned item reached a terminal disposition.
 
@@ -124,3 +159,23 @@ class Ledger:
             (self._run_id, Disposition.PLANNED.value, Disposition.UNRESOLVED.value),
         ).fetchone()
         return not row[0]
+
+    def coverage(self, membership: frozenset[str]) -> CoverageReport:
+        """Measure this run's completion against an admitted membership. Coverage is by membership, not by row count.
+
+        An admitted id with no terminal disposition (absent, PLANNED or UNRESOLVED) is uncovered, so an admitted id that
+        was never recorded is uncovered. Rows outside the membership never appear in ``uncovered``, but ``is_complete``
+        reads every row of the run, so a PLANNED or UNRESOLVED row outside the membership still makes the run incomplete.
+        """
+        uncovered = tuple(sorted(m for m in membership if self.disposition(m) not in _TERMINAL))
+        tally = self.counts()
+        return CoverageReport(
+            members=len(membership),
+            acquired=tally[Disposition.ACQUIRED],
+            unavailable=tally[Disposition.UNAVAILABLE],
+            excluded=tally[Disposition.EXCLUDED],
+            unresolved=tally[Disposition.UNRESOLVED],
+            planned=tally[Disposition.PLANNED],
+            uncovered=uncovered,
+            complete=self.is_complete() and not uncovered,
+        )
