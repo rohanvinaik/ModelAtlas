@@ -9,7 +9,7 @@ import pytest
 
 from model_atlas import admin
 from model_atlas import db
-from model_atlas.coherence import (
+from model_atlas.health_audit import (
     check_anchor_orphans,
     check_anchor_oversaturation,
     check_bank_correlations,

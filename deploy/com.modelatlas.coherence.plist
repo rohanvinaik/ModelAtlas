@@ -20,7 +20,7 @@
     <array>
         <string>/Users/rohanvinaik/tools/infrastructure/ModelAtlas/.venv/bin/python</string>
         <string>-m</string>
-        <string>model_atlas.coherence</string>
+        <string>model_atlas.health_audit</string>
     </array>
 
     <key>WorkingDirectory</key>

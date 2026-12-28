@@ -16,15 +16,15 @@ Read-only checks that surface drift over time:
 Every check is *read-only*. The audit is a maintenance loop, not an
 automated rollback — output is a structured dict for the caller to act on.
 
-CLI usage (via ``model_atlas.coherence``)::
+CLI usage (via ``model_atlas.health_audit``)::
 
-    python -m model_atlas.coherence            # full report to stdout
-    python -m model_atlas.coherence --json     # machine-readable
+    python -m model_atlas.health_audit         # full report to stdout
+    python -m model_atlas.health_audit --json  # machine-readable
 
 For programmatic use::
 
-    from model_atlas import coherence
-    report = coherence.run_audit(conn)
+    from model_atlas import health_audit
+    report = health_audit.run_audit(conn)
     if report["anchors"]["oversaturated"]:
         ...
 """
@@ -349,7 +349,7 @@ def format_report_human(report: CoherenceReport) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point: ``python -m model_atlas.coherence``."""
+    """CLI entry point: ``python -m model_atlas.health_audit``."""
     parser = argparse.ArgumentParser(description="Run the coherence audit.")
     parser.add_argument(
         "--json", action="store_true", help="Emit JSON instead of Markdown."

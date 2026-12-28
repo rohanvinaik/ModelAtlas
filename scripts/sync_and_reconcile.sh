@@ -125,7 +125,7 @@ done
 # --- 3. Run coherence audit ---------------------------------------------------
 
 log "coherence audit"
-"$PYTHON" -m model_atlas.coherence
+"$PYTHON" -m model_atlas.health_audit
 
 # --- 4. Rotate audit log if needed --------------------------------------------
 
