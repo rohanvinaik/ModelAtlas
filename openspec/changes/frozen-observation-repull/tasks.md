@@ -47,19 +47,21 @@ change's `design.md`.
 
 ## 3. Wave 3 — the two DAGs, the ledger, the dispatcher (needs Waves 1–2)
 
-- [ ] 3.1 The durable completion ledger (`planned → acquired / confirmed-unavailable / excluded /
+- [x] 3.1 The durable completion ledger (`planned → acquired / confirmed-unavailable / excluded /
   unresolved`), persisted across restarts; replaces the in-memory `seen`. Verify: a simulated restart
   repeats no completed work and writes no duplicate metric/audit row; gate.
-- [ ] 3.2 The acquisition DAG (Hamilton nodes: discover → resolve_membership → plan_observations →
+- [x] 3.2 The acquisition DAG (Hamilton nodes: discover → resolve_membership → plan_observations →
   dispatch_acquisition → verify_and_index → validate_coverage → seal_snapshot) + the `dispatcher` interface
   to `squishos-fleet` (shard; submit `acquire_one`; stream observations + `fleet.schedule.record/1` cost
   lines). Verify: a stub dispatcher drives the DAG to a sealed snapshot over a small set; coverage is
   validated before seal; gate.
-- [ ] 3.3 The interpretation DAG (snapshot_manifest → plan_extraction → dispatch_extraction →
+- [x] 3.3 The interpretation DAG (snapshot_manifest → plan_extraction → dispatch_extraction →
   validate_record_coverage → apply_records → derive_evidence → evaluate_and_audit → publish_network) +
   harden `reread/` (bind the unused `source` and `shard_size`; derive runs ONLY on verified completion from
   the ledger, never iterator exhaustion). Verify: an incomplete ledger blocks derive; a complete one derives
   over the full set; a fresh-staging DB is built; gate.
+
+- [x] W3.1b (emergent, mid-Wave-3): the ledger gained the ONE shared completion check both DAGs consume — Ledger.acquired(), Ledger.coverage(membership) -> CoverageReport, CorpusIncompleteError (so coverage is not duplicated per DAG).
 
 ## 4. Wave 4 — the engine/fetch fixes + temporal + the live wrapper (needs Wave 1; disjoint)
 
