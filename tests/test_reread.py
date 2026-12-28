@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import inspect
 import json
+import socket
 import sqlite3
 from collections.abc import Callable, Iterator
+from dataclasses import replace
+from datetime import datetime, timezone
 from typing import Any
 
 import pytest
@@ -19,12 +22,13 @@ from hamilton import driver as hamilton_driver  # type: ignore[import-untyped]
 import model_atlas.db as db
 import model_atlas.derive as derive_module
 import model_atlas.ingest_model as im
+from model_atlas.acquisition import observation as frozen
 from model_atlas.derive import DeriveReport
 from model_atlas.extraction.deterministic import ModelInput
 from model_atlas.ingest_model import apply_record, build_model_record
-from model_atlas.record import from_jsonl, to_jsonl
-from model_atlas.reread import RereadReport, nodes
-from model_atlas.reread.driver import reread_one, run_reread
+from model_atlas.record import ModelRecord, from_jsonl, to_jsonl
+from model_atlas.reread import RereadReport, driver, nodes
+from model_atlas.reread.driver import interpret_one, run_reread
 from model_atlas.sources.base import SourceAdapter, SourceSearchResult
 from model_atlas.sources.context import ModelContext
 
@@ -189,13 +193,200 @@ def test_corpus_model_ids_lists_only_the_huggingface_rows() -> None:
     assert sorted(nodes.corpus_model_ids(conn)) == ["acme/hf-one", "acme/hf-two"]
 
 
-def test_reread_one_returns_the_record_line_and_takes_no_connection() -> None:
-    source = _Source()
-    line = reread_one(TINY, source=source)
-    assert line == to_jsonl(build_model_record(CONTEXTS[TINY]))
-    assert from_jsonl(line).model_id == TINY
-    assert source.fetched == [TINY]
-    assert list(inspect.signature(reread_one).parameters) == ["model_id", "source"]
+OBS_ID = "acme/Frozen-Model-7B"
+OBS_SHA = "0123456789abcdef0123456789abcdef01234567"
+OBS_CAPTURED = datetime(2026, 12, 27, 12, 0, tzinfo=timezone.utc)
+OBS_CREATED = datetime(2024, 3, 1, 9, 30, tzinfo=timezone.utc)
+OBS_MODIFIED = datetime(2026, 11, 2, 18, 5, 7, 123456, tzinfo=timezone.utc)
+OBS_CONFIG = {
+    "architectures": ["LlamaForCausalLM"],
+    "model_type": "llama",
+    "max_position_embeddings": 32768,
+    "hidden_size": 4096,
+    "num_hidden_layers": 32,
+    "num_attention_heads": 32,
+    "num_key_value_heads": 8,
+    "vocab_size": 32000,
+}
+OBS_SAFETENSORS = {"parameters": {"BF16": 7_000_000_000}, "total": 7_000_000_000}
+OBS_TAGS = ("transformers", "safetensors", "text-generation", "license:apache-2.0", "en")
+OBS_PRESENT = frozen.Probe(state=frozen.Reachability.PRESENT, error_class=None)
+OBS_ABSENT = frozen.Probe(state=frozen.Reachability.ABSENT, error_class=None)
+OBS_CAPTURED_STAMP = "2026-12-27T12:00:00Z"  # OBS_CAPTURED in the UTC "Z" form the metric snapshot uses
+
+
+def _observation(
+    config_text: str | None = json.dumps(OBS_CONFIG), readme_text: str | None = CARD
+) -> frozen.Observation:
+    """A recorded observation of OBS_ID. A file that was not present has no artifact and an absent probe."""
+    files: dict[str, frozen.Artifact] = {}
+    if config_text is not None:
+        files["config.json"] = frozen.Artifact(
+            filename="config.json", revision=OBS_SHA, text=config_text
+        )
+    if readme_text is not None:
+        files["README.md"] = frozen.Artifact(
+            filename="README.md", revision=OBS_SHA, text=readme_text
+        )
+    return frozen.Observation(
+        model_id=OBS_ID,
+        captured_at=OBS_CAPTURED,
+        huggingface_hub_version="1.4.1",
+        endpoint="https://huggingface.co",
+        sha=OBS_SHA,
+        call_params=frozen.CallParams(
+            expand=None, files_metadata=False, securityStatus=False
+        ),
+        metadata=frozen.MetadataBlock(
+            fields={
+                "id": OBS_ID,
+                "author": "acme",
+                "sha": OBS_SHA,
+                "created_at": OBS_CREATED.isoformat(),
+                "last_modified": OBS_MODIFIED.isoformat(),
+                "private": False,
+                "disabled": False,
+                "gated": False,
+                "library_name": "transformers",
+                "pipeline_tag": "text-generation",
+                "tags": list(OBS_TAGS),
+                "safetensors": OBS_SAFETENSORS,
+                "card_data": {
+                    "base_model": "acme/Frozen-Base-7B",
+                    "license": "apache-2.0",
+                    "pipeline_tag": "text-generation",
+                },
+                "config": {"architectures": ["LlamaForCausalLM"], "model_type": "llama"},
+            },
+            metrics={
+                "downloads": frozen.Metric(value=40, window=frozen.Window.ROLLING_30D),
+                "downloads_all_time": frozen.Metric(
+                    value=400, window=frozen.Window.CUMULATIVE
+                ),
+                "likes": frozen.Metric(value=5, window=frozen.Window.CUMULATIVE),
+                "trending_score": frozen.Metric(
+                    value=None, window=frozen.Window.HF_COMPUTED
+                ),
+            },
+        ),
+        reachability=frozen.ReachabilityBlock(
+            gated=False,
+            private=False,
+            disabled=False,
+            metadata=OBS_PRESENT,
+            artifacts={
+                "config.json": OBS_PRESENT if config_text is not None else OBS_ABSENT,
+                "README.md": OBS_PRESENT if readme_text is not None else OBS_ABSENT,
+            },
+        ),
+        artifacts=frozen.ArtifactBlock(files=files),
+    )
+
+
+def _restamp(record: ModelRecord, captured_at: str) -> ModelRecord:
+    """The record with only its metric snapshot's capture stamp replaced."""
+    return replace(
+        record, metric_snapshot={**record.metric_snapshot, "captured_at": captured_at}
+    )
+
+
+def test_interpret_one_reads_the_frozen_observation_to_the_live_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built: list[ModelContext] = []
+    build = driver.build_model_record
+
+    def spy(ctx: ModelContext) -> ModelRecord:
+        built.append(ctx)
+        return build(ctx)
+
+    monkeypatch.setattr(driver, "build_model_record", spy)
+    live = ModelContext(
+        model_input=ModelInput(
+            model_id=OBS_ID,
+            author="acme",
+            pipeline_tag="text-generation",
+            tags=list(OBS_TAGS),
+            library_name="transformers",
+            likes=5,
+            downloads=40,
+            created_at=str(OBS_CREATED),
+            license_str="",
+            safetensors_info=OBS_SAFETENSORS,
+            config=OBS_CONFIG,
+            source="huggingface",
+        ),
+        card_text=CARD,
+        base_model="acme/Frozen-Base-7B",
+        last_modified=str(OBS_MODIFIED),
+    )
+    record = interpret_one(_observation())
+    assert built == [live]
+    assert _restamp(record, FROZEN_NOW) == build_model_record(live)
+    assert record.metric_snapshot["captured_at"] == OBS_CAPTURED_STAMP
+    stamp = record.metric_snapshot["captured_at"]
+    assert datetime.fromisoformat(stamp.replace("Z", "+00:00")) == OBS_CAPTURED
+    assert record.model_id == OBS_ID
+    round_tripped = frozen.from_jsonl(frozen.to_jsonl(_observation()))
+    assert interpret_one(round_tripped) == record
+
+
+@pytest.mark.parametrize("config_text", [None, "{not json"])
+def test_interpret_one_reads_an_absent_card_and_config_as_get_detail_did(
+    config_text: str | None,
+) -> None:
+    base = _observation(config_text=config_text, readme_text=None)
+    empty = frozen.MetadataBlock(
+        fields={
+            "id": OBS_ID,
+            "author": None,
+            "pipeline_tag": None,
+            "tags": None,
+            "library_name": None,
+            "created_at": None,
+            "last_modified": None,
+            "safetensors": None,
+            "card_data": None,
+        },
+        metrics={
+            "likes": frozen.Metric(value=None, window=frozen.Window.CUMULATIVE),
+            "downloads": frozen.Metric(value=None, window=frozen.Window.ROLLING_30D),
+        },
+    )
+    live = ModelContext(
+        model_input=ModelInput(
+            model_id=OBS_ID,
+            author="",
+            pipeline_tag="",
+            tags=[],
+            library_name="",
+            likes=0,
+            downloads=0,
+            created_at=None,
+            license_str="",
+            safetensors_info=None,
+            config=None,
+            source="huggingface",
+        ),
+        card_text="",
+        base_model=None,
+        last_modified=None,
+    )
+    record = interpret_one(replace(base, metadata=empty))
+    assert _restamp(record, FROZEN_NOW) == build_model_record(live)
+    assert record.metric_snapshot["captured_at"] == OBS_CAPTURED_STAMP
+
+
+def test_interpret_one_makes_no_network_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("interpret_one opened a socket")
+
+    monkeypatch.setattr(socket, "socket", refuse)
+    assert interpret_one(_observation()).model_id == OBS_ID
+
+
+def test_interpret_one_takes_the_observation_alone() -> None:
+    assert list(inspect.signature(interpret_one).parameters) == ["observation"]
 
 
 def test_apply_report_applies_each_record_and_sums_the_ingest_counts() -> None:
