@@ -45,16 +45,16 @@ at dispatch and serializes any pair that shares a file into different waves.**
 
 ## 2. Wave 2 — the live rewires + the fixture migration
 
-- [ ] 2.1 One population path — rewire the live tools onto the spine (D1). Files: `server.py`. The HF
+- [~] 2.1 SUPERSEDED by R44 — hf_search_models/query.search/hf_build_index RETIRE (Wave 3); a clean thin HF-API wrapper replaces the live-HF capability. hf_get_model_detail retired-key filter folds into Wave 3. Original text: one population path — rewire the live tools onto the spine (D1). Files: `server.py`. The HF
   branch of `hf_build_index` ingests each model via `ingest_model(conn, model_id, source=adapter)`
   (drop `extract_batch`); `hf_search_models` serves `navigate` (drop the `query.search` import); remove
   `_find_models_without_vibes`, the `vibes_needed`/`vibes_hint` reply fields, and the stale
   `set_model_vibe` hint. Verify: both tools route through the spine; the HF index writes knowable-stamped
   rows; eval holds (+tests).
-- [ ] 2.2 Remove the vibe product from live search (D7). Files: `query.py`, `_formatting.py`,
+- [x] 2.2 Remove the vibe product from live search (D7). Files: `query.py`, `_formatting.py`,
   `query_navigate.py`. Drop the reads of `vibe_summary` and `vibe_e/p/a` and the result fields that
   expose them. Verify: no result carries a vibe field; eval holds (+tests).
-- [ ] 2.3 Migrate the test fixtures off the unaudited raw writers (D8). Files: `tests/conftest.py` + the
+- [x] 2.3 (bulk, 274/308) Migrate the test fixtures off the unaudited raw writers (D8). Files: `tests/conftest.py` + the
   ~20 test files that call `get_or_create_anchor`/`insert_model`/`set_position`/`add_link`. Replace with
   `admin.insert_canonical`/`patch_field` or the reconciler, preserving each test's intent. Verify: the
   full suite green on both venvs via the audited writers (this unblocks wave 3's raw-writer deletion).
