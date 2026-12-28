@@ -30,18 +30,20 @@ change's `design.md`.
 
 ## 2. Wave 2 — acquire, discover, interpret (needs Wave 1)
 
-- [ ] 2.1 `acquire_one(model_id) → hf-observation`: the client → a sealed frozen observation; records
+- [x] 2.1 `acquire_one(model_id) → hf-observation`: the client → a sealed frozen observation; records
   reachability, null≠zero, window-labeled metrics; a mandatory datum `unreachable` → NOT sealed. Verify: a
   recorded fixture acquires to a valid sealed observation; an unreachable mandatory datum leaves it
   unsealed; gate.
-- [ ] 2.2 Discovery + membership. Full-inventory discovery over `list_models` (candidates beyond the
+- [x] 2.2 Discovery + membership. Full-inventory discovery over `list_models` (candidates beyond the
   existing table) + a declared membership-policy predicate recorded in the manifest (the boundary knob;
   value set at the launch review, D6). Verify: discovery yields candidates not in the network (mocked
   listing); membership admits per policy; the manifest carries the boundary; gate.
-- [ ] 2.3 Split the remote unit: `interpret_one(observation) → ModelRecord` via `build_model_record` over
+- [x] 2.3 Split the remote unit: `interpret_one(observation) → ModelRecord` via `build_model_record` over
   the frozen observation, no network; `reread_one` retires in favour of acquire+interpret. Verify:
   `interpret_one` over a frozen observation equals `build_model_record` over the equivalent live context
   (determinism); no HF access; gate.
+
+- [x] W-rev (emergent, mid-Wave-2): the frozen-observation record was made faithful to §C.5 — dict-based per-file blocks, verbatim ModelInfo projection, optional sha, companions — so acquire can capture comprehensively (R45). Reworked W1.2/W1.3; D9 recorded (snapshot carries observation-time).
 
 ## 3. Wave 3 — the two DAGs, the ledger, the dispatcher (needs Waves 1–2)
 
