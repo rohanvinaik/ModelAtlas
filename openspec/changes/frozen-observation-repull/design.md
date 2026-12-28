@@ -104,10 +104,11 @@ observed — never the interpretation time; re-interpreting an old observation m
 with a recent time (that would break velocity). It also preserves null (unreported ≠ 0) and the window
 labels from the observation's `metrics`. So the snapshot is threaded `observation → interpret → record`, not
 reconstructed through `ModelInput` (whose `likes or 0` collapses null→0 and drops windows). Concretely:
-`interpret_one` builds the record via `build_model_record`, then overrides `record.metric_snapshot` with
-`{captured_at: obs.captured_at, metrics: obs.metadata.metrics}` (window-labeled, null-preserving).
-Implemented in the W2.3 re-dispatch; the fuller snapshot schema (windows, `downloads_all_time`) lands in
-Wave 4's temporal task.
+`interpret_one` builds the record via `build_model_record`, then overrides
+`record.metric_snapshot['captured_at']` with `obs.captured_at` (the velocity-critical fix — done in W2.3).
+The metric-CONTENT override (null-preserving, window-labeled, sourced from `obs.metadata.metrics`) and the
+fuller snapshot schema (`downloads_all_time`) land in Wave 4's temporal task, which reworks
+`record_metric_snapshot` accordingly.
 
 ## Risks / Trade-offs
 
