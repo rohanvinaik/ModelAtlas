@@ -411,7 +411,7 @@ Model data is mostly static. Parameter counts, architectures, and training data 
 
 ```
 src/model_atlas/
-├── server.py              MCP tool definitions (8 tools via FastMCP)
+├── server.py              MCP tool definitions (5 tools via FastMCP)
 ├── query.py               Query engines: navigate(), search(), compare(), lineage()
 ├── query_types.py         Data classes: StructuredQuery, NavigationResult, SearchResult, ...
 ├── spreading.py           Bellman-Ford spreading activation

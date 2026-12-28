@@ -5,14 +5,9 @@ from __future__ import annotations
 import json
 
 from model_atlas import db
-from model_atlas.search.structured import StructuredResult
 from model_atlas.server import (
-    _build_index_huggingface,
-    _find_models_without_vibes,
     hf_compare_models,
     hf_get_model_detail,
-    hf_index_status,
-    hf_search_models,
     navigate_models,
 )
 
@@ -46,6 +41,51 @@ class TestHfGetModelDetail:
         assert "positions" in result
         assert "anchors" in result
 
+    def test_retired_metadata_is_not_surfaced(self, populated_conn, monkeypatch):
+        """R32/D7: the vibe product, the legacy quality_* keys and the two LLM
+        summaries are not surfaced. The stored rows persist; only the detail
+        response drops them.
+        """
+        model_id = "meta-llama/Llama-3.1-8B-Instruct"
+        retired = (
+            "vibe_summary",
+            "vibe_summary_source",
+            "vibe_e",
+            "vibe_p",
+            "vibe_a",
+            "quality_score",
+            "smol_summary",
+            "qwen_summary",
+        )
+        for key in retired:
+            db.set_metadata(populated_conn, model_id, key, "x", "str")
+        populated_conn.commit()
+        _patch_db(monkeypatch, populated_conn)
+        metadata = json.loads(hf_get_model_detail(model_id))["metadata"]
+        assert not set(retired) & set(metadata)
+        stored = db.get_model(populated_conn, model_id)["metadata"]
+        assert set(retired) <= set(stored)
+
+    def test_held_metadata_is_surfaced(self, populated_conn, monkeypatch):
+        """R32 decision 2: gemini_*, web_* and benchmark:* are held content and
+        are not filtered.
+        """
+        model_id = "meta-llama/Llama-3.1-8B-Instruct"
+        held = (
+            "license",
+            "gemini_summary",
+            "gemini_verdict",
+            "web_summary",
+            "benchmark:mmlu",
+        )
+        for key in held:
+            db.set_metadata(populated_conn, model_id, key, "x", "str")
+        populated_conn.commit()
+        _patch_db(monkeypatch, populated_conn)
+        metadata = json.loads(hf_get_model_detail(model_id))["metadata"]
+        assert set(held) <= set(metadata)
+        assert metadata["license"] == {"value": "x", "type": "str"}
+
 
 class TestHfCompareModels:
     def test_compare_returns_structure(self, populated_conn, monkeypatch):
@@ -59,45 +99,6 @@ class TestHfCompareModels:
         assert "shared_anchors" in result
         assert "jaccard_similarity" in result
         assert "bank_deltas" in result
-
-
-class TestHfIndexStatus:
-    def test_returns_stats(self, populated_conn, monkeypatch):
-        _patch_db(monkeypatch, populated_conn)
-        result = json.loads(hf_index_status())
-        assert result["total_models"] == 4
-        assert result["total_anchors"] > 0
-
-
-class TestFindModelsWithoutVibes:
-    def test_finds_models_lacking_vibes(self, populated_conn):
-        # None of the fixture models have vibes
-        missing = _find_models_without_vibes(
-            populated_conn,
-            ["meta-llama/Llama-3.1-8B-Instruct", "Qwen/Qwen2.5-Coder-1.5B"],
-        )
-        assert "meta-llama/Llama-3.1-8B-Instruct" in missing
-        assert "Qwen/Qwen2.5-Coder-1.5B" in missing
-
-    def test_excludes_models_with_vibes(self, populated_conn):
-        # Add a vibe to one model
-        db.set_metadata(
-            populated_conn,
-            "meta-llama/Llama-3.1-8B-Instruct",
-            "vibe_summary",
-            "A great model.",
-            "str",
-        )
-        populated_conn.commit()
-        missing = _find_models_without_vibes(
-            populated_conn,
-            ["meta-llama/Llama-3.1-8B-Instruct", "Qwen/Qwen2.5-Coder-1.5B"],
-        )
-        assert "meta-llama/Llama-3.1-8B-Instruct" not in missing
-        assert "Qwen/Qwen2.5-Coder-1.5B" in missing
-
-    def test_empty_list(self, populated_conn):
-        assert _find_models_without_vibes(populated_conn, []) == []
 
 
 class TestNavigateModels:
@@ -171,106 +172,3 @@ class TestNavigateModels:
             assert "seed_similarity" in r["score_breakdown"]
             assert "positions" in r
             assert "anchors" in r
-
-
-def _make_structured_result(model_id="test/Model", rank=0):
-    """Create a mock StructuredResult for testing."""
-    return StructuredResult(
-        model_id=model_id,
-        author=model_id.split("/")[0] if "/" in model_id else "",
-        likes=100,
-        downloads=5000,
-        pipeline_tag="text-generation",
-        tags=["text-generation"],
-        library_name="transformers",
-        license="apache-2.0",
-        card_text="A test model.",
-        rank=rank,
-        raw={"created_at": "2025-01-01"},
-    )
-
-
-class TestHfSearchModels:
-    def _patch_search(self, monkeypatch, conn, candidates=None):
-        """Patch both DB and structured search for hf_search_models."""
-        _patch_db(monkeypatch, conn)
-        if candidates is None:
-            candidates = [_make_structured_result("test/A", 0)]
-        monkeypatch.setattr(
-            "model_atlas.server.structured.search", lambda **kw: candidates
-        )
-
-    def test_empty_network_returns_fuzzy_fallback(self, conn, monkeypatch):
-        self._patch_search(monkeypatch, conn)
-        result = json.loads(hf_search_models("test query"))
-        assert result["network_status"] == "empty"
-        assert "hint" in result
-        assert result["total_candidates"] == 1
-
-    def test_populated_network_returns_network_results(
-        self, populated_conn, monkeypatch
-    ):
-        self._patch_search(monkeypatch, populated_conn)
-        result = json.loads(hf_search_models("instruct model"))
-        assert result["network_status"] == "active"
-        assert result["network_models"] == 4
-        assert "hint" not in result
-
-    def test_filters_passed_through(self, conn, monkeypatch):
-        self._patch_search(monkeypatch, conn)
-        result = json.loads(
-            hf_search_models(
-                "code model", task="text-generation", author="meta", library="gguf"
-            )
-        )
-        assert result["filters"]["task"] == "text-generation"
-        assert result["filters"]["author"] == "meta"
-        assert result["filters"]["library"] == "gguf"
-
-    def test_empty_candidates(self, conn, monkeypatch):
-        self._patch_search(monkeypatch, conn, candidates=[])
-        result = json.loads(hf_search_models("nonexistent"))
-        assert result["total_candidates"] == 0
-        assert result["result_count"] == 0
-
-    def test_output_structure(self, conn, monkeypatch):
-        self._patch_search(monkeypatch, conn)
-        result = json.loads(hf_search_models("test"))
-        assert "query" in result
-        assert "filters" in result
-        assert "network_status" in result
-        assert "total_candidates" in result
-        assert "result_count" in result
-        assert "results" in result
-
-
-class TestBuildIndexHuggingface:
-    def test_no_candidates_returns_error(self, conn, monkeypatch):
-        monkeypatch.setattr("model_atlas.server.structured.search", lambda **kw: [])
-        result = json.loads(_build_index_huggingface(conn, "code", None, 100, 5))
-        assert "error" in result
-
-    def test_indexes_candidates(self, conn, monkeypatch):
-        db.init_db(conn)
-        candidates = [
-            _make_structured_result("test/A", 0),
-            _make_structured_result("test/B", 1),
-        ]
-        monkeypatch.setattr(
-            "model_atlas.server.structured.search", lambda **kw: candidates
-        )
-        result = json.loads(_build_index_huggingface(conn, "text-gen", None, 100, 5))
-        assert result["status"] == "indexed"
-        assert result["models_fetched"] == 2
-        assert result["models_indexed"] == 2
-        assert result["network_total"] >= 2
-
-    def test_vibes_needed_reported(self, conn, monkeypatch):
-        db.init_db(conn)
-        candidates = [_make_structured_result("test/A", 0)]
-        monkeypatch.setattr(
-            "model_atlas.server.structured.search", lambda **kw: candidates
-        )
-        result = json.loads(_build_index_huggingface(conn, "text-gen", None, 100, 5))
-        assert "vibes_needed" in result
-        assert "test/A" in result["vibes_needed"]

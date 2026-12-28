@@ -316,11 +316,8 @@ Add that to any MCP-compatible client (Claude Code, Cursor, VS Code). Your LLM c
 | `navigate_models` | **Primary.** Bank directions + `min_depth` + anchor constraints + `bank_weights` → scored, ranked results (five-factor: bank · anchor · seed · coherence · surprise; tie-clusters named), plus a [`refine`](#refining-a-query) block. |
 | `hf_get_model_detail` | Full profile of one model: all 8 positions, anchors, lineage, `certification_score` |
 | `hf_compare_models` | Structural diff between two models: shared/unique anchors, position deltas, Jaccard |
-| `hf_search_models` | Natural-language fallback with fuzzy matching when a structured query is not needed |
 | `search_models` | Source-routed search — query one adapter (HuggingFace, Ollama) or fan out across all |
 | `list_model_sources` | Which model sources are registered and reachable |
-| `hf_build_index` | Ingest new models from HuggingFace or Ollama (certifier-enforced) |
-| `hf_index_status` | Network statistics: model count, anchor distribution, coverage |
 
 ## What this is not
 

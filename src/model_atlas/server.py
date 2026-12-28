@@ -14,38 +14,30 @@ from mcp.server.fastmcp import FastMCP
 
 from . import db
 from .aliases import canonicalize_labels
-from ._formatting import (
-    candidates_to_dicts,
-    fetch_from_hf_api,
-    format_fuzzy_results,
-    format_network_results,
-    structured_to_dict,
-)
+from ._formatting import fetch_from_hf_api
 from . import config
-from .config import DEFAULT_CANDIDATE_LIMIT, DEFAULT_INDEX_SIZE, DEFAULT_RESULT_LIMIT
-from .extraction.pipeline import extract_batch
-from .query import StructuredQuery, compare, navigate, search
+from .query import StructuredQuery, compare, navigate
 from .query_navigate import (
     RefinementGuidance,
     _get_idf,
     build_refinement_guidance,
     surprise_factor,
 )
-from .search import fuzzy, structured
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
 
 mcp = FastMCP(
     "model-atlas",
     instructions=(
-        "Fuzzy and semantic search across HuggingFace Hub models. "
-        "WORKFLOW: Always start with hf_search_models \u2014 it works immediately with structured+fuzzy layers. "
-        "Check the 'semantic_index' field in results: if 'not_built' AND the query is subjective/vibe-based "
-        "(not a keyword lookup), call hf_build_index for that category (one-time, 1-3 min), then re-search. "
-        "Do NOT build indexes for keyword/factual queries \u2014 L1+L2 handle those. "
-        "Do NOT build indexes speculatively for categories that haven't been queried. "
-        "Indexes persist to disk and are reused across sessions."
+        "ModelAtlas. navigate_models is atlas lookup over the stored network: "
+        "bank directions and anchors, returning ranked models and a refine block "
+        "that names the next question to ask. "
+        "search_models is live-registry discovery: it queries the model registries "
+        "directly (huggingface, ollama, or all), and it is distinct from atlas lookup. "
+        "hf_get_model_detail returns one model's profile from the network, falling back "
+        "to the HF API when the model is not stored. "
+        "hf_compare_models compares models by anchor sets and bank positions. "
+        "list_model_sources lists the registry sources and whether each is available."
     ),
 )
 
@@ -85,84 +77,6 @@ def _ensure_db() -> None:
 
 # Initialize on import
 _ensure_db()
-
-
-@mcp.tool()
-def hf_search_models(
-    query: str,
-    task: str | None = None,
-    author: str | None = None,
-    library: str | None = None,
-    min_likes: int = 0,
-    min_downloads: int = 0,
-    limit: int = DEFAULT_RESULT_LIMIT,
-    candidate_limit: int = DEFAULT_CANDIDATE_LIMIT,
-) -> str:
-    """Search HuggingFace models using navigational semantic network + fuzzy matching.
-
-    Combines three layers:
-    - Network: Bank-position constraints + anchor similarity (if models indexed)
-    - Fuzzy: String matching on model IDs, tags, descriptions
-    - Structured: HF API filters for task, author, library, popularity
-
-    Args:
-        query: Natural language search query (e.g. "small code model with tool-calling")
-        task: HuggingFace task filter (e.g. "text-generation", "text-classification")
-        author: Filter by model author/org (e.g. "meta-llama", "mistralai")
-        library: Filter by library (e.g. "transformers", "gguf", "diffusers")
-        min_likes: Minimum number of likes
-        min_downloads: Minimum number of downloads
-        limit: Number of results to return (default 20)
-        candidate_limit: How many candidates to fetch from HF API (default 500)
-    """
-    conn = db.get_connection()
-    try:
-        stats = db.network_stats(conn)
-        has_network = stats["total_models"] > 0
-
-        # Layer 1: Structured HF API search (always runs — source of live data)
-        candidates = structured.search(
-            task=task,
-            search_query=query if not task else None,
-            author=author,
-            library=library,
-            limit=candidate_limit,
-            min_likes=min_likes,
-            min_downloads=min_downloads,
-        )
-        candidate_dicts = [structured_to_dict(c) for c in candidates]
-
-        # Layer 2: Fuzzy scoring
-        fuzzy_results = fuzzy.score_models(query, candidate_dicts)
-        fuzzy_scores = {f.model_id: f.score for f in fuzzy_results}
-
-        if has_network:
-            # Network search with fuzzy scores incorporated
-            network_results = search(
-                conn, query, limit=limit, fuzzy_scores=fuzzy_scores
-            )
-            results = format_network_results(network_results)
-        else:
-            # Fallback: rank by fuzzy scores alone
-            results = format_fuzzy_results(candidate_dicts, fuzzy_scores, limit)
-
-        output = {
-            "query": query,
-            "filters": {"task": task, "author": author, "library": library},
-            "network_status": "active" if has_network else "empty",
-            "network_models": stats["total_models"],
-            "total_candidates": len(candidate_dicts),
-            "result_count": len(results),
-            "results": results,
-        }
-        if not has_network:
-            output["hint"] = (
-                "Semantic network is empty. Run hf_build_index to populate it "
-                "for richer navigational search results."
-            )
-        return json.dumps(output, indent=2)
-    finally:
-        conn.close()
 
 
 @mcp.tool()
@@ -389,7 +303,7 @@ def navigate_models(
         if stats["total_models"] == 0:
             return json.dumps(
                 {
-                    "error": "Semantic network is empty. Run hf_build_index first.",
+                    "error": "Semantic network is empty.",
                     "network_models": 0,
                 }
             )
@@ -560,6 +474,25 @@ def _refine_payload(g: RefinementGuidance) -> dict:
     }
 
 
+# Retired concepts the detail response does not surface: the vibe product
+# (R32/D7, every vibe_* key), the legacy popularity quality_* keys, and the
+# smol_summary and qwen_summary LLM layer. The stored rows persist; only this
+# surface drops them. Held content (gemini_*, web_*, benchmark:*) is not
+# filtered: it cannot be regenerated (R32 decision 2).
+_RETIRED_METADATA_KEYS = frozenset({"smol_summary", "qwen_summary"})
+_RETIRED_METADATA_PREFIXES = ("vibe_", "quality_")
+
+
+def _surfaced_metadata(metadata: dict) -> dict:
+    """The stored metadata minus the retired keys."""
+    return {
+        key: value
+        for key, value in metadata.items()
+        if key not in _RETIRED_METADATA_KEYS
+        and not key.startswith(_RETIRED_METADATA_PREFIXES)
+    }
+
+
 @mcp.tool()
 def hf_get_model_detail(model_id: str) -> str:
     """Get detailed information about a specific model.
@@ -582,7 +515,7 @@ def hf_get_model_detail(model_id: str) -> str:
                     "positions": model_data["positions"],
                     "anchors": model_data["anchors"],
                     "links": model_data["links"],
-                    "metadata": model_data["metadata"],
+                    "metadata": _surfaced_metadata(model_data["metadata"]),
                 },
                 indent=2,
             )
@@ -621,185 +554,6 @@ def hf_compare_models(model_ids: list[str]) -> str:
 
 
 @mcp.tool()
-def hf_build_index(  # pragma: no cover — routes to API-calling helpers
-    category: str,
-    task: str | None = None,
-    source: str = "huggingface",
-    limit: int = DEFAULT_INDEX_SIZE,
-    min_likes: int = 5,
-    force: bool = False,
-) -> str:
-    """Fetch models and add them to the semantic network.
-
-    Runs the full extraction pipeline: fetches models, extracts bank positions,
-    anchor links, and metadata, then stores everything in the network database.
-    This is additive — multiple calls enrich the same network.
-
-    Args:
-        category: Category label for this batch (e.g. "text-generation", "code")
-        task: HuggingFace task filter to scope models. If None, uses category.
-        source: Source to index from — 'huggingface' (default), 'ollama', or 'all'
-        limit: Max models to fetch (default 2000)
-        min_likes: Minimum likes threshold (default 5, only for huggingface)
-        force: Currently unused; network is always additive
-    """
-    conn = db.get_connection()
-    try:
-        db.init_db(conn)
-
-        if source == "ollama":
-            return _build_index_ollama(conn, category, limit)
-        elif source == "all":
-            # Index from all available sources
-            hf_result = _build_index_huggingface(conn, category, task, limit, min_likes)
-            ollama_result = _build_index_ollama(conn, category, limit)
-            stats = db.network_stats(conn)
-            return json.dumps(
-                {
-                    "status": "indexed",
-                    "category": category,
-                    "sources": {"huggingface": hf_result, "ollama": ollama_result},
-                    "network_total": stats["total_models"],
-                    "network_anchors": stats["total_anchors"],
-                }
-            )
-        else:
-            return _build_index_huggingface(conn, category, task, limit, min_likes)
-    finally:
-        conn.close()
-
-
-def _build_index_huggingface(
-    conn: sqlite3.Connection,
-    category: str,
-    task: str | None,
-    limit: int,
-    min_likes: int,
-) -> str:
-    """Index models from HuggingFace."""
-    search_task = task or category
-    logger.info(
-        "Fetching up to %d models for '%s' (task=%s)", limit, category, search_task
-    )
-
-    candidates = structured.search(
-        task=search_task,
-        sort="likes",
-        limit=limit,
-        min_likes=min_likes,
-    )
-    if not candidates:
-        return json.dumps({"error": f"No models found for task '{search_task}'"})
-
-    model_dicts = candidates_to_dicts(candidates)
-    count = extract_batch(conn, model_dicts)
-    conn.commit()
-    stats = db.network_stats(conn)
-
-    # Identify models needing vibes
-    vibes_needed = _find_models_without_vibes(
-        conn, [m["model_id"] for m in model_dicts]
-    )
-
-    result = {
-        "status": "indexed",
-        "category": category,
-        "source": "huggingface",
-        "models_fetched": len(candidates),
-        "models_indexed": count,
-        "network_total": stats["total_models"],
-        "network_anchors": stats["total_anchors"],
-    }
-    if vibes_needed:
-        result["vibes_needed"] = vibes_needed[:20]
-        result["vibes_hint"] = (
-            "These models lack vibe summaries. Use set_model_vibe to add them."
-        )
-    return json.dumps(result)
-
-
-def _build_index_ollama(  # pragma: no cover — calls Ollama adapter
-    conn: sqlite3.Connection,
-    category: str,
-    limit: int,
-) -> str:
-    """Index models from local Ollama instance."""
-    from .sources import get_source
-
-    try:
-        adapter = get_source("ollama")
-    except KeyError:
-        return json.dumps({"error": "Ollama source not available"})
-
-    try:
-        results = adapter.search("", limit=limit)
-    except Exception as e:
-        return json.dumps({"error": f"Ollama not reachable: {e}"})
-
-    if not results:
-        return json.dumps({"status": "no_models", "source": "ollama"})
-
-    count = 0
-    for r in results:
-        try:
-            from .ingest_model import ingest_model
-
-            ingest_model(conn, r.model_id, source=adapter)
-            count += 1
-        except Exception:
-            logger.warning(
-                "Failed to index Ollama model: %s", r.model_id, exc_info=True
-            )
-
-    conn.commit()
-    stats = db.network_stats(conn)
-
-    return json.dumps(
-        {
-            "status": "indexed",
-            "category": category,
-            "source": "ollama",
-            "models_fetched": len(results),
-            "models_indexed": count,
-            "network_total": stats["total_models"],
-            "network_anchors": stats["total_anchors"],
-        }
-    )
-
-
-def _find_models_without_vibes(
-    conn: sqlite3.Connection, model_ids: list[str]
-) -> list[str]:
-    """Find model IDs that lack a vibe_summary in metadata."""
-    if not model_ids:
-        return []
-    placeholders = ",".join("?" for _ in model_ids)
-    rows = conn.execute(
-        f"""SELECT model_id FROM model_metadata
-           WHERE key = 'vibe_summary' AND model_id IN ({placeholders})""",
-        model_ids,
-    ).fetchall()
-    have_vibes = {r[0] for r in rows}
-    return [mid for mid in model_ids if mid not in have_vibes]
-
-
-@mcp.tool()
-def hf_index_status() -> str:
-    """Show the current state of the semantic network.
-
-    Returns total models, anchor dictionary size, per-bank breakdowns,
-    and source coverage.
-    """
-    conn = db.get_connection()
-    try:
-        db.init_db(conn)
-        stats = db.network_stats(conn)
-        return json.dumps(stats, indent=2)
-    finally:
-        conn.close()
-
-
-@mcp.tool()
 def search_models(  # pragma: no cover — calls source adapters
     query: str,
     source: str = "huggingface",
@@ -807,10 +561,12 @@ def search_models(  # pragma: no cover — calls source adapters
     task: str | None = None,
     author: str | None = None,
 ) -> str:
-    """Search models across sources (huggingface, ollama, or all).
+    """Live-registry discovery: search model registries directly.
 
-    Uses source adapters to search model registries. When source='all',
-    searches all registered sources and merges results.
+    Distinct from navigate_models, which is atlas lookup over the stored
+    network. Uses source adapters to search the live registries
+    (huggingface, ollama, or all). When source='all', searches all
+    registered sources and merges results.
 
     Args:
         query: Search query string
