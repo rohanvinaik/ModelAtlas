@@ -11,19 +11,19 @@ change's `design.md`.
 
 ## 1. Wave 1 — the unified client + the observation (foundation; no fleet)
 
-- [ ] 1.1 Unified HF client (the one HF-interaction implementation). Wrap `huggingface_hub` 1.4.1:
+- [x] 1.1 Unified HF client (the one HF-interaction implementation). Wrap `huggingface_hub` 1.4.1:
   `model_info(expand=[…])` covering M1–M15 (incl. `sha`, `gated/private/disabled`, `downloadsAllTime`),
   `list_models(filter=…, expand=…)`, `hf_hub_download(revision=sha)`; own auth, pagination, revision
   resolution, request budgeting + backoff, and error→reachability normalization (`present | absent |
   unreachable | repo-missing`). Consolidate `HuggingFaceAdapter.get_detail`/`search` and
   `_formatting.fetch_from_hf_api` onto it (audit-04 §A.8 duplicate paths). Verify: unit tests for each call
   form and each reachability state (mocked HF); no silent swallow; gate.
-- [ ] 1.2 Frozen-observation types + schema `model-atlas.hf-observation/1` (pure types, no I/O): the record
+- [x] 1.2 Frozen-observation types + schema `model-atlas.hf-observation/1` (pure types, no I/O): the record
   (record-level provenance incl. `huggingface_hub` version + call params; metadata block verbatim;
   artifact block; reachability block; per-metric window labels), null-vs-zero preserved, exact
   serialise/deserialise round-trip. Matches audit-04 §C.5. Verify: round-trip test; a missing count
   round-trips as null, not 0; gate.
-- [ ] 1.3 The frozen-observation store (writer + reader), OUTSIDE `sources/`: sharded compressed records +
+- [x] 1.3 The frozen-observation store (writer + reader), OUTSIDE `sources/`: sharded compressed records +
   content-addressed artifacts (`sha256:…`, identical artifact stored once) + a manifest index
   (locations, revisions, checksums, acquisition status). Verify: write→read round-trip; a repeated
   identical artifact dedups; `lint-imports` (store is not in `sources/`); gate.
