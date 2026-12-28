@@ -9,12 +9,13 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
 from . import db
 from .aliases import canonicalize_labels
-from ._formatting import fetch_from_hf_api
+from ._formatting import format_live_detail
 from . import config
 from .query import StructuredQuery, compare, navigate
 from .query_navigate import (
@@ -494,37 +495,58 @@ def _surfaced_metadata(metadata: dict) -> dict:
     }
 
 
+def _live_detail(model_id: str) -> str:
+    """The explicit live read: one `model_info` call through the unified HF client.
+
+    The reply is `format_live_detail`'s shape. A caller error the client raises (a malformed repo id, which
+    huggingface_hub rejects before any request) is not a probe: it keeps the `{"error": ...}` reply the old
+    fallback gave.
+    """
+    from .sources.huggingface import HuggingFaceAdapter
+
+    try:
+        info, probe = HuggingFaceAdapter().fetch_model_info(model_id)
+    except Exception as e:
+        return json.dumps({"error": f"Failed to fetch model info: {e}"})
+    return json.dumps(format_live_detail(model_id, info, probe), indent=2, default=str)
+
+
 @mcp.tool()
-def hf_get_model_detail(model_id: str) -> str:
+def hf_get_model_detail(model_id: str, live: bool = False) -> str:
     """Get detailed information about a specific model.
 
-    Returns full semantic network profile (all 8 bank positions, anchor set,
-    lineage links, overflow metadata) if indexed. Falls back to HF API.
+    Returns the full semantic network profile (all 8 bank positions, anchor set,
+    lineage links, overflow metadata) if indexed, marked "source": "network".
+    A model that is not indexed is read live from the HF Hub. live=True reads the
+    Hub even when the model is indexed. A live reply is marked "source": "live";
+    when the Hub did not return the model, it names the reachability state instead
+    of returning a profile.
 
     Args:
         model_id: Full model ID (e.g. "meta-llama/Llama-3.1-8B-Instruct")
+        live: Skip the network and read the HF Hub now, even for an indexed model
     """
-    conn = db.get_connection()
-    try:
-        model_data = db.get_model(conn, model_id)
-        if model_data:
-            return json.dumps(
-                {
-                    "source": "network",
-                    "model_id": model_data["model_id"],
-                    "author": model_data["author"],
-                    "positions": model_data["positions"],
-                    "anchors": model_data["anchors"],
-                    "links": model_data["links"],
-                    "metadata": _surfaced_metadata(model_data["metadata"]),
-                },
-                indent=2,
-            )
-    finally:
-        conn.close()
+    if not live:
+        conn = db.get_connection()
+        try:
+            model_data = db.get_model(conn, model_id)
+            if model_data:
+                return json.dumps(
+                    {
+                        "source": "network",
+                        "model_id": model_data["model_id"],
+                        "author": model_data["author"],
+                        "positions": model_data["positions"],
+                        "anchors": model_data["anchors"],
+                        "links": model_data["links"],
+                        "metadata": _surfaced_metadata(model_data["metadata"]),
+                    },
+                    indent=2,
+                )
+        finally:
+            conn.close()
 
-    # Fallback: fetch from HF API
-    return fetch_from_hf_api(model_id)  # pragma: no cover — HF API fallback
+    return _live_detail(model_id)
 
 
 @mcp.tool()
@@ -561,6 +583,11 @@ def search_models(  # pragma: no cover — calls source adapters
     limit: int = 20,
     task: str | None = None,
     author: str | None = None,
+    library: str | None = None,
+    language: str | None = None,
+    tags: list[str] | None = None,
+    sort: str | None = None,
+    direction: int | None = None,
 ) -> str:
     """Live-registry discovery: search model registries directly.
 
@@ -575,15 +602,30 @@ def search_models(  # pragma: no cover — calls source adapters
         limit: Maximum results to return (default 20)
         task: Task filter (only applies to sources that support it)
         author: Author filter (only applies to sources that support it)
+        library: Library filter, e.g. "gguf" (HuggingFace; other sources ignore it)
+        language: Language filter, e.g. "en" (HuggingFace; other sources ignore it)
+        tags: Tags the model must carry (HuggingFace; other sources ignore them)
+        sort: Sort key, e.g. "downloads" or "last_modified" (HuggingFace; default "likes")
+        direction: -1 sorts descending; any other value sorts ascending (HuggingFace)
     """
     from .sources import get_source
     from .sources import list_sources as _list_sources
 
-    filters = {}
+    filters: dict[str, Any] = {}
     if task:
         filters["task"] = task
     if author:
         filters["author"] = author
+    if library:
+        filters["library"] = library
+    if language:
+        filters["language"] = language
+    if tags:
+        filters["tags"] = tags
+    if sort:
+        filters["sort"] = sort
+    if direction is not None:
+        filters["direction"] = direction
 
     if source == "all":
         all_results: list[dict] = []

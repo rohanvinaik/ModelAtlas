@@ -6,7 +6,6 @@ Nothing here reaches the network. huggingface_hub is mocked on the adapter's HfA
 
 from __future__ import annotations
 
-import json
 import logging
 import tempfile
 from types import SimpleNamespace
@@ -407,25 +406,41 @@ class TestSearchShim:
             full=True,
         )
 
-
-class TestFetchFromHfApiShim:
-    def test_the_error_reply_carries_the_exception_text(self):
-        exc = RepositoryNotFoundError(
-            "Repository Not Found for url: https://huggingface.co/api/models/org/model",
-            response=_response(404),
+    def test_library_language_and_tags_become_filter_tokens(self):
+        adapter = HuggingFaceAdapter()
+        with patch.object(adapter._api, "list_models", return_value=[]) as list_models:
+            adapter.search(
+                "q",
+                limit=5,
+                filters={"library": "gguf", "language": "en", "tags": ["pytorch", "text-generation"]},
+            )
+        list_models.assert_called_once_with(
+            search="q",
+            author=None,
+            pipeline_tag=None,
+            sort="likes",
+            limit=5,
+            full=True,
+            filter=["library:gguf", "language:en", "pytorch", "text-generation"],
         )
-        with patch.object(huggingface, "HfApi") as hf_api:
-            hf_api.return_value.model_info.side_effect = exc
-            reply = json.loads(_formatting.fetch_from_hf_api("org/model"))
-        assert reply == {"error": f"Failed to fetch model info: {exc}"}
 
-    def test_a_malformed_id_gives_the_same_error_reply(self):
-        with patch.object(huggingface, "HfApi") as hf_api:
-            hf_api.return_value.model_info.side_effect = HFValidationError("Repo id must be valid")
-            reply = json.loads(_formatting.fetch_from_hf_api("not a valid id"))
-        assert reply == {"error": "Failed to fetch model info: Repo id must be valid"}
+    def test_sort_is_forwarded_and_direction_is_sent_only_when_set(self):
+        adapter = HuggingFaceAdapter()
+        with patch.object(adapter._api, "list_models", return_value=[]) as list_models:
+            adapter.search("q", limit=5, filters={"sort": "downloads", "direction": -1})
+        list_models.assert_called_once_with(
+            search="q",
+            author=None,
+            pipeline_tag=None,
+            sort="downloads",
+            limit=5,
+            full=True,
+            direction=-1,
+        )
 
-    def test_the_success_reply_keeps_its_shape(self):
+
+class TestLiveDetailFormat:
+    def test_a_present_probe_is_a_live_observation_of_the_model_info(self):
         info = _info(
             id="org/model",
             author="org",
@@ -435,12 +450,12 @@ class TestFetchFromHfApiShim:
             tags=["a", "b"],
             library_name="transformers",
         )
-        with patch.object(huggingface, "HfApi") as hf_api:
-            hf_api.return_value.model_info.return_value = info
-            reply = json.loads(_formatting.fetch_from_hf_api("org/model"))
+        reply = _formatting.format_live_detail("org/model", info, ClientProbe("present", None))
         assert reply == {
-            "source": "huggingface_api",
+            "source": "live",
             "model_id": "org/model",
+            "reachability": "present",
+            "error_class": None,
             "author": "org",
             "likes": 7,
             "downloads": 9,
@@ -448,5 +463,39 @@ class TestFetchFromHfApiShim:
             "tags": ["a", "b"],
             "library_name": "transformers",
             "license": None,
-            "hint": "This model is not in the semantic network.",
+            "hint": "Live external observation from the HuggingFace Hub, not a frozen-atlas profile.",
         }
+
+    def test_a_repo_missing_probe_is_the_marked_error_shape_with_its_exception_class(self):
+        exc = RepositoryNotFoundError("Repository Not Found", response=_response(404))
+        reply = _formatting.format_live_detail("org/model", None, ClientProbe("repo-missing", exc))
+        assert reply == {
+            "source": "live",
+            "model_id": "org/model",
+            "reachability": "repo-missing",
+            "error_class": "RepositoryNotFoundError",
+        }
+
+    def test_an_unreachable_probe_names_its_exception_class(self):
+        exc = httpx.ConnectError("refused")
+        reply = _formatting.format_live_detail("org/model", None, ClientProbe("unreachable", exc))
+        assert reply == {
+            "source": "live",
+            "model_id": "org/model",
+            "reachability": "unreachable",
+            "error_class": "ConnectError",
+        }
+
+    def test_an_absent_probe_has_no_exception_class(self):
+        reply = _formatting.format_live_detail("org/model", None, ClientProbe("absent", None))
+        assert reply == {
+            "source": "live",
+            "model_id": "org/model",
+            "reachability": "absent",
+            "error_class": None,
+        }
+
+    def test_a_non_present_reply_carries_no_profile_fields(self):
+        exc = RepositoryNotFoundError("Repository Not Found", response=_response(404))
+        reply = _formatting.format_live_detail("org/model", None, ClientProbe("repo-missing", exc))
+        assert set(reply) == {"source", "model_id", "reachability", "error_class"}

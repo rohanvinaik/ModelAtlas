@@ -2,8 +2,9 @@
 
 The client's low-level methods (`fetch_model_info`, `fetch_artifact`, `list_inventory`) return each result
 paired with a `ClientProbe`: the reachability state of that call and, on a failure state, the caught exception
-itself. The client never swallows a failure into an empty value. The three existing callers (`get_detail`,
-`search` and `_formatting.fetch_from_hf_api`) are output-preserving shims over these methods.
+itself. The client never swallows a failure into an empty value. The two existing callers (`get_detail` and
+`search`) are output-preserving shims over these methods; the live read (`server.hf_get_model_detail`) calls
+`fetch_model_info` directly.
 """
 
 from __future__ import annotations
@@ -223,19 +224,34 @@ class HuggingFaceAdapter(SourceAdapter):
         limit: int = 20,
         filters: dict | None = None,
     ) -> list[SourceSearchResult]:
-        """Search HuggingFace Hub models. A listing error is logged, and the result is an empty list."""
+        """Search HuggingFace Hub models. A listing error is logged, and the result is an empty list.
+
+        `filters` keys: `author`, `task` (the pipeline tag), `sort` (default "likes", always sent), `direction`
+        (sent only when set), `library`, `language` and `tags`. The listing takes library, language and tags as
+        tokens of its `filter` argument ("library:<name>", "language:<code>", a bare tag), so they are folded
+        into `filter`, which is sent only when one of them is set.
+        """
         filters = filters or {}
+        listing: dict[str, Any] = {
+            "search": query,
+            "author": filters.get("author"),
+            "pipeline_tag": filters.get("task"),
+            "sort": filters.get("sort", "likes"),
+            "limit": limit,
+            "full": True,
+        }
+        tokens: list[str] = []
+        if filters.get("library"):
+            tokens.append(f"library:{filters['library']}")
+        if filters.get("language"):
+            tokens.append(f"language:{filters['language']}")
+        tokens.extend(filters.get("tags") or [])
+        if tokens:
+            listing["filter"] = tokens
+        if filters.get("direction") is not None:
+            listing["direction"] = filters["direction"]
         try:
-            models = list(
-                self.list_inventory(
-                    search=query,
-                    author=filters.get("author"),
-                    pipeline_tag=filters.get("task"),
-                    sort="likes",
-                    limit=limit,
-                    full=True,
-                )
-            )
+            models = list(self.list_inventory(**listing))
         except Exception as e:
             logger.error("HuggingFace search error: %s", e)
             return []
