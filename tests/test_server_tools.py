@@ -42,9 +42,9 @@ class TestHfGetModelDetail:
         assert "anchors" in result
 
     def test_retired_metadata_is_not_surfaced(self, populated_conn, monkeypatch):
-        """R32/D7: the vibe product, the legacy quality_* keys and the two LLM
-        summaries are not surfaced. The stored rows persist; only the detail
-        response drops them.
+        """R32/D7: the vibe product, the legacy quality_* keys, the two LLM
+        summaries and the retired audit_score are not surfaced. The stored rows
+        persist; only the detail response drops them.
         """
         model_id = "meta-llama/Llama-3.1-8B-Instruct"
         retired = (
@@ -56,6 +56,7 @@ class TestHfGetModelDetail:
             "quality_score",
             "smol_summary",
             "qwen_summary",
+            "audit_score",
         )
         for key in retired:
             db.set_metadata(populated_conn, model_id, key, "x", "str")

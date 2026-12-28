@@ -119,10 +119,25 @@ def test_a_sign_maps_to_its_fallback_mask(sign, mask):
 
 
 def test_position_signals_round_trip_with_their_reader_version(conn):
-    db.insert_model(conn, "m")
-    db.set_position(conn, "m", "CAPABILITY", -1, 2, confidence=0.4, status="interpolated")
+    conn.execute(
+        "INSERT INTO models (model_id, author, source, display_name) VALUES (?, ?, ?, ?)",
+        ("m", "", "huggingface", "m"),
+    )
+    conn.execute(
+        """INSERT INTO model_positions
+               (model_id, bank, path_sign, path_depth, path_nodes, zero_state,
+                confidence, evidence, status, resolution)
+           VALUES (?, ?, ?, ?, NULL, ?, 0.4, '', 'interpolated', 'resolved')""",
+        ("m", "CAPABILITY", -1, 2, db.ZERO_STATES["CAPABILITY"]),
+    )
     _stamp(conn, "m", "CAPABILITY")
-    db.set_position(conn, "m", "EFFICIENCY", 0, 0)
+    conn.execute(
+        """INSERT INTO model_positions
+               (model_id, bank, path_sign, path_depth, path_nodes, zero_state,
+                confidence, evidence, status, resolution)
+           VALUES (?, ?, ?, ?, NULL, ?, 1.0, '', 'known', 'resolved')""",
+        ("m", "EFFICIENCY", 0, 0, db.ZERO_STATES["EFFICIENCY"]),
+    )
     assert batch_get_position_signals(conn, ["m"]) == {
         "m": {
             "CAPABILITY": (-1, 2, 0.4, "interpolated", "card_reader:1"),

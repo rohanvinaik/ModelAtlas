@@ -32,9 +32,25 @@ def test_bootstrap_anchors(conn):
 
 def test_insert_and_get_model(conn):
     """Insert a model and retrieve it with full profile."""
-    db.insert_model(conn, "test/Model-7B", author="test", source="huggingface")
-    db.set_position(conn, "test/Model-7B", "ARCHITECTURE", 0, 0, ["decoder-only"])
-    db.set_position(conn, "test/Model-7B", "EFFICIENCY", 0, 0)
+    # Direct SQL setup: the raw writers are retired, so the rows are written as the schema holds them.
+    conn.execute(
+        "INSERT INTO models (model_id, author, source, display_name) VALUES (?, ?, ?, ?)",
+        ("test/Model-7B", "test", "huggingface", "Model-7B"),
+    )
+    conn.execute(
+        """INSERT INTO model_positions
+               (model_id, bank, path_sign, path_depth, path_nodes, zero_state,
+                confidence, evidence, status, resolution)
+           VALUES (?, ?, ?, ?, ?, ?, 1.0, '', 'known', 'resolved')""",
+        ("test/Model-7B", "ARCHITECTURE", 0, 0, '["decoder-only"]', db.ZERO_STATES["ARCHITECTURE"]),
+    )
+    conn.execute(
+        """INSERT INTO model_positions
+               (model_id, bank, path_sign, path_depth, path_nodes, zero_state,
+                confidence, evidence, status, resolution)
+           VALUES (?, ?, ?, ?, NULL, ?, 1.0, '', 'known', 'resolved')""",
+        ("test/Model-7B", "EFFICIENCY", 0, 0, db.ZERO_STATES["EFFICIENCY"]),
+    )
     db.set_metadata(conn, "test/Model-7B", "license", "apache-2.0", "str")
     conn.commit()
 
@@ -194,25 +210,20 @@ def test_network_stats(conn):
     assert stats["models_per_bank"]["ARCHITECTURE"] == 1
 
 
-def test_upsert_model(conn):
-    """Inserting the same model twice updates it."""
-    db.insert_model(conn, "test/Model", author="old")
-    db.insert_model(conn, "test/Model", author="new")
-    conn.commit()
-
-    model = db.get_model(conn, "test/Model")
-    assert model is not None
-    assert model["author"] == "new"
-
-
 def test_transaction_rollback_on_error(conn):
     """Transaction rolls back on exception."""
-    db.insert_model(conn, "test/Rollback", author="test")
+    conn.execute(
+        "INSERT INTO models (model_id, author, source, display_name) VALUES (?, ?, ?, ?)",
+        ("test/Rollback", "test", "huggingface", "Rollback"),
+    )
     conn.commit()
 
     try:
         with db.transaction(conn) as c:
-            db.insert_model(c, "test/Rollback", author="changed")
+            c.execute(
+                "UPDATE models SET author = ?, source = ?, display_name = ? WHERE model_id = ?",
+                ("changed", "huggingface", "Rollback", "test/Rollback"),
+            )
             raise ValueError("simulated error")
     except ValueError:
         pass
@@ -220,31 +231,6 @@ def test_transaction_rollback_on_error(conn):
     model = db.get_model(conn, "test/Rollback")
     assert model is not None
     assert model["author"] == "test"  # rolled back to original
-
-
-def test_anchor_bank_reassignment_warning(conn, caplog):
-    """Creating an anchor in a different bank logs a warning."""
-    import logging
-
-    with caplog.at_level(logging.WARNING):
-        aid1 = db.get_or_create_anchor(conn, "code-gen", "CAPABILITY", "skill")
-        aid2 = db.get_or_create_anchor(conn, "code-gen", "DOMAIN", "skill")
-    # Same anchor ID returned
-    assert aid1 == aid2
-    assert "already assigned to bank" in caplog.text
-
-
-def test_set_position_with_path_nodes(conn):
-    """Path nodes are stored as JSON."""
-    db.insert_model(conn, "test/Model", author="test")
-    db.set_position(conn, "test/Model", "ARCHITECTURE", 1, 2, ["MoE", "sparse"])
-    conn.commit()
-
-    model = db.get_model(conn, "test/Model")
-    assert model is not None
-    arch = model["positions"]["ARCHITECTURE"]
-    assert arch["sign"] == 1
-    assert arch["depth"] == 2
 
 
 def test_link_anchor_with_confidence(conn):

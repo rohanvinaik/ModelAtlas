@@ -34,16 +34,30 @@ def file_conn(tmp_path: Path):
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys=ON")
     db.init_db(connection)
-    db.insert_model(
-        connection, "meta-llama/Llama-3.1-8B-Instruct", author="meta-llama"
+    # Direct SQL setup: the fixture writes no audit line, so the audit-count assertions
+    # below count only what each test writes itself.
+    connection.execute(
+        "INSERT INTO models (model_id, author, source, display_name) VALUES (?, ?, ?, ?)",
+        (
+            "meta-llama/Llama-3.1-8B-Instruct",
+            "meta-llama",
+            "huggingface",
+            "Llama-3.1-8B-Instruct",
+        ),
     )
-    db.set_position(
-        connection,
-        "meta-llama/Llama-3.1-8B-Instruct",
-        "ARCHITECTURE",
-        0,
-        0,
-        ["decoder-only"],
+    connection.execute(
+        """INSERT INTO model_positions
+               (model_id, bank, path_sign, path_depth, path_nodes, zero_state,
+                confidence, evidence, status, resolution)
+           VALUES (?, ?, ?, ?, ?, ?, 1.0, '', 'known', 'resolved')""",
+        (
+            "meta-llama/Llama-3.1-8B-Instruct",
+            "ARCHITECTURE",
+            0,
+            0,
+            '["decoder-only"]',
+            db.ZERO_STATES["ARCHITECTURE"],
+        ),
     )
     connection.commit()
     yield connection

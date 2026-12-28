@@ -80,8 +80,17 @@ def test_fresh_schema_has_reader_version_on_positions_with_no_default(conn):
 
 
 def test_a_position_inserted_without_a_stamp_reads_null(conn):
-    db.insert_model(conn, "m")
-    db.set_position(conn, "m", "EFFICIENCY", 0, 0)
+    conn.execute(
+        "INSERT INTO models (model_id, author, source, display_name) VALUES (?, ?, ?, ?)",
+        ("m", "", "huggingface", "m"),
+    )
+    conn.execute(
+        """INSERT INTO model_positions
+               (model_id, bank, path_sign, path_depth, path_nodes, zero_state,
+                confidence, evidence, status, resolution)
+           VALUES (?, ?, ?, ?, NULL, ?, 1.0, '', 'known', 'resolved')""",
+        ("m", "EFFICIENCY", 0, 0, db.ZERO_STATES["EFFICIENCY"]),
+    )
     row = conn.execute(
         "SELECT reader_version FROM model_positions WHERE model_id = 'm'"
     ).fetchone()

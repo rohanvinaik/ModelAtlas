@@ -475,11 +475,12 @@ def _refine_payload(g: RefinementGuidance) -> dict:
 
 
 # Retired concepts the detail response does not surface: the vibe product
-# (R32/D7, every vibe_* key), the legacy popularity quality_* keys, and the
-# smol_summary and qwen_summary LLM layer. The stored rows persist; only this
+# (R32/D7, every vibe_* key), the legacy popularity quality_* keys, the
+# smol_summary and qwen_summary LLM layer, and the phase_d audit score
+# (audit_score, retired in W1.4). The stored rows persist; only this
 # surface drops them. Held content (gemini_*, web_*, benchmark:*) is not
 # filtered: it cannot be regenerated (R32 decision 2).
-_RETIRED_METADATA_KEYS = frozenset({"smol_summary", "qwen_summary"})
+_RETIRED_METADATA_KEYS = frozenset({"smol_summary", "qwen_summary", "audit_score"})
 _RETIRED_METADATA_PREFIXES = ("vibe_", "quality_")
 
 

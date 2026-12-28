@@ -29,14 +29,50 @@ T2 = "2026-01-02T00:00:00Z"
 
 
 def _chain(conn: sqlite3.Connection) -> None:
+    # Direct SQL setup: the retired raw writers are not used, and the audited primitives would
+    # append audit lines that these tests count.
     for model_id, author in (("A", "acme"), ("B", "acme"), ("C", "acme"), ("D", "")):
-        db.insert_model(conn, model_id, author=author)
+        conn.execute(
+            "INSERT INTO models (model_id, author, source, display_name) VALUES (?, ?, ?, ?)",
+            (model_id, author, "huggingface", model_id.split("/")[-1]),
+        )
     for source, target in (("A", "B"), ("B", "C")):
-        db.add_link(conn, source, target, "fine_tuned_from")
+        conn.execute(
+            "INSERT OR REPLACE INTO model_links (source_id, target_id, relation, weight) "
+            "VALUES (?, ?, ?, ?)",
+            (source, target, "fine_tuned_from", 1.0),
+        )
         conn.execute(
             "UPDATE model_links SET reader_version = ? WHERE source_id = ? AND target_id = ?",
             (TRUST, source, target),
         )
+
+
+def _put_position(
+    conn: sqlite3.Connection,
+    model_id: str,
+    bank: str,
+    sign: int,
+    depth: int,
+    status: str = "known",
+) -> None:
+    """Direct SQL for one position row: an upsert on (model_id, bank) with no path nodes, full
+    confidence, no evidence and resolved status, the row the retired raw position writer used to write."""
+    conn.execute(
+        """INSERT INTO model_positions
+               (model_id, bank, path_sign, path_depth, path_nodes, zero_state,
+                confidence, evidence, status, resolution)
+           VALUES (?, ?, ?, ?, NULL, ?, 1.0, '', ?, 'resolved')
+           ON CONFLICT(model_id, bank) DO UPDATE SET
+               path_sign=excluded.path_sign,
+               path_depth=excluded.path_depth,
+               path_nodes=excluded.path_nodes,
+               confidence=excluded.confidence,
+               evidence=excluded.evidence,
+               status=excluded.status,
+               resolution=excluded.resolution""",
+        (model_id, bank, sign, depth, db.ZERO_STATES.get(bank, ""), status),
+    )
 
 
 def _trust(
@@ -48,7 +84,7 @@ def _trust(
     status: str = "known",
 ) -> None:
     """Give a model a trusted position: a row stamped with a non-null reader_version."""
-    db.set_position(conn, model_id, bank, sign, depth, status=status)
+    _put_position(conn, model_id, bank, sign, depth, status=status)
     conn.execute(
         "UPDATE model_positions SET reader_version = ? WHERE model_id = ? AND bank = ?",
         (TRUST, model_id, bank),
@@ -378,7 +414,7 @@ def test_a_coherence_rerun_replaces_the_whole_reading_and_does_not_duplicate(con
     old agree rows must be gone, not left beside the new ones."""
     _coherence_fixture(conn)
     derive_evidence(conn)
-    db.set_position(conn, "n1", "LINEAGE", -1, 1, status="known")
+    _put_position(conn, "n1", "LINEAGE", -1, 1, status="known")
 
     report = derive_evidence(conn)
 

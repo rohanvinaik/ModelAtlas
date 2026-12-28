@@ -33,8 +33,15 @@ def file_conn(tmp_path: Path):
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys=ON")
     db.init_db(connection)
-    db.insert_model(
-        connection, "meta-llama/Llama-3.1-8B-Instruct", author="meta-llama"
+    # Direct SQL setup: the fixture writes no audit line.
+    connection.execute(
+        "INSERT INTO models (model_id, author, source, display_name) VALUES (?, ?, ?, ?)",
+        (
+            "meta-llama/Llama-3.1-8B-Instruct",
+            "meta-llama",
+            "huggingface",
+            "Llama-3.1-8B-Instruct",
+        ),
     )
     connection.commit()
     yield connection
@@ -385,7 +392,7 @@ def test_reconcile_items_validates_each(file_conn, audit_log):
 # --- T-Enc2: retraction on re-read (R36) -------------------------------------------------
 #
 # A re-read card's items are built here as `cards.encode` shapes them. Positions, links and cells
-# go through `reconcile_items`; card anchors go through `get_or_create_anchor` and `link_anchor`,
+# go through `reconcile_items`; card anchors go through `admin.ensure_anchor` and `link_anchor`,
 # because `model_anchors` is not a canonical table.
 
 MODEL = "org/child"

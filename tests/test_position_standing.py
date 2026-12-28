@@ -64,26 +64,6 @@ def test_positions_carry_status_and_resolution(conn):
     assert info["resolution"] == "'resolved'"
 
 
-def test_set_position_stores_status_and_resolution(conn):
-    db.insert_model(conn, "m")
-    db.set_position(conn, "m", "EFFICIENCY", 1, 2, status="proposed", resolution="partial")
-    row = conn.execute(
-        "SELECT status, resolution FROM model_positions WHERE model_id='m'"
-    ).fetchone()
-    assert row["status"] == "proposed"
-    assert row["resolution"] == "partial"
-
-
-def test_set_position_defaults_to_known_and_resolved(conn):
-    db.insert_model(conn, "m2")
-    db.set_position(conn, "m2", "EFFICIENCY", 0, 0)
-    row = conn.execute(
-        "SELECT status, resolution FROM model_positions WHERE model_id='m2'"
-    ).fetchone()
-    assert row["status"] == "known"
-    assert row["resolution"] == "resolved"
-
-
 # ── Migration ─────────────────────────────────────────────────────────
 
 

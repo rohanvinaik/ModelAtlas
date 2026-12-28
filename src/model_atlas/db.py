@@ -338,123 +338,6 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
 # --- CRUD Operations ---
 
 
-def insert_model(
-    conn: sqlite3.Connection,
-    model_id: str,
-    author: str = "",
-    source: str = "huggingface",
-    display_name: str = "",
-) -> None:
-    """Insert or update a model entity."""
-    conn.execute(
-        """INSERT INTO models (model_id, author, source, display_name)
-           VALUES (?, ?, ?, ?)
-           ON CONFLICT(model_id) DO UPDATE SET
-               author=excluded.author,
-               source=excluded.source,
-               display_name=excluded.display_name""",
-        (model_id, author, source, display_name or model_id.split("/")[-1]),
-    )
-
-
-def set_position(
-    conn: sqlite3.Connection,
-    model_id: str,
-    bank: str,
-    path_sign: int,
-    path_depth: int,
-    path_nodes: list[str] | None = None,
-    confidence: float = 1.0,
-    evidence: str = "",
-    status: str = "known",
-    resolution: str = "resolved",
-) -> None:
-    """Set a model's position in a semantic bank.
-
-    `confidence` and `evidence` make the row a SIGNAL rather than a bare
-    coordinate — see docs/architecture-upgrade.md. Both default to the
-    pre-existing behaviour (fully confident, unsourced) so callers that have
-    not been taught to supply them keep working.
-    """
-    conn.execute(
-        """INSERT INTO model_positions
-               (model_id, bank, path_sign, path_depth, path_nodes, zero_state,
-                confidence, evidence, status, resolution)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(model_id, bank) DO UPDATE SET
-               path_sign=excluded.path_sign,
-               path_depth=excluded.path_depth,
-               path_nodes=excluded.path_nodes,
-               confidence=excluded.confidence,
-               evidence=excluded.evidence,
-               status=excluded.status,
-               resolution=excluded.resolution""",
-        (
-            model_id,
-            bank,
-            path_sign,
-            path_depth,
-            json.dumps(path_nodes) if path_nodes else None,
-            ZERO_STATES.get(bank, ""),
-            confidence,
-            evidence,
-            status,
-            resolution,
-        ),
-    )
-
-
-def add_link(
-    conn: sqlite3.Connection,
-    source_id: str,
-    target_id: str,
-    relation: str,
-    weight: float = 1.0,
-) -> None:
-    """Add an explicit relationship between two models."""
-    conn.execute(
-        """INSERT OR REPLACE INTO model_links (source_id, target_id, relation, weight)
-           VALUES (?, ?, ?, ?)""",
-        (source_id, target_id, relation, weight),
-    )
-
-
-def get_or_create_anchor(
-    conn: sqlite3.Connection,
-    label: str,
-    bank: str,
-    category: str = "",
-    source: str = "bootstrap",
-) -> int:
-    """Get an anchor's ID, creating it if it doesn't exist.
-
-    If the anchor exists with a different bank, logs a warning and keeps
-    the original bank assignment to avoid semantic drift.
-    """
-    row = conn.execute(
-        "SELECT anchor_id, bank FROM anchors WHERE label = ?", (label,)
-    ).fetchone()
-    if row:
-        if row["bank"] != bank:
-            import logging
-
-            logging.getLogger(__name__).warning(
-                "Anchor '%s' already assigned to bank '%s', ignoring reassignment to '%s'",
-                label,
-                row["bank"],
-                bank,
-            )
-        return row["anchor_id"]
-    cursor = conn.execute(
-        "INSERT INTO anchors (label, bank, category, source) VALUES (?, ?, ?, ?)",
-        (label, bank, category, source),
-    )
-    row_id = cursor.lastrowid
-    if row_id is None:  # pragma: no cover — always set after INSERT
-        raise RuntimeError("INSERT did not return a lastrowid")
-    return int(row_id)
-
-
 def link_anchor(
     conn: sqlite3.Connection,
     model_id: str,
@@ -727,12 +610,6 @@ def insert_correction_event(
 
 
 # --- Re-exports for backward compatibility ---
-from .db_ingest import (  # noqa: E402
-    get_connection as get_ingest_connection,
-)
-from .db_ingest import (  # noqa: E402
-    init_db as init_ingest_db,
-)
 from .db_queries import (  # noqa: E402
     SQL_VAR_CHUNK,
     batch_get_anchor_sets,
@@ -754,10 +631,6 @@ __all__ = [
     "get_connection",
     "transaction",
     "init_db",
-    "insert_model",
-    "set_position",
-    "add_link",
-    "get_or_create_anchor",
     "link_anchor",
     "supersede_model_anchor",
     "set_metadata",
@@ -776,8 +649,6 @@ __all__ = [
     "chunked",
     "SQL_VAR_CHUNK",
     "network_stats",
-    "get_ingest_connection",
-    "init_ingest_db",
     "create_phase_d_run",
     "finish_phase_d_run",
     "insert_audit_finding",

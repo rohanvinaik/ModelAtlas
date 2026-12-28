@@ -60,44 +60,6 @@ def test_positions_carry_confidence_and_evidence(conn):
     assert {"confidence", "evidence"} <= cols
 
 
-def test_set_position_stores_the_signal(conn):
-    db.insert_model(conn, "t/m", author="t", source="huggingface")
-    db.set_position(conn, "t/m", "EFFICIENCY", -1, 2,
-                    confidence=0.6, evidence="name_pattern=1B")
-    row = conn.execute(
-        "SELECT confidence, evidence FROM model_positions WHERE model_id='t/m'"
-    ).fetchone()
-    assert row["confidence"] == 0.6
-    assert row["evidence"] == "name_pattern=1B"
-
-
-def test_set_position_updates_the_signal_on_conflict(conn):
-    """A re-extraction with better evidence must replace the weaker claim,
-    not leave a stale provenance string attached to a new position."""
-    db.insert_model(conn, "t/m", author="t", source="huggingface")
-    db.set_position(conn, "t/m", "EFFICIENCY", -1, 2,
-                    confidence=0.6, evidence="name_pattern=1B")
-    db.set_position(conn, "t/m", "EFFICIENCY", 0, 0,
-                    confidence=1.0, evidence="parameter_count_b=7")
-    row = conn.execute(
-        "SELECT path_sign, confidence, evidence FROM model_positions WHERE model_id='t/m'"
-    ).fetchone()
-    assert (row["path_sign"], row["confidence"]) == (0, 1.0)
-    assert row["evidence"] == "parameter_count_b=7"
-
-
-def test_defaults_preserve_pre_signal_behaviour(conn):
-    """Callers not yet taught to supply a signal must keep working, and must
-    not be silently marked low-confidence."""
-    db.insert_model(conn, "t/m", author="t", source="huggingface")
-    db.set_position(conn, "t/m", "QUALITY", 1, 1)
-    row = conn.execute(
-        "SELECT confidence, evidence FROM model_positions WHERE model_id='t/m'"
-    ).fetchone()
-    assert row["confidence"] == 1.0
-    assert row["evidence"] == ""
-
-
 # ── Migration ─────────────────────────────────────────────────────────
 
 
