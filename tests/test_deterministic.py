@@ -126,3 +126,46 @@ class TestExtractIntegration:
         arch_labels = [a.label for a in result.anchors if a.bank == "ARCHITECTURE"]
         assert arch_labels == []
         assert result.architecture.known is False
+
+
+class TestLicenseAnchors:
+    """License COMPATIBILITY anchors come from the license:<id> tag when license_str is empty."""
+
+    @staticmethod
+    def _compat_labels(inp: ModelInput) -> list[str]:
+        result = extract(inp)
+        return [a.label for a in result.anchors if a.bank == "COMPATIBILITY"]
+
+    def test_license_tag_produces_commercial_use_allowed(self):
+        """license:apache-2.0 tag with an empty license_str -> commercial-use-allowed."""
+        inp = ModelInput(model_id="org/model", tags=["license:apache-2.0"], license_str="")
+        assert self._compat_labels(inp) == ["commercial-use-allowed"]
+
+    def test_cc_by_nc_tag_produces_research_only(self):
+        """license:cc-by-nc-4.0 tag with an empty license_str -> research-only."""
+        inp = ModelInput(model_id="org/model", tags=["license:cc-by-nc-4.0"], license_str="")
+        assert self._compat_labels(inp) == ["research-only"]
+
+    def test_llama3_tag_produces_llama_license(self):
+        """license:llama3 tag with an empty license_str -> llama-license."""
+        inp = ModelInput(model_id="org/model", tags=["license:llama3"], license_str="")
+        assert self._compat_labels(inp) == ["llama-license"]
+
+    def test_explicit_license_str_wins_over_tag(self):
+        """license_str is read first, so apache-2.0 in the field beats cc-by-nc-4.0 in the tag."""
+        inp = ModelInput(
+            model_id="org/model",
+            license_str="apache-2.0",
+            tags=["license:cc-by-nc-4.0"],
+        )
+        assert self._compat_labels(inp) == ["commercial-use-allowed"]
+
+    def test_no_license_tag_and_empty_license_str_gives_no_license_anchor(self):
+        """No license:* tag and an empty license_str -> no COMPATIBILITY anchor."""
+        inp = ModelInput(model_id="org/model", tags=["gguf", "en"], license_str="")
+        assert self._compat_labels(inp) == []
+
+    def test_unmapped_license_tag_gives_no_anchor(self):
+        """A license:* tag outside the license map -> no COMPATIBILITY anchor."""
+        inp = ModelInput(model_id="org/model", tags=["license:some-weird-one"], license_str="")
+        assert self._compat_labels(inp) == []

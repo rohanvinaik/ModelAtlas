@@ -511,7 +511,7 @@ def extract(inp: ModelInput) -> DeterministicResult:
     efficiency, eff_anchors = _extract_efficiency(param_b, status=eff_status)
 
     # License anchors
-    lic_anchors = _license_anchors(inp.license_str)
+    lic_anchors = _license_anchors(inp.license_str or _license_from_tags(inp.tags))
 
     # Combine anchors. Each carries its basis (R36): an anchor is inferred when the fact it names rests on an
     # inferred basis, namely the architecture pipeline_tag fallback and the EFFICIENCY name parse. Config-observed and
