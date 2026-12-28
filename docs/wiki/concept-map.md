@@ -49,15 +49,15 @@ THE SYSTEM
   │ Extraction   │  │ Data Model   │  │ Query Engine │
   │ Pipeline     │  │              │  │              │
   │              │  │ 6 tables,    │  │ navigate_    │
-  │ A: fetch     │  │ 8 banks,     │  │ models:      │
-  │ B: extract   │→ │ anchors,     │→ │ bank align × │
-  │ C: classify  │  │ links        │  │ anchor rel × │
-  │ D: audit     │  │              │  │ seed sim     │
+  │ fetch        │  │ 8 banks,     │  │ models:      │
+  │ build record │→ │ anchors,     │→ │ bank align × │
+  │ apply        │  │ links        │  │ anchor rel × │
+  │ derive       │  │              │  │ seed sim     │
   └──────────────┘  └──────────────┘  └──────┬───────┘
                                              ↓
                                     ┌──────────────┐
                                     │ MCP Server   │
-                                    │ 9 tools      │
+                                    │ 5 tools      │
                                     │ SQLite local  │
                                     └──────┬───────┘
                                            ↓

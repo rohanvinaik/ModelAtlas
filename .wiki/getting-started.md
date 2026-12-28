@@ -2,9 +2,9 @@
 generated: true
 generated_from: 
   - docs/wiki/getting-started.md
-source_hash: 04b483eb1b4ed5fc
+source_hash: b576ab25e356ba62
 spec_hash: 2269df565a64aefb
-file_hash: 1ef84d3ef6bffa34
+file_hash: 20123881cb0bdc72
 materializer_version: "0.2.0"
 theory_scope: false
 audience: user
@@ -46,7 +46,7 @@ curl -L -o ~/.cache/model-atlas/network.db \
   https://github.com/rohanvinaik/ModelAtlas/releases/latest/download/network.db
 ```
 
-Without this file, ModelAtlas starts with an empty database. You *can* build your own via `hf_build_index`, but the pre-built network includes multi-tier extraction that took days of distributed compute to produce.
+Without this file, ModelAtlas starts with an empty database. You *can* build your own by ingesting models through `ingest_model`, but the pre-built network is the result of a long fleet pull that took days of distributed compute to produce.
 
 ## Configure Your MCP Client
 

@@ -2,9 +2,9 @@
 generated: true
 generated_from: 
   - docs/wiki/signed-hierarchies.md
-source_hash: 91f7e2abc335ef35
+source_hash: 35df7ceda290b4a3
 spec_hash: 2afc1aa246bc1dfa
-file_hash: 827dae34472f3750
+file_hash: 8da5169addc369b6
 materializer_version: "0.2.0"
 theory_scope: false
 audience: theory
@@ -63,7 +63,7 @@ The signed position is `sign × depth`. This gives a single integer that support
 A categorical "size" field with values `{small, medium, large}` can't express:
 - **Proximity.** Is "small" closer to "medium" or to "tiny"? Categories don't know.
 - **Direction.** "Toward smaller" is a meaningful query. "Toward small" is a value match.
-- **Gradient scoring.** With signed positions, a 3B model scores 0.8 against a "small" query and 0.3 against a "large" query. With categories, it's 1.0 or 0.0.
+- **Gradient scoring.** With signed positions, a 3B model scores 0.8 against a "small" query and 0.05 against a "large" query. With categories, it's 1.0 or 0.0.
 
 ### Why Zero at the Mode
 
@@ -83,7 +83,7 @@ A query for "small code model":
 |-------|---------------|----------------|------------|
 | Qwen2.5-Coder-1.5B | (-1, 2) | (+1, 2) | 1.0 × 1.0 = 1.0 |
 | CodeLlama-7B | (0, 0) | (+1, 2) | 0.5 × 1.0 = 0.5 |
-| CodeLlama-34B | (+1, 2) | (+1, 2) | 0.33 × 1.0 = 0.33 |
+| CodeLlama-34B | (+1, 2) | (+1, 2) | 0.05 × 1.0 = 0.05 |
 | Llama-3.1-8B | (0, 0) | (0, 0) | 0.5 × 0.5 = 0.25 |
 
 The 1.5B coder scores highest because it's aligned in *both* dimensions. The 34B coder scores lower — right capability, wrong size. The general 8B model scores lowest — neither aligned. The scores are multiplicative: excellence in one dimension doesn't compensate for misalignment in another.
@@ -92,7 +92,7 @@ The 1.5B coder scores highest because it's aligned in *both* dimensions. The 34B
 
 ## What This Is Not
 
-- **Not embeddings.** There are no learned vectors. Positions are assigned by deterministic extraction and LLM classification, then audited.
+- **Not embeddings.** There are no learned vectors. Positions are assigned by deterministic extraction and the card reader, with every write audit-logged.
 - **Not a ranking system.** There's no "best model" score. Just "what's near here, and what path leads where you need."
 - **Not fixed categories.** The depth within each bank can grow as new models arrive. The structure is extensible without schema changes.
 

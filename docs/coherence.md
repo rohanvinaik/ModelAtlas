@@ -20,25 +20,25 @@ See `PERSISTENT_KNOWLEDGE_GROUNDED_DATABASES.md` §39-§44 for the doctrine.
 
 ```bash
 # Human-readable Markdown report
-python -m model_atlas.coherence
+python -m model_atlas.health_audit
 
 # JSON for piping into other tools
-python -m model_atlas.coherence --json
+python -m model_atlas.health_audit --json
 
 # Tighter orthogonality threshold (default 0.7)
-python -m model_atlas.coherence --correlation-threshold 0.5
+python -m model_atlas.health_audit --correlation-threshold 0.5
 
 # Stricter oversaturation threshold (default 50%)
-python -m model_atlas.coherence --oversaturation-pct 40
+python -m model_atlas.health_audit --oversaturation-pct 40
 ```
 
 ## Programmatic usage
 
 ```python
-from model_atlas import coherence, db
+from model_atlas import health_audit, db
 
 conn = db.get_connection()
-report = coherence.run_audit(conn)
+report = health_audit.run_audit(conn)
 
 # Act on findings programmatically
 if report.bank_correlations_suspicious:
@@ -72,5 +72,5 @@ on a 100K-model corpus).
 ## See also
 
 - `PERSISTENT_KNOWLEDGE_GROUNDED_DATABASES.md` §39-§44, §62-§68.
-- `src/model_atlas/coherence.py` — the implementation.
-- `tests/test_coherence.py` — contract pinned by tests.
+- `src/model_atlas/health_audit.py` — the implementation.
+- `tests/test_health_audit.py` — contract pinned by tests.

@@ -76,7 +76,7 @@ curl -L -o ~/.cache/model-atlas/network.db \
 uv run model-atlas
 ```
 
-Without the pre-built network, ModelAtlas starts with an empty database. Users can build their own via `hf_build_index`, but the pre-built network includes multi-tier extraction (deterministic + pattern matching + LLM enrichment + quality gate + audit corrections) that takes days of compute to reproduce.
+Without the pre-built network, ModelAtlas starts with an empty database. Lookup (`navigate_models`) runs over the stored network and never queries HuggingFace live, so the pre-built network is the product. Users can build their own by ingesting models through `ingest_model` (fetch, `build_model_record`, `apply_record`), but the full network is the result of a long fleet pull, which takes days of compute to reproduce.
 
 ---
 
@@ -135,8 +135,8 @@ huggingface-cli download rohanvinaik/model-atlas-network network.db \
 
 ## 4. What's NOT Distributed
 
-- `ingest_state.db` — pipeline state tracking (which models have been through each phase). Only needed for running the ingestion pipeline, not for querying.
-- `phase_c_work/`, `phase_c1_work/`, `phase_c3_work/` — intermediate JSONL files from worker shards. Ephemeral build artifacts.
+- `data/incoming/<host>/` — worker JSONL awaiting reconciliation. Ephemeral build artifacts.
+- `data/patches.jsonl` — the local audit log of canonical writes.
 - `model_cards/` — cached raw model card text. Can be re-fetched from HuggingFace API.
 - `gemini_validation.jsonl` — raw Gemini audit results. Summarized in release notes; full data available on request.
 
@@ -147,11 +147,18 @@ huggingface-cli download rohanvinaik/model-atlas-network network.db \
 Users who want to build their own network from scratch:
 
 ```bash
-# Fetch and extract models (Phase A+B)
-python -m model_atlas.ingest --fetch --extract
+# Ingest one model: fetch, build a record, apply it, then derive
+python - <<'PY'
+from model_atlas import db
+from model_atlas.ingest_model import ingest_model
+from model_atlas.sources.registry import get_source
 
-# Or build incrementally via MCP tools
-# (hf_build_index fetches, extracts, and stores in one call)
+conn = db.get_connection()
+db.init_db(conn)
+print(ingest_model(conn, "org/model-name", source=get_source("huggingface")))
+conn.commit()
+PY
+python -m model_atlas.derive   # QUALITY, coherence, surprise, significance
 ```
 
-See [`pipeline.md`](pipeline.md) for the full multi-phase extraction pipeline, including C1/C2/C3 worker deployment for LLM enrichment.
+There is no bulk-ingest CLI; the corpus is built by the fleet re-read (`reread/`). See [`pipeline.md`](pipeline.md) for the ingest pipeline and the re-read.

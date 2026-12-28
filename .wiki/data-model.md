@@ -2,9 +2,9 @@
 generated: true
 generated_from: 
   - docs/wiki/data-model.md
-source_hash: 703d942d2cd1c1a8
+source_hash: 68e23abe2855dac3
 spec_hash: 5afa75521a895cf1
-file_hash: 00eafcc36372e363
+file_hash: 4007a174879c5b3f
 materializer_version: "0.2.0"
 theory_scope: false
 audience: operator
@@ -67,11 +67,11 @@ model_metadata(model_id, key)
 | `predecessor` | 0.6 | Earlier generation |
 | `successor` | 0.6 | Later generation |
 
-**anchors** — The [anchor dictionary](Glossary#anchor). Each anchor has a unique label, belongs to one bank, and tracks its `source` provenance (bootstrap, deterministic, pattern, vibe, expansion).
+**anchors** — The [anchor dictionary](Glossary#anchor). Each anchor has a unique label, belongs to one bank, and tracks its `source` provenance (bootstrap, deterministic, pattern, card_encode).
 
-**model_anchors** — The many-to-many link between models and anchors. `weight` scales relevance. `confidence` reflects extraction certainty (1.0 for deterministic, 0.5 for LLM-assigned).
+**model_anchors** — The many-to-many link between models and anchors. `weight` scales relevance. `confidence` reflects extraction certainty (1.0 for deterministic, lower for weaker readers).
 
-**model_metadata** — [Overflow](Glossary#overflow-metadata). Key-value pairs for everything that doesn't fit the network structure: SHA hashes, creation dates, raw parameter counts, license strings, benchmark scores, [vibe summaries](Glossary#vibe-summary), quality scores.
+**model_metadata** — [Overflow](Glossary#overflow-metadata). Key-value pairs for everything that doesn't fit the network structure: SHA hashes, creation dates, raw parameter counts, license strings, benchmark scores, and each model's stored surprise and significance.
 
 ### Indices
 
@@ -102,17 +102,11 @@ The bidirectional anchor index is critical — "what models share this anchor?" 
 
 The entire semantic network fits in a single SQLite file. No external services at query time.
 
-### Provenance Tables (Phase D)
+### Provenance
 
-Three additional tables track the audit and correction pipeline:
+Every position, link and anchor row carries a `reader_version` stamp and a `status` (known, interpolated, superseded). A row counts as evidence only if it is stamped and known. A corrected card supersedes the facts it no longer states rather than deleting them. Every canonical write appends one line, with a sourced reason, to `data/patches.jsonl`.
 
-```sql
-phase_d_runs(run_id PK, phase, status, config_json, summary_json)
-audit_findings(model_id, run_id, finding_type, details_json)
-correction_events(model_id, run_id, original_json, healed_json, rationale)
-```
-
-Every D-phase operation has a UUID, every finding has a type (contradiction, gap, confidence_conflict), and every correction preserves the original for training data export.
+The schema still holds `phase_d_runs`, `audit_findings` and `correction_events` from the retired audit-and-heal stage; no live ingest path writes them.
 
 ---
 
@@ -120,7 +114,7 @@ Every D-phase operation has a UUID, every finding has a type (contradiction, gap
 
 - **Not a wide table.** Eight banks replace 65 columns. New model attributes don't require schema changes.
 - **Not a graph database.** SQLite with relational indices. Graph-like traversal happens in Python from batch-loaded data, not in a graph query language.
-- **Not append-only.** Positions, anchors, and metadata are updated in place during healing passes. Provenance is tracked in the correction tables, not in the main tables.
+- **Not append-only.** Positions, anchors, and metadata are updated in place by the reconciler and the derive pass. Provenance is tracked by `reader_version`, `status` and the `data/patches.jsonl` audit log.
 
 ---
 

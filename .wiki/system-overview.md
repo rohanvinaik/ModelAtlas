@@ -2,9 +2,9 @@
 generated: true
 generated_from: 
   - docs/wiki/system-overview.md
-source_hash: c474292cba9c1846
+source_hash: 1e25e495ac0235cf
 spec_hash: dae094b67d844729
-file_hash: 2fb30dc7370bd554
+file_hash: 72c49a898e225227
 materializer_version: "0.2.0"
 theory_scope: false
 audience: operator
@@ -40,7 +40,7 @@ ModelAtlas splits the intelligence across two systems. The LLM handles decomposi
 │       ↓  decomposes into structured params      │
 │  MCP Protocol                                   │
 │       ↓                                         │
-│  ModelAtlas MCP Server (9 tools)                 │
+│  ModelAtlas MCP Server (5 tools)                 │
 │       ↓                                         │
 │  Query Engine (navigate_models)                  │
 │       ↓  4 batch SQL queries                    │
@@ -55,18 +55,14 @@ ModelAtlas splits the intelligence across two systems. The LLM handles decomposi
 
 ### The MCP Tools
 
-Nine tools exposed via the Model Context Protocol:
+Five tools exposed via the Model Context Protocol:
 
 | Tool | Purpose | Rail |
 |------|---------|------|
-| `navigate_models` | Structured scoring with bank directions + anchors | Primary query |
-| `hf_search_models` | Natural language keyword search (fallback) | Discovery |
+| `navigate_models` | Structured scoring with bank directions + anchors; returns a `refine` block | Primary query (atlas lookup) |
+| `search_models` | Live-registry discovery (HuggingFace, Ollama, or all) | Discovery |
 | `hf_compare_models` | Anchor set operations + bank position deltas | Comparison |
 | `hf_get_model_detail` | Full model profile with all positions and anchors | Inspection |
-| `hf_build_index` | Fetch + extract models from HuggingFace | Data building |
-| `hf_index_status` | Database statistics and coverage | Diagnostics |
-| `search_models` | Fuzzy text search on model IDs | Quick lookup |
-| `set_model_vibe` | Write/update vibe summary for a model | Curation |
 | `list_model_sources` | Available data sources (HF, Ollama) | Configuration |
 
 The calling LLM chooses the right tool based on the user's question. Most queries route through `navigate_models`. The LLM fills in the structured parameters; ModelAtlas returns scored results with explanations.
@@ -75,8 +71,8 @@ The calling LLM chooses the right tool based on the user's question. Most querie
 
 **Build time** (hours to days, runs once):
 ```
-HuggingFace API → Phase A (fetch) → Phase B (extract) →
-Phase C (LLM classify) → Phase D (audit + heal) → network.db
+HuggingFace API → fetch → build record (deterministic tiers + card reader) →
+reconciler (apply) → derive (QUALITY, coherence, surprise) → network.db
 ```
 
 **Query time** (milliseconds, runs per question):
@@ -108,7 +104,7 @@ The database is ~{{db_size_mb}}. No external services required at query time. Th
 
 - **Not a cloud service.** Everything runs on the user's machine. The database is a file.
 - **Not an LLM wrapper.** No LLM runs at query time. The intelligence split is deliberate: LLM for decomposition, deterministic math for scoring.
-- **Not a single-tool system.** Nine tools cover different interaction modes (navigate, compare, inspect, build). The LLM selects the right one.
+- **Not a single-tool system.** Five tools cover different interaction modes (navigate, discover, compare, inspect, list sources). The LLM selects the right one.
 
 ---
 

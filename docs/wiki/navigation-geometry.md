@@ -79,7 +79,7 @@ This replaces the naive approach of 18K individual `get_model()` calls with a ha
 ## What This Is Not
 
 - **Not a vector store.** There are no embeddings, no approximate nearest neighbor search, no dimensional reduction. The space has exactly eight dimensions, all interpretable.
-- **Not graph traversal.** While the network has explicit links, the primary query mechanism is coordinate-based scoring, not pathfinding. [Spreading activation](Glossary#spreading-activation) exists for "models like X" queries but is secondary to the structured engine.
+- **Not graph traversal.** While the network has explicit links, the primary query mechanism is coordinate-based scoring, not pathfinding. "Models like X" is answered by IDF-weighted Jaccard on the seed model's anchor set (`similar_to`), inside the same engine.
 - **Not a recommendation system.** There's no user modeling, no collaborative filtering, no "people who liked this also liked." Every score is computed from the model's structural properties relative to the query.
 
 ---

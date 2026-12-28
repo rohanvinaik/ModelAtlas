@@ -8,7 +8,7 @@
 [![Tests](https://raw.githubusercontent.com/rohanvinaik/ModelAtlas/badges/.github/badges/test-count.svg)](https://github.com/rohanvinaik/ModelAtlas/actions/workflows/spec-badges.yml)
 [![Mutation Kill Rate](https://raw.githubusercontent.com/rohanvinaik/ModelAtlas/badges/.github/badges/mutation-kill-rate.svg)](https://github.com/rohanvinaik/ModelAtlas/actions/workflows/spec-badges.yml)
 
-`~51K models · 192 semantic anchors · certifier-enforced · <100ms queries · no embeddings · no GPU`
+`~51K models · 192 semantic anchors · 5 MCP tools · certifier-enforced · <100ms queries · no embeddings · no GPU`
 
 You want a small code model with tool-calling. HuggingFace gives you the biggest, most popular code models:
 
@@ -240,7 +240,7 @@ trusted reader re-reads the corpus (T-A3), so the search is "built last on real 
 
 ## The audit pipeline: certifier-enforced anchor emissions
 
-One discipline holds the whole corpus together: **every anchor on a model must trace to a structural HuggingFace fact.** Not "the LLM inferred it from the name." Not "the web scrape saw the word nearby." A rule fires on a specific HF field — `pipeline_tag`, `model_type`, `library_name`, quantization level, the safetensors index, `config.json` — and either requires an anchor or forbids one. The certifier lives at `src/model_atlas/certifier/` and enforces at every write path: extract-and-store ingest, Phase E web-enrichment merge, and the retroactive recert tool.
+One discipline holds the whole corpus together: **every anchor on a model must trace to a structural HuggingFace fact.** Not "the LLM inferred it from the name." Not "the web scrape saw the word nearby." A rule fires on a specific HF field — `pipeline_tag`, `model_type`, `library_name`, quantization level, the safetensors index, `config.json` — and either requires an anchor or forbids one. The certifier lives at `src/model_atlas/certifier/` and enforces at every write path: the trusted ingest (`ingest_model`) and the retroactive recert tool.
 
 ```
     HF raw_json                    Deterministic anchors (config.json → decoder-only, GQA)
@@ -271,16 +271,20 @@ Rule(
 )
 ```
 
-43 rules across 8 categories cover the common structural implications, and their tier is their evidence trust. **Tier 1 (STRUCTURAL)** triggers on an HF-published field; a contradiction from a Tier-3 emission (LLM inference, web scrape) is REJECTED, non-negotiable. **Tier 2 (SEMI-STRUCTURAL)** is tag conventions and family names in the repo; a contradiction is DEMOTED. **Tier 3 (INFERRED)** is advisory; a contradiction emits a WARNING and the emission survives. Every model carries a `certification_score`, and 99.95% score ≥ 0.99 — no contradictions surfaced. The rest are surfaced in `navigate_models`, which folds in the cross-bank `coherence` factor: coherent evidence ranks above internally-contradictory evidence when all other constraints match. Two more guards keep the LLM honest. Before invoking the Phase C/E model, gating checks whether the deterministic tiers already cover ≥ 6 of 8 banks above the confidence floor, and skips the call if so — about 20% of them. And the Phase E worker is grammar-constrained: the Ollama call is schema-restricted to the bank's anchor vocabulary, so the model literally cannot emit an off-vocab or wrong-bank label.
+43 rules across 8 categories cover the common structural implications, and their tier is their evidence trust. **Tier 1 (STRUCTURAL)** triggers on an HF-published field; a contradiction from a Tier-3 emission (LLM inference, web scrape) is REJECTED, non-negotiable. **Tier 2 (SEMI-STRUCTURAL)** is tag conventions and family names in the repo; a contradiction is DEMOTED. **Tier 3 (INFERRED)** is advisory; a contradiction emits a WARNING and the emission survives. Every model carries a `certification_score`, and 99.95% score ≥ 0.99 — no contradictions surfaced. The rest are surfaced in `navigate_models`, which folds in the cross-bank `coherence` factor: coherent evidence ranks above internally-contradictory evidence when all other constraints match.
 
-## Extraction — five phases, all certifier-enforced
+No model sits in the loop: the certifier, the deterministic extractors and the card reader are all symbolic, so nothing can emit an off-vocabulary or wrong-bank label.
 
-- **Phases A–B — deterministic** (confidence 1.0 / 0.85). Fetch from HuggingFace; classify from config files, tags, and safetensors metadata. Every anchor routes through the certifier before writing, so a pattern-inferred anchor that contradicts a Tier-1 fact (Falcon-family on a non-Falcon repo) is REJECTED at write time.
-- **Phase C — constrained LLM** (confidence 0.5). A local model reads each card and selects from the 192-anchor dictionary. It cannot invent labels — the output schema *is* the vocabulary. Invoked only where deterministic coverage is incomplete.
-- **Phase D — audit and heal** (confidence 0.6). Deterministic comparison of C anchors against Tier 1/2 ground truth. Since the certifier now enforces what Phase D once only audited, it is used mostly for coverage gaps.
-- **Phase E — web enrichment** (confidence 0.4). Searches the open web for signal HF does not publish — benchmark mentions, comparisons, community impressions — under the same constrained, grammar-restricted selection, routed through the certifier before merging.
+## Extraction — one trusted ingest, all certifier-enforced
 
-All workers are standalone, zero-dependency scripts: `scp` to any machine, `--resume` from any crash, shard across as many machines as you have. Two maintenance tools keep the corpus fresh without a re-extraction: a retroactive recertifier (`scripts/recertify_corpus.py`) walks the whole DB and applies drops for contradictions and adds for missing implied anchors, idempotent and dry-run by default; and a targeted re-pull (`scripts/repull_and_reextract.py`) re-fetches fresh HF metadata for models the certifier flags as noisy, wipes their anchors, and re-extracts through the certified pipeline. [`docs/pipeline.md`](docs/pipeline.md) has the full command reference.
+`ingest_model` is the one way a model enters the network: fetch it once, build a record, apply it.
+
+- **Tier 1 — deterministic.** Positions and anchors from HuggingFace API fields, `config.json`, and safetensors metadata. Every anchor routes through the certifier before writing, so a pattern-inferred anchor that contradicts a Tier-1 fact (Falcon-family on a non-Falcon repo) is REJECTED at write time.
+- **Tier 2 — patterns.** Tags, names and file lists.
+- **The card reader.** Reads the model card deterministically, with no model in the loop, into statements with a standing; lineage comes from the card alone.
+- **Derive.** After the reconciler, a derive pass computes QUALITY, cross-bank coherence, and each model's stored surprise and significance. A fact counts as evidence only if it is knowable (observed or stated), never merely inferred.
+
+A record is built with no database connection, so the fleet builds records on remote nodes and emits JSONL; only the local reconciler writes. A retroactive recertifier (`scripts/recertify_corpus.py`) walks the whole DB and applies drops for contradictions and adds for missing implied anchors, idempotent and dry-run by default. [`docs/pipeline.md`](docs/pipeline.md) has the full reference.
 
 ## Quick start
 
@@ -288,7 +292,7 @@ All workers are standalone, zero-dependency scripts: `scp` to any machine, `--re
 # 1. Clone and install
 git clone https://github.com/rohanvinaik/ModelAtlas.git && cd ModelAtlas && uv sync
 
-# 2. Download the pre-built network (~51K models, all extraction tiers + certifier applied)
+# 2. Download the pre-built network (~51K models, certifier applied)
 #    Pinned to a release that carries the asset. `--fail` so an HTTP error is an
 #    error, not an error page silently saved as your database.
 mkdir -p ~/.cache/model-atlas
@@ -316,7 +320,7 @@ Add that to any MCP-compatible client (Claude Code, Cursor, VS Code). Your LLM c
 | `navigate_models` | **Primary.** Bank directions + `min_depth` + anchor constraints + `bank_weights` → scored, ranked results (five-factor: bank · anchor · seed · coherence · surprise; tie-clusters named), plus a [`refine`](#refining-a-query) block. |
 | `hf_get_model_detail` | Full profile of one model: all 8 positions, anchors, lineage, `certification_score` |
 | `hf_compare_models` | Structural diff between two models: shared/unique anchors, position deltas, Jaccard |
-| `search_models` | Source-routed search — query one adapter (HuggingFace, Ollama) or fan out across all |
+| `search_models` | Live-registry discovery — query one adapter (HuggingFace, Ollama) or fan out across all. Distinct from atlas lookup (`navigate_models`) |
 | `list_model_sources` | Which model sources are registered and reachable |
 
 ## What this is not
@@ -327,7 +331,7 @@ Add that to any MCP-compatible client (Claude Code, Cursor, VS Code). Your LLM c
 
 ## Operational discipline
 
-Every write to a canonical table goes through one of two audit-logged primitives in `src/model_atlas/admin.py` — `patch_field` (single-field update, dry-run by default, requires a sourced rationale) and `insert_canonical` (new row, same discipline). Worker JSONL ingestion routes through `reconcile_file()`, which dispatches via the same primitives with SHA-256 line-hash idempotency. Every anchor emission passes the certifier before it hits those primitives, and every successful write appends one line to `data/patches.jsonl`. See [`docs/admin.md`](docs/admin.md), [`docs/reconciler.md`](docs/reconciler.md), and [`docs/coherence.md`](docs/coherence.md).
+Every write to a canonical table goes through one of two audit-logged primitives in `src/model_atlas/admin.py` — `patch_field` (single-field update, dry-run by default, requires a sourced rationale) and `insert_canonical` (new row, same discipline). Worker JSONL ingestion routes through `reconcile_file()`, which dispatches via the same primitives with SHA-256 line-hash idempotency. Every anchor emission passes the certifier before it hits those primitives, and every successful write appends one line to `data/patches.jsonl`. See [`docs/admin.md`](docs/admin.md), [`docs/reconciler.md`](docs/reconciler.md), and [`docs/coherence.md`](docs/coherence.md) (the audit is `python -m model_atlas.health_audit`).
 
 ## Status
 
@@ -336,7 +340,7 @@ Around 51,000 models across 8 signed banks, on a closed vocabulary of 192 anchor
 | | |
 |---|---|
 | Full docs | [rohanv.me/ModelAtlas](https://rohanv.me/ModelAtlas/) |
-| Pipeline reference | [`docs/pipeline.md`](docs/pipeline.md) |
+| Ingest pipeline reference | [`docs/pipeline.md`](docs/pipeline.md) |
 | Design deep dive | [`docs/DESIGN.md`](docs/DESIGN.md) |
 | Niche query showcase | [`docs/comparison.md`](docs/comparison.md) |
 

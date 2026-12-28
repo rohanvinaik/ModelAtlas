@@ -60,16 +60,14 @@ exceptions accrete and kill the discipline.
 
 **Current sanctioned exceptions:** none formally registered yet.
 
-Legacy write paths — `ingest_phase_c_merge.py`, `phase_d_heal.py`,
-`phase_d_merge.py`, `scripts/phase_e_postprocess.py`, the Phase A/B
-ingest in `ingest.py` and `ingest_seed.py` — write canonical positions,
-anchors, and models directly via `db.insert_model`, `db.set_position`,
-`db.add_link`, and `db.get_or_create_anchor`. These are *pre-existing*
-paths from before the primitives landed, not sanctioned exceptions —
-migrating each call site is a per-site judgment call that needs to
-decide between (a) emitting JSONL through the reconciler or (b) calling
-`patch_field`/`insert_canonical` directly with a synthesized reason. Do
-not extend or copy their write patterns into new code paths.
+The legacy write paths (`ingest_phase_c_merge.py`, `phase_d_heal.py`,
+`phase_d_merge.py`, `scripts/phase_e_postprocess.py`, `ingest.py` and
+`ingest_seed.py`) and the raw canonical writers they used
+(`db.insert_model`, `db.set_position`, `db.add_link`,
+`db.get_or_create_anchor`) are **removed** (R40). The one population path
+is `ingest_model` (fetch → `build_model_record` → `apply_record`), which
+writes canonical rows through the reconciler. Do not reintroduce a raw
+canonical writer.
 
 New code that mutates canonical tables MUST use `patch_field`,
 `insert_canonical`, or the reconciler. If a specific case genuinely
@@ -81,7 +79,7 @@ it writes, and why the exception is bounded. See `docs/admin.md`,
 
 ## Coherence audit
 
-`python -m model_atlas.coherence` produces a weekly health report
+`python -m model_atlas.health_audit` produces a weekly health report
 (anchor orphans/oversaturation, bank orthogonality, NULL coverage,
 uncited audit-log entries). Read-only — never modifies the DB. See
 `docs/coherence.md`.

@@ -30,7 +30,7 @@ curl -L -o ~/.cache/model-atlas/network.db \
   https://github.com/rohanvinaik/ModelAtlas/releases/latest/download/network.db
 ```
 
-Without this file, ModelAtlas starts with an empty database. You *can* build your own via `hf_build_index`, but the pre-built network includes multi-tier extraction that took days of distributed compute to produce.
+Without this file, ModelAtlas starts with an empty database. You *can* build your own by ingesting models through `ingest_model`, but the pre-built network is the result of a long fleet pull that took days of distributed compute to produce.
 
 ## Configure Your MCP Client
 

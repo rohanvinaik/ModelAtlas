@@ -29,7 +29,8 @@
 ### Write discipline (canonical tables only — `models`, `model_positions`, `model_position_cells`, `model_links`, `anchors`)
 - `src/model_atlas/admin.py` — `patch_field()`, `insert_canonical()`, `ensure_anchor()`. Dry-run by default. Every write appends to `data/patches.jsonl`.
 - `src/model_atlas/reconciler.py` — `reconcile_file()` for worker JSONL → primitives, idempotent via SHA-256 line hash.
-- `src/model_atlas/coherence.py` — read-only audit: bank orthogonality, NULL coverage, anchor orphans/oversaturation, uncited canonical writes. Run weekly: `python -m model_atlas.coherence`.
+- `src/model_atlas/health_audit.py` — read-only audit: bank orthogonality, NULL coverage, anchor orphans/oversaturation, uncited canonical writes. Run weekly: `python -m model_atlas.health_audit`.
+- `src/model_atlas/ingest_model.py` — the one population path: `ingest_model` = fetch, `build_model_record` (pure, no connection), `apply_record` (local write through the reconciler). `derive.py` then computes QUALITY, coherence, stored surprise and significance. `is_trusted` (`db_queries.py`) enforces knowable-only evidence: a row counts only if stamped and status KNOWN (R43).
 - `scripts/sync_and_reconcile.sh` — hub-and-spoke sync wrapper: rsync from spokes → reconciler → coherence → audit-log rotate. Idempotent.
 
 ### SQL bind-parameter cap (candidate-set queries)
@@ -89,9 +90,9 @@ the resolver shipped dead from v0.4.0 to v0.4.1 despite the seeded table being i
 corpus. Both the engine and `server._unknown_anchors()` degrade to no-aliases on a
 snapshot predating the tables rather than raising.
 
-### Tool CLI
-- The user-facing CLI is `model_atlas.ingest_cli`, not `model_atlas.ingest`. The latter has no CLI dispatch.
-- MCP tool surface: `src/model_atlas/server.py` (5 tools). When adding/removing tools, update `AGENTS.md`, `README.md`, and `docs/DESIGN.md` in the same change. Verify count with `grep -Rho "@mcp.tool()" src/model_atlas/server.py | wc -l`.
+### Tool surface
+- There is no ingest CLI: `ingest_cli`, `ingest` and the `model-atlas-ingest` script are removed. The console script is `model-atlas` (the MCP server).
+- MCP tool surface: `src/model_atlas/server.py` (5 tools: `navigate_models`, `search_models`, `hf_get_model_detail`, `hf_compare_models`, `list_model_sources`). When adding/removing tools, update `AGENTS.md`, `README.md`, and `docs/DESIGN.md` in the same change. Verify count with `grep -Rho "@mcp.tool()" src/model_atlas/server.py | wc -l`.
 
 ### The refinement loop (`navigate_models` → `refine`)
 - `navigate_models` returns a `refine` block beside `results`. Built by
@@ -123,18 +124,19 @@ snapshot predating the tables rather than raising.
   narrowed. Its options are the window's own splitting anchors promoted to
   `require_anchors`, so invariant 1 holds for them too.
 
-### Legacy write paths
-`ingest_phase_c_merge.py`, `phase_d_heal.py`, `phase_d_merge.py`, `scripts/phase_e_postprocess.py`, `ingest.py` Phase A/B, `ingest_seed.py` — these write canonical tables directly via `db.insert_model`, `db.set_position`, `db.add_link`. Pre-existing, *not* sanctioned. Do not copy their patterns into new code. Migrating each to the reconciler is a per-site judgment call (see `.claude/CLAUDE.md` → Sanctioned write exceptions).
+### Removed legacy write paths
+The phase pipeline (`ingest_phase_c_merge.py`, `phase_d_heal.py`, `phase_d_merge.py`, `scripts/phase_e_postprocess.py`, `ingest.py`, `ingest_seed.py`) and the raw canonical writers it used (`db.insert_model`, `db.set_position`, `db.add_link`, `db.get_or_create_anchor`) are removed. Every canonical write goes through `patch_field`, `insert_canonical`, or the reconciler (see `.claude/CLAUDE.md` → Sanctioned write exceptions); do not reintroduce a raw writer.
 
 ### Doc map
 | Topic | File |
 |-------|------|
 | Architecture deep dive | `docs/DESIGN.md` |
-| Pipeline (Phases A–E) | `docs/pipeline.md` |
+| Ingest pipeline (`ingest_model`, derive, fleet re-read) | `docs/pipeline.md` |
+| Module map and rulings | `docs/architecture.md`, `docs/internal/rulings.md` |
 | Audit-logged primitives | `docs/admin.md` |
 | Reconciler | `docs/reconciler.md` |
 | Coherence audit | `docs/coherence.md` |
-| Hub-and-spoke deployment | `deploy/README.md`, `deploy/phase_e/README.md` |
+| Hub-and-spoke deployment | `deploy/README.md` |
 | Persistent-knowledge doctrine | `PERSISTENT_KNOWLEDGE_GROUNDED_DATABASES.md` (external) |
 
 ## Handoff Expectations

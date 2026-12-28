@@ -1,14 +1,14 @@
 {
   "materializer_version": "0.2.0",
-  "aggregate_hash": "85c1fac9bc5d637f",
+  "aggregate_hash": "fbd6d7e8909d5173",
   "pages": [
     {
       "id": "concept-map",
       "title": "Concept Map",
       "path": "concept-map.md",
-      "source_hash": "bc5fd2de19780a21",
+      "source_hash": "2e77389e30a0ce6f",
       "spec_hash": "00dabc9cc59164af",
-      "file_hash": "9202308c4eead926",
+      "file_hash": "1ac4b89491901717",
       "sources": [
         "docs/wiki/concept-map.md"
       ],
@@ -19,9 +19,9 @@
       "id": "data-distribution",
       "title": "Data Distribution",
       "path": "data-distribution.md",
-      "source_hash": "78885f50e0eb51af",
+      "source_hash": "8a6d982a61109d44",
       "spec_hash": "aeed6c906144c173",
-      "file_hash": "6e9e75629dec005c",
+      "file_hash": "7d8b6a8edfe320a5",
       "sources": [
         "docs/wiki/data-distribution.md"
       ],
@@ -32,9 +32,9 @@
       "id": "data-model",
       "title": "Data Model",
       "path": "data-model.md",
-      "source_hash": "703d942d2cd1c1a8",
+      "source_hash": "68e23abe2855dac3",
       "spec_hash": "5afa75521a895cf1",
-      "file_hash": "fff59a5f9a5c64c0",
+      "file_hash": "85e195ce762c1133",
       "sources": [
         "docs/wiki/data-model.md"
       ],
@@ -45,9 +45,9 @@
       "id": "emergent-similarity",
       "title": "Emergent Similarity",
       "path": "emergent-similarity.md",
-      "source_hash": "26ccfea419dc07c0",
+      "source_hash": "53649d73c0d8fb55",
       "spec_hash": "bfbb62b96f8e3def",
-      "file_hash": "08f731e65933d427",
+      "file_hash": "57e70ae361179047",
       "sources": [
         "docs/wiki/emergent-similarity.md"
       ],
@@ -58,9 +58,9 @@
       "id": "extraction-pipeline",
       "title": "Extraction Pipeline",
       "path": "extraction-pipeline.md",
-      "source_hash": "9c0a4c02d5c96bad",
+      "source_hash": "9529b1490c925efd",
       "spec_hash": "ea1290146758166b",
-      "file_hash": "007f3de19b428d28",
+      "file_hash": "cc6c05a2eebe0d29",
       "sources": [
         "docs/wiki/extraction-pipeline.md"
       ],
@@ -71,9 +71,9 @@
       "id": "getting-started",
       "title": "Getting Started",
       "path": "getting-started.md",
-      "source_hash": "04b483eb1b4ed5fc",
+      "source_hash": "b576ab25e356ba62",
       "spec_hash": "2269df565a64aefb",
-      "file_hash": "fc1b66c8d267372b",
+      "file_hash": "33737e84ac64e423",
       "sources": [
         "docs/wiki/getting-started.md"
       ],
@@ -84,9 +84,9 @@
       "id": "glossary",
       "title": "Glossary",
       "path": "glossary.md",
-      "source_hash": "0eb8f1b2ee0b7938",
+      "source_hash": "3d94b86d55c0e5e7",
       "spec_hash": "4fd343ddd73ba9a0",
-      "file_hash": "7806c25b8f29dfd8",
+      "file_hash": "003248cb2131122d",
       "sources": [
         "docs/wiki/glossary.md"
       ],
@@ -110,9 +110,9 @@
       "id": "navigation-geometry",
       "title": "Navigation Geometry",
       "path": "navigation-geometry.md",
-      "source_hash": "35d69b7b28b5bad6",
+      "source_hash": "e58b8dfc5ab38cc7",
       "spec_hash": "20c497717ee610e0",
-      "file_hash": "68d664c1ea2c5909",
+      "file_hash": "240df2c03eff977d",
       "sources": [
         "docs/wiki/navigation-geometry.md"
       ],
@@ -123,9 +123,9 @@
       "id": "query-engine",
       "title": "Query Engine",
       "path": "query-engine.md",
-      "source_hash": "c389a1fdb0e9ed4d",
+      "source_hash": "bcf006ac32378a11",
       "spec_hash": "41ac3796d7230dc1",
-      "file_hash": "84ec1ef480b2c1f4",
+      "file_hash": "35ba76cf3ff08ebb",
       "sources": [
         "docs/wiki/query-engine.md"
       ],
@@ -149,9 +149,9 @@
       "id": "signed-hierarchies",
       "title": "Signed Hierarchies",
       "path": "signed-hierarchies.md",
-      "source_hash": "91f7e2abc335ef35",
+      "source_hash": "35df7ceda290b4a3",
       "spec_hash": "2afc1aa246bc1dfa",
-      "file_hash": "1a54aa1f87454fac",
+      "file_hash": "d44690c58358d901",
       "sources": [
         "docs/wiki/signed-hierarchies.md"
       ],
@@ -162,9 +162,9 @@
       "id": "system-overview",
       "title": "System Overview",
       "path": "system-overview.md",
-      "source_hash": "c474292cba9c1846",
+      "source_hash": "1e25e495ac0235cf",
       "spec_hash": "dae094b67d844729",
-      "file_hash": "57796d08ed6818fd",
+      "file_hash": "2f7b01ef8d39957f",
       "sources": [
         "docs/wiki/system-overview.md"
       ],

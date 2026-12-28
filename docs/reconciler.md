@@ -84,13 +84,13 @@ from model_atlas import db
 from model_atlas.reconciler import reconcile_file
 
 conn = db.get_connection()
-stats = reconcile_file(Path("data/incoming/macpro/phase_b_2026-05-16.jsonl"), conn)
+stats = reconcile_file(Path("data/incoming/macpro/records_2026-05-16.jsonl"), conn)
 print(stats)
 # ReconcileStats(file='...', lines_seen=523, inserts=12, patches=89, unchanged=422, errors=[])
 
 # Looks good — commit it
 stats = reconcile_file(
-    Path("data/incoming/macpro/phase_b_2026-05-16.jsonl"),
+    Path("data/incoming/macpro/records_2026-05-16.jsonl"),
     conn,
     apply=True,
 )
@@ -104,10 +104,10 @@ Per doc §12, worker output should be isolated by host:
 ```
 data/incoming/
 ├── macpro/
-│   ├── phase_b_2026-05-15.jsonl
-│   └── phase_b_2026-05-16.jsonl
+│   ├── records_2026-05-15.jsonl
+│   └── records_2026-05-16.jsonl
 └── homebridge/
-    └── phase_c_2026-05-16.jsonl
+    └── records_2026-05-16.jsonl
 ```
 
 The reconciler walks one file at a time. A sync-and-reconcile script
@@ -123,20 +123,20 @@ for host in macpro homebridge; do
 done
 ```
 
-This wrapper script does not yet exist in ModelAtlas; the reconciler
-primitive does. Operationalizing the morning sync routine is a
-follow-on.
+This loop is `scripts/sync_and_reconcile.sh`, which also runs
+`python -m model_atlas.health_audit` and rotates the audit log. See
+`deploy/README.md` for the schedule.
 
 ## What the reconciler does NOT do
 
-- **Worker code changes**: existing Phase C and Phase D worker scripts
-  emit JSONL in their own shapes (see `scripts/phase_e_worker.py` and
-  the C-tier workers). Routing those through the reconciler requires
-  either (a) emitting in the reconciler's expected shape, or (b) a
-  shape-translator stage.
-- **Legacy merge replacement**: `ingest_phase_c_merge.py` and
-  `phase_d_merge.py` still operate. The reconciler is a *new* path
-  for new workers; migrating existing merges is a separate refactor.
+- **Worker code changes**: a worker must emit JSONL in the shape the
+  reconciler accepts. The fleet re-read's remote unit
+  (`reread.driver.reread_one`) emits one `ModelRecord` line per model
+  (`record.to_jsonl`), and `ingest_model.apply_record` applies it
+  through `reconcile_items`.
+- **Legacy merges**: the phase merges (`ingest_phase_c_merge.py`,
+  `phase_d_merge.py`, `scripts/phase_e_postprocess.py`) are removed;
+  the reconciler is the one canonical write owner.
 - **Backfill of audit log for past merges**: rows already in the DB
   have no audit-log entries. The reconciler does not back-fill the
   history.

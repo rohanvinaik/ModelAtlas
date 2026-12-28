@@ -50,7 +50,7 @@ Example anchors by bank:
 
 Anchors create **emergent similarity**. Two models sharing 15 anchors are semantically related without an explicit edge. The anchor dictionary *is* the semantic vocabulary of the system.
 
-Anchors grow organically. New ones are minted during extraction (Tier 2 pattern matching and Tier 3 vibe extraction). Each anchor tracks its provenance: `bootstrap`, `deterministic`, `pattern`, or `vibes`.
+Anchors grow organically. New ones are minted during extraction (Tier 2 pattern matching and the card reader). Each anchor tracks its provenance: `bootstrap`, `deterministic`, `pattern`, or `card_encode`.
 
 ### 2.3 Explicit Links (Layer 1)
 
@@ -69,7 +69,7 @@ Direct model-to-model relationships:
 
 A flat `(model_id, key, value)` table for data that doesn't decompose into the network: SHA hashes, creation dates, raw parameter counts, license strings, benchmark scores. In a perfect design this table would be empty. In practice it catches the long tail.
 
-The one exception is `vibe_summary` — a single prose sentence per model capturing its irreducible "feel." This is the *only* natural language stored.
+No natural language is stored for a model's character: it is carried by its signed bank positions and its anchors, deterministically. The earlier `vibe_summary` LLM sentence is removed (R32, R40 D2); any such keys left in an old corpus are held content that no code reads.
 
 ### 2.5 Database Schema
 
@@ -86,41 +86,30 @@ Indices on `positions(bank)`, `links(source_id)`, `links(target_id)`, `model_anc
 
 ### 2.6 Anchor Lifecycle
 
-Anchors progress through a lifecycle of increasing confidence:
+Anchors enter the network from a closed vocabulary and are retracted by status change, never by deletion:
 
 ```
-Bootstrap (seed dictionary, ~130 labels)
+Bootstrap (seed dictionary, db_bootstrap.BOOTSTRAP_ANCHORS)
     │
     ▼
-Extract (Tier 1 deterministic + Tier 2 pattern, confidence 0.8-1.0)
+ingest_model: build_model_record (Tier 1 deterministic + Tier 2 patterns + card reader)
+    │          certified against the rule library (certifier/)
+    ▼
+reconciler.reconcile_items  (line-hash idempotent, audit-logged)
     │
     ▼
-C2 Classify (3B LLM selects from dictionary, confidence 0.5)
-    │
-    ▼
-D1 Audit (deterministic re-check, produces audit_score per model)
-    │
-    ▼
-D2 Expand (add missing labels via strict DSL, confidence 0.7)
-    │
-    ▼
-D3 Heal (LLM correction from raw evidence, confidence 0.6)
-    │
-    ▼
-D4 Train (corrections → DPO JSONL for future C2 improvement)
+retract_absent_card_rows  (a corrected card supersedes old card facts; T-Enc2)
 ```
 
-Each stage has explicit provenance tracking:
-- `anchors.source`: `bootstrap`, `deterministic`, `pattern`, `vibe`, `expansion`
+Provenance tracking:
+- `anchors.source`: `bootstrap`, `deterministic`, `pattern`, `card_encode`
 - `model_anchors.confidence`: decreases with extraction tier uncertainty
-- `correction_events`: full audit trail of original → healed with rationale
-- `phase_d_runs`: every D-phase operation has a UUID, config, and summary
-
-The provenance layer (`phase_d_runs`, `audit_findings`, `correction_events`) makes every classification decision auditable and every correction a training example.
+- `reader_version` and `status` on every position, link and anchor row: a row counts as evidence only if a reader stamped it and its status is KNOWN (R36, R43; see `is_trusted`)
+- `audit_findings`, `correction_events`, `phase_d_runs`: tables of the retired D-phase audit; the schema and the `db.py` helpers remain, and no live ingest path writes them
 
 ## 3. Extraction Pipeline
 
-Three tiers of increasing complexity extract structure from raw model data.
+Three independent sources extract structure from a fetched model: two deterministic tiers over structured fields, and the card reader over the card text.
 
 ### Tier 1: Deterministic
 
@@ -150,18 +139,17 @@ Regex and heuristics on tags, model names, file lists, and config structure.
 
 **Output:** `PatternResult` with additional anchors, positions (including TRAINING bank), and explicit links.
 
-### Tier 3: Vibe Extraction
+### The card reader
 
-LLM-based structured generation for what symbolic parsing can't capture. Uses Outlines with Pydantic schemas to constrain a small local model (Qwen2.5-0.5B-Instruct) into producing:
+What symbolic parsing of structured fields cannot capture, the card reader takes from the model card text, deterministically and with no model in the loop (`cards/`: `read_card` then `encode`). It yields STATED facts (and kind recognition, R8), each with a standing, and `cards/encode` turns them into the atlas's canonical items. Benchmark tables take this one route. Lineage is card-only: the card reader is the single lineage source, and name-prefix link guessing is not done (R40 D1).
 
-- `vibe_summary`: one sentence capturing the model's distinctive character
-- `extra_anchors`: capability signals detected from model card prose
-
-Tier 3 only runs on models above a quality threshold (default: 50+ likes). Anchors from vibes are stored with `confidence=0.5` to reflect their heuristic origin.
+The three sources of facts (`extraction/deterministic`, `extraction/patterns`, `cards`) are independent siblings that share only `extraction/primitives`.
 
 ### Pipeline Orchestration
 
-`extract_and_store()` runs all three tiers in sequence on a single model, writing results to the network database. `extract_batch()` processes lists. The pipeline is idempotent — re-extracting a model upserts its positions and anchors.
+`ingest_model.build_model_record(ctx)` runs the three sources over one fetched `ModelContext` and returns a plain `ModelRecord` (no DB write; it can run on a remote worker). `ingest_model.apply_record` applies it locally through the reconciler. `ingest_model.ingest_model(conn, model_id, source=...)` composes both and is the one population path. The pipeline is idempotent: re-ingesting a model retracts card facts the corrected card no longer states and upserts the rest.
+
+After the reconciler, the `derive` pass computes graph-level evidence: QUALITY positions (significance depth by dynamism sign), cross-bank coherence readings, and each model's stored surprise and significance.
 
 ## 4. Query Engines
 
@@ -230,11 +218,11 @@ Three anchor lists with different treatments:
 - **prefer**: IDF-weighted overlap. `score = sum(idf[matched]) / sum(idf[all_preferred])`. Rare anchors (e.g. "proof-assistant" on 12 models) count far more than ubiquitous ones ("decoder-only" on 17K models). A model matching none of the preferred anchors scores near zero; matching all scores 1.0.
 - **avoid**: Exponential penalty. Each avoided anchor present halves the score: `0.5 ^ count`. One avoided anchor → 0.5. Two → 0.25. Three → 0.125. This is the sharpest penalty in the system — stacking avoidances eliminates candidates rapidly.
 
-IDF = `log(N / count_models_with_anchor)`, computed once and cached at module level. Invalidated after index builds.
+IDF = `log(N / count_models_with_anchor)`, computed once and cached at module level. Invalidated when the corpus is re-ingested.
 
 #### Seed Similarity
 
-When `similar_to` is specified, IDF-weighted Jaccard between seed's anchor set and candidate's:
+When the `similar_to` argument is given, IDF-weighted Jaccard between seed's anchor set and candidate's:
 
 ```
 idf_intersection / idf_union
@@ -252,37 +240,20 @@ Batch SQL replaces N+1 per-model lookups:
 4. `batch_get_authors()` — one query for display info
 5. Score in Python from in-memory dicts
 
-`navigate()` also batch-reads warranted anchors (for surprise), coherence relations, and — when `similar_to` is given — the seed set, so the pipeline is a handful of batched indexed queries instead of 18K individual `get_model()` calls.
+`navigate()` also batch-reads warranted anchors (for surprise), coherence relations, and — when `similar_to` is given — the seed set, so the pipeline is a handful of batched indexed queries instead of one `get_model()` call per model.
 
-### 4.2 `hf_search_models` — Natural Language Search (Fallback)
+### 4.2 `search_models` — Live-Registry Discovery
 
-Parses natural language via keyword dictionaries, combines four scoring channels with weighted sum:
+`search_models` queries the model registries directly (HuggingFace, Ollama, or all). It is distinct from atlas lookup: lookup never touches HuggingFace live, because the atlas is a frozen record built by the fleet pull and kept current by an incremental re-pull (R44). Live discovery is a thin wrapper over the source adapters for ad-hoc queries and for finding slices to ingest. It is not a ranking engine. The former `hf_search_models` hybrid (keyword/fuzzy layers plus the additive `query.search` scorer), `hf_build_index` and `hf_index_status` are retired.
 
-| Channel | Weight | Source |
-|---------|--------|--------|
-| Bank proximity | 0.30 | Gradient scoring against parsed `BankConstraint`s |
-| Anchor overlap | 0.35 | Confidence-weighted Jaccard on target anchor labels |
-| Spreading activation | 0.15 | Bellman-Ford propagation from seed models |
-| Fuzzy matching | 0.20 | RapidFuzz token ratio on model IDs and tags |
+### 4.3 Spreading Activation (retired)
 
-This is the original query engine. It works for quick keyword searches but has known limitations: no IDF weighting, averaged (not multiplicative) bank scores, no negative constraints, and N+1 per-model lookups. `navigate_models` fixes all of these.
-
-### 4.3 Spreading Activation
-
-Priority-queue Bellman-Ford propagation from seed models. Two channels:
-
-- **Link channel (Layer 1):** Traverse `model_links` bidirectionally with relation-specific weights (fine_tuned_from: 0.9, same_family: 0.7, etc.)
-- **Anchor channel (Layer 2):** Find models that share anchors with the current node, weighted by fraction of shared anchors.
-
-Activation decays by 0.8 per hop, maximum 3 hops. Bank scoping prevents semantic bleeding — if the query is about CAPABILITY, spreading only traverses CAPABILITY-bank anchors.
-
-Used by `hf_search_models` for "models like X" queries. Not used by `navigate_models` (IDF-weighted Jaccard on seed anchors captures the same signal more efficiently for the structured case).
+The SQL Bellman-Ford walkers (`spreading.py`, `spreading_activation.py`) are removed. `navigate_models` captures "models like X" through IDF-weighted Jaccard on the seed's anchor set (`similar_to`).
 
 ### 4.4 Supporting Queries
 
 - **`compare(model_ids)`** — Set operations on anchor sets (intersection, symmetric difference, Jaccard) plus per-bank position deltas.
-- **`similar_to(model_id)`** — Vanilla Jaccard similarity against all models (used by the old NL engine).
-- **`lineage(model_id)`** — Traverse LINEAGE bank: predecessors, base, derivatives, family members, ordered by signed position.
+- **`lineage(model_id)`** — Traverse LINEAGE bank: predecessors, base, derivatives, family members, ordered by signed position. Lineage links come from the model card only.
 
 ### 4.5 The Refinement Loop — `refine`
 
@@ -345,102 +316,54 @@ Source-agnostic: the same model from HF and Ollama occupies the same point in se
 
 ## 6. Ingestion
 
-### Background Daemon
+### One population path
 
-Multi-phase pipeline run by `model-atlas-ingest`:
+`ingest_model` (fetch with a source adapter, `build_model_record`, `apply_record`) is the one way a model enters the network. The phased pipeline (A fetch, B extract, C multi-tier LLM intelligence, D audit and healing, E web summaries), the `model-atlas-ingest` daemon, the LLM vibe and quality-gate layer, and the second ingest-state DB are removed (R40). There is one DB.
 
-| Phase | What | Cost |
-|-------|------|------|
-| A: Fetch | Stream HF API sorted by likes, cache raw JSON + config.json + model cards | Network I/O |
-| B: Extract | Tier 1+2 (deterministic + patterns), populate network | CPU only |
-| C: Intelligence | Multi-tier extraction (see below) | CPU-only inference |
+### The fleet pull and re-read
 
-### Phase C: Multi-Tier Intelligence Extraction
-
-Research shows model cards vary wildly in completeness (74.3% have training info, only 17.4% have limitations, 2% environmental impact — [arxiv 2402.05160](https://arxiv.org/html/2402.05160v1)). A one-size-fits-all LLM prompt can't adapt to this variance. Phase C uses specialized models for what they're best at, ground truth datasets for calibration, and a quality gate to catch artifacts.
-
-```
-C1: Smol-Hub-tldr (360M) ─── card_text models ──► smol_summary
-C2: qwen2.5:3b (Ollama) ─── all models ─────────► qwen_summary + extra_anchors
-    [C1 and C2 run in parallel]
-         │
-         ▼
-Summary Selection ─── smol preferred when available ──► vibe_summary
-         │
-         ▼
-C3: Quality Gate ─── blind review (summary+anchors only) ──► quality_score
-         │
-         ▼
-C4: Ground Truth ─── offline comparison vs reference datasets
-```
-
-| Sub-phase | Model | Input | Output | Runtime |
-|-----------|-------|-------|--------|---------|
-| C1 | davanstrien/Smol-Hub-tldr (360M) | card_text | smol_summary | ~1 hour (6.7K models) |
-| C2 | qwen2.5:3b (Ollama) | enriched prompts | qwen_summary + anchors | ~3 days (38K models, 2 machines) |
-| C3 | qwen2.5:3b (Ollama) | summary + anchors only | quality_score (0-1) | ~3 days |
-| C4 | None (offline) | our outputs vs reference | similarity metrics | seconds |
-
-**Model selection rationale:** Smol-Hub-tldr (360M) was SFT'd specifically on Llama 3.3 70B distillations of HF model cards — it produces better summaries than qwen2.5:3b for models with rich card text, but can't generate anchors or handle models without cards. qwen2.5:3b handles structured extraction (summary + anchors) for all models regardless of card availability.
-
-**Quality gate design:** C3 is a blind review — it sees only the generated summary and anchors, NOT the original source material. This prevents the reviewer from simply restating the source. Three axes rated 0-3 (specificity, coherence, artifacts), threshold 0.5 (4.5/9.0).
-
-**Ground truth calibration:** C4 compares against two curated datasets (davanstrien/hub-tldr-model-summaries-llama for summaries, davanstrien/parsed-model-cards for structured fields) using string similarity and anchor coverage metrics.
-
-**Extended corpus (C1b):** Beyond our ~7K enriched models, C1 can process the full HuggingFace corpus by streaming from librarian-bots/model_cards_with_metadata (975K models, daily-refreshed). Card text is transient — never stored on disk, only model_id + summary persists.
-
-All workers are standalone scripts with zero ModelAtlas imports, deployable via scp to any machine with Python. See [`docs/pipeline.md`](pipeline.md) for the full operational reference.
-
-### Seed Strategy
-
-Multi-pass HF streaming with client-side filters:
-
-1. **Core:** top models by likes (100+ threshold)
-2. **Expand:** broader coverage (10+ likes, post-2023)
-3. **Niche:** targeted categories — code, medical, legal, multilingual (3+ likes)
+The corpus is built by one long-running fleet pull across the nodes (R44, R38). Remote workers run `build_model_record` and *emit* JSONL; only the local reconciler applies it. `reread/` is that flow as a Hamilton DAG (corpus ids, emitted records, local apply, derive, report). After each apply the derive pass recomputes QUALITY, coherence, surprise and significance.
 
 ### Update Model
 
 Model data is mostly static. Parameter counts, architectures, and training data don't change post-release. The real "update" is discovering and adding new models, not modifying existing entries.
 
-- Periodic additive sweeps: find new models above thresholds, run extraction, INSERT
-- Download/like snapshots: periodic captures for velocity (QUALITY signal)
-- Lineage updates: new fine-tunes get links to their base models
+- Periodic incremental re-pulls: find new models, ingest them through `ingest_model`
+- Metric snapshots (`db.record_metric_snapshot`): periodic captures of downloads and likes; velocity (the QUALITY dynamism sign) activates once a model has at least two snapshots over time
+- Lineage updates: a new fine-tune links to its base model when its card states it
 
 ## 7. Module Map
 
 ```
 src/model_atlas/
 ├── server.py              MCP tool definitions (5 tools via FastMCP)
-├── query.py               Query engines: navigate(), search(), compare(), lineage()
-├── query_types.py         Data classes: StructuredQuery, NavigationResult, SearchResult, ...
-├── spreading.py           Bellman-Ford spreading activation
-├── db.py                  SQLite schema, CRUD, batch queries, IDF computation
-├── db_bootstrap.py        159 bootstrap anchors across all 8 banks
-├── db_ingest.py           Ingest state DB schema and migration
-├── config.py              All constants: weights, thresholds, paths
-├── cache.py               Disk-based model card caching with TTL
-├── ingest.py              Three-phase background ingestion daemon
-├── ingest_seed.py         Multi-pass HF streaming seeder (core/expand/niche)
-├── ingest_phase_c.py      Phase C export/merge orchestration
-├── ground_truth.py        C4: offline validation against reference datasets
-├── _formatting.py         JSON response formatters for MCP tools
+├── query.py               compare(), lineage(); re-exports navigate()
+├── query_navigate.py      navigate(): five-factor scoring, κ_sem refine loop
+├── query_types.py         Data classes: StructuredQuery, NavigationResult, RefinementGuidance, ...
+├── db.py                  SQLite schema, connection, Mode-2 row writers
+├── db_queries.py          Read-only helpers, batch readers, is_trusted (the trust fence)
+├── db_bootstrap.py        Bootstrap anchors across all 8 banks
+├── config.py              Constants: paths, navigate parameters
+├── admin.py               Audit-logged canonical-write primitives
+├── reconciler.py          The one canonical write owner (line-hash idempotent)
+├── aliases.py             Anchor/model alias resolution
+├── record.py              ModelRecord: emittable plain data, JSONL round-trip
+├── ingest_model.py        build_model_record / apply_record / ingest_model
+├── derive.py              Derive pass: QUALITY, coherence, surprise, significance
+├── graph.py, significance.py, dynamism.py, quality.py, cross_bank_coherence.py
+├── health_audit.py        Read-only health report (python -m model_atlas.health_audit)
+├── _formatting.py         Live-HF detail fetch for hf_get_model_detail
 ├── extraction/
 │   ├── deterministic.py   Tier 1: structured fields → positions + metadata
-│   ├── patterns.py        Tier 2: regex/heuristics → anchors + links
-│   ├── vibes.py           Tier 3: Outlines LLM → vibe_summary + extra anchors
-│   └── pipeline.py        Orchestrator: extract_and_store(), extract_batch()
-├── phase_c_worker.py      Standalone C2 worker (zero MA imports, scp-deployable)
-├── phase_c1_extended.py   Extended C1 worker (HF API + librarian-bots corpus)
-├── phase_c3_worker.py     Standalone C3 quality gate worker (zero MA imports)
-├── phase_d_audit.py       D1: deterministic audit of C2 anchor assignments
-├── phase_d_expand.py      D2: dictionary expansion with strict DSL
-├── phase_d_heal.py        D3: healing export/merge orchestration
-├── phase_d_worker.py      Standalone D3 healing worker (zero MA imports)
-├── phase_d_training.py    D4: DPO training data export from corrections
-├── search/
-│   ├── structured.py      Layer 1: HuggingFace Hub API search
-│   └── fuzzy.py           Layer 2: RapidFuzz token ratio scoring
+│   ├── patterns.py        Tier 2: regex/heuristics → anchors
+│   ├── primitives.py      Shared extraction vocabulary
+│   └── pipeline.py        Trusted canonical-item helpers used by ingest_model
+├── cards/                 Card reader: read_card → encode (statements → canonical items)
+├── kinds/                 Symbolic kind recognition
+├── certifier/             Deterministic rule library for proposed anchors
+├── reread/                Fleet re-read as a Hamilton DAG
+├── evaluation/            Corpus-quality eval
+├── wiki/                  Deterministic wiki materializer
 └── sources/
     ├── base.py            SourceAdapter protocol + SourceSearchResult
     ├── huggingface.py     HF Hub adapter
@@ -454,37 +377,17 @@ All tunable constants live in `config.py`:
 
 | Constant | Value | Purpose |
 |----------|-------|---------|
-| `WEIGHT_BANK` | 0.30 | Bank proximity weight in NL search |
-| `WEIGHT_ANCHOR` | 0.35 | Anchor Jaccard weight in NL search |
-| `WEIGHT_SPREAD` | 0.15 | Spreading activation weight in NL search |
-| `WEIGHT_FUZZY` | 0.20 | Fuzzy matching weight in NL search |
 | `NAVIGATE_MISSING_BANK_PENALTY` | 0.30 | Score for a missing bank position where some candidate carries that bank; neutral otherwise (T-G3a) |
 | `NAVIGATE_AVOID_DECAY` | 0.50 | Per-avoided-anchor multiplier in navigate |
-| `SPREAD_DECAY` | 0.80 | Activation loss per hop |
-| `SPREAD_MAX_DEPTH` | 3 | Maximum spreading hops |
-| `DEFAULT_CANDIDATE_LIMIT` | 500 | HF API candidates per NL search |
-| `DEFAULT_RESULT_LIMIT` | 20 | Results returned to caller |
-| `INGEST_MIN_LIKES` | 5 | Minimum likes for Phase A/B |
-| `INGEST_BATCH_SIZE` | 50 | DB commit batch size during ingestion |
-| `INGEST_VIBE_MIN_LIKES` | 50 | Minimum likes for Phase C |
-| `VIBE_MODEL_NAME` | Qwen/Qwen2.5-0.5B-Instruct | Local LLM for vibe extraction |
-| `VIBE_MAX_RETRIES` | 3 | Max C2 attempts per model |
-| `VIBE_OLLAMA_MODEL` | qwen2.5:3b | Ollama model for C2 and C3 |
-| `VIBE_OLLAMA_BASE_URL` | http://localhost:11434/v1 | Default Ollama endpoint |
-| `QUALITY_GATE_MIN_SCORE` | 0.50 | C3 quality gate pass threshold |
 | `MAX_CARD_TEXT_LENGTH` | 2000 | Card text truncation (chars) |
-| `PHASE_C_WORK_DIR` | ~/.cache/model-atlas/phase_c_work | C2 shard directory |
-| `PHASE_C1_WORK_DIR` | ~/.cache/model-atlas/phase_c1_work | C1 export directory |
-| `PHASE_C3_WORK_DIR` | ~/.cache/model-atlas/phase_c3_work | C3 shard directory |
-| `PHASE_D_WORK_DIR` | ~/.cache/model-atlas/phase_d_work | D3 healing shard directory |
-| `PHASE_D_TRAINING_DIR` | ~/.cache/model-atlas/phase_d_training | D4 training data directory |
-| `AUDIT_MISMATCH_THRESHOLD` | 0.70 | Audit score below this → healing candidate |
-| `HEAL_CLAUDE_BUDGET_FRACTION` | 0.001 | 0.1% of corpus per Claude session |
-| `HEAL_DEFAULT_SEED` | 42 | Default seed for reproducible selection |
+| `NETWORK_DB_PATH` | ~/.cache/model-atlas/network.db | The one database |
+| `MODEL_CARD_CACHE_DIR`, `MODEL_CARD_TTL` | ~/.cache/model-atlas/model_cards, 24 h | Model card cache location and TTL constants |
+
+The additive-search weights, spreading constants, ingest thresholds, vibe-model settings and phase work directories of the retired pipeline are removed.
 
 ## 9. Invariants
 
-1. **No embedded prose.** Model cards are inputs to extraction, not stored artifacts. Only `vibe_summary` is prose.
+1. **No embedded prose.** Model cards are inputs to extraction, not stored artifacts. No prose is stored for a model.
 2. **Signed hierarchies on all banks.** Every bank has a zero state and models have signed distances from it.
 3. **Anchors are the semantic vocabulary.** Emergent similarity through shared anchors, not opaque embeddings.
 4. **Auditable scores.** Every similarity score traces back to specific shared anchors and bank positions.
@@ -495,7 +398,7 @@ All tunable constants live in `config.py`:
 
 ## 10. Write Discipline and Audit Layer
 
-The database is **bi-modal**: a small canonical reference layer (the four tables above, ground truth) and a larger Mode-2 observation layer (`model_metadata`, `model_anchors`, `audit_findings`, `correction_events`, `phase_d_runs`). The discipline boundary runs along this seam.
+The database is **bi-modal**: a small canonical reference layer (the four tables above, ground truth) and a larger Mode-2 observation layer (`model_metadata`, `model_anchors`, and the retired audit tables `audit_findings`, `correction_events`, `phase_d_runs`). The discipline boundary runs along this seam.
 
 ### 10.1 Canonical-Table Primitives (`src/model_atlas/admin.py`)
 
@@ -511,7 +414,7 @@ Every successful apply appends one line to `data/patches.jsonl`:
 
 ```json
 {"ts":"2026-05-22T13:41:29.391Z","table":"model_anchors","pk":{"model_id":"...","anchor_id":42},
- "field":"<insert>","old":null,"new":{...},"reason":"phase_e_merge: run=f1cdde87"}
+ "field":"<insert>","old":null,"new":{...},"reason":"reconcile: run=f1cdde87"}
 ```
 
 Rotated past 5 MB to `data/patches.jsonl.YYYY-MM-DD-HHMMSS.gz` by `rotate_audit_log()`. Append-only — never edit in place.
@@ -532,7 +435,7 @@ reconcile_file(jsonl_path, conn, apply=False)
 
 Idempotency is line-hash, not row-hash — re-running the same JSONL is a no-op; running a near-duplicate JSONL is not (and that's intentional, since *some* fields legitimately change between dumps).
 
-### 10.3 Coherence Audit (`src/model_atlas/coherence.py`)
+### 10.3 Health Audit (`src/model_atlas/health_audit.py`)
 
 Read-only weekly health report. Five checks:
 
@@ -543,8 +446,8 @@ Read-only weekly health report. Five checks:
 5. **Uncited canonical writes** — rows in audit-tracked tables with no corresponding `data/patches.jsonl` entry. Always 0 in a healthy system.
 
 ```bash
-python -m model_atlas.coherence            # human report
-python -m model_atlas.coherence --json     # machine-readable
+python -m model_atlas.health_audit            # human report
+python -m model_atlas.health_audit --json     # machine-readable
 ```
 
 ### 10.4 Hub-and-Spoke Deployment
@@ -553,14 +456,13 @@ Workers run on spoke machines (`macpro`, `homebridge`) and emit JSONL. The hub (
 
 1. `rsync` per-host JSONL from `~/model-atlas/data/incoming/<host>/` on each spoke to `data/incoming/<host>/` on the hub.
 2. For each pulled file: `reconcile_file()` (idempotent — safe to re-run).
-3. Legacy C/E-phase result files: `scp` to `~/.cache/model-atlas/phase_c_work/` etc., then merge via `model_atlas.ingest_cli --merge-c1` / `--merge-c2` / `--merge-c3` / `--merge-e`.
-4. `python -m model_atlas.coherence` — health check after writes.
-5. `rotate_audit_log()` — gzip + timestamp the audit log if past 5 MB.
+3. `python -m model_atlas.health_audit` — health check after writes.
+4. `rotate_audit_log()` — gzip + timestamp the audit log if past 5 MB.
 
 Failure modes are isolated: if a spoke drops, its files just don't arrive; the next sync picks them up. If the reconciler chokes on bad data, the line is logged to `stats.errors` and the rest of the file proceeds.
 
 ### 10.5 Sanctioned Exceptions
 
-`.claude/CLAUDE.md` is the registry. Today: **none formally sanctioned**. Pre-existing legacy paths (`ingest_phase_c_merge.py`, `phase_d_*.py`, `scripts/phase_e_postprocess.py`, `ingest.py` Phase A/B, `ingest_seed.py`) write canonical tables directly via `db.insert_model`, `db.set_position`, `db.add_link`, `db.get_or_create_anchor`. They are not new sanctioned exceptions — they are debt to be migrated when next touched.
+`.claude/CLAUDE.md` is the registry. Today: **none formally sanctioned**, and none needed: the raw canonical writers (`db.insert_model`, `db.set_position`, `db.add_link`, `db.get_or_create_anchor`) and the legacy phase writers that used them are removed. Canonical tables are written only through `patch_field`, `insert_canonical`, or the reconciler; Mode-2 content goes through `db.link_anchor` / `db.set_metadata`.
 
 New code MUST use `patch_field`, `insert_canonical`, or the reconciler. Discipline is the architecture.

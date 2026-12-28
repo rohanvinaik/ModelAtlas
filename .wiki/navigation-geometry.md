@@ -2,9 +2,9 @@
 generated: true
 generated_from: 
   - docs/wiki/navigation-geometry.md
-source_hash: 35d69b7b28b5bad6
+source_hash: e58b8dfc5ab38cc7
 spec_hash: 20c497717ee610e0
-file_hash: f953c4db6d63a323
+file_hash: c642cbf3d998403c
 materializer_version: "0.2.0"
 theory_scope: false
 audience: theory
@@ -57,7 +57,7 @@ This describes a **trajectory** through model space. Every model in the database
 The key design choice: bank alignment scores are **multiplied**, not averaged.
 
 ```
-final_score = bank_alignment × anchor_relevance × seed_similarity
+final_score = bank_alignment × anchor_relevance × seed_similarity × coherence × surprise_factor
 ```
 
 With averaging, a model that perfectly matches capability (+1.0) but completely fails efficiency (0.0) scores 0.5 — plausibly ranked. With multiplication, it scores 0.0 — correctly eliminated.
@@ -74,25 +74,28 @@ This isn't an optimization afterthought. It falls out of the zero placement desi
 
 ---
 
-## Evidence: Four Queries, Not 18K
+## Evidence: Batched Queries, Not 18K
 
-The [query engine](Query-Engine) executes four SQL queries to score the entire model space:
+The [query engine](Query-Engine) runs a handful of batched SQL queries to score the entire model space:
 
 1. **Pre-filter** — SQL `HAVING` on required [anchors](Glossary#anchor) eliminates non-candidates before scoring
 2. **Batch positions** — one query loads all candidate [bank](Glossary#bank) positions
 3. **Batch anchors** — one query loads all candidate anchor sets
 4. **Batch authors** — one query loads display metadata
+5. **Warranted anchors** — one batched read loads each candidate's warranted anchor set, for the surprise factor (T-G1)
+6. **Coherence relations** — one batched read loads each candidate's stored coherence reading (T-G3b)
+7. **Seed set** — when `similar_to` is given, one read loads the seed model's anchor set
 
 Scoring is arithmetic on in-memory dicts. The database does set operations (which models have these anchors?); Python does multiplication (how well does each position align?).
 
-This replaces the naive approach of 18K individual `get_model()` calls with four indexed queries. The geometry makes this possible — batch position lookup works because every model's position is in the same coordinate space.
+This replaces the naive approach of 18K individual `get_model()` calls with a handful of batched indexed queries. The geometry makes this possible — batch position lookup works because every model's position is in the same coordinate space.
 
 ---
 
 ## What This Is Not
 
 - **Not a vector store.** There are no embeddings, no approximate nearest neighbor search, no dimensional reduction. The space has exactly eight dimensions, all interpretable.
-- **Not graph traversal.** While the network has explicit links, the primary query mechanism is coordinate-based scoring, not pathfinding. [Spreading activation](Glossary#spreading-activation) exists for "models like X" queries but is secondary to the structured engine.
+- **Not graph traversal.** While the network has explicit links, the primary query mechanism is coordinate-based scoring, not pathfinding. "Models like X" is answered by IDF-weighted Jaccard on the seed model's anchor set (`similar_to`), inside the same engine.
 - **Not a recommendation system.** There's no user modeling, no collaborative filtering, no "people who liked this also liked." Every score is computed from the model's structural properties relative to the query.
 
 ---

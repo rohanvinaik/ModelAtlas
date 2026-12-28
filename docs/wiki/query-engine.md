@@ -92,7 +92,7 @@ IDF values are computed once per anchor at module load: `log(N / count)` where N
 
 - **Not a recommendation engine.** No user modeling, no collaborative filtering. Scoring is a pure function of model properties and query parameters.
 - **Not approximate.** Every model in the candidate set is scored exactly. There's no ANN index, no sampling, no top-K approximation before scoring.
-- **Not the only query path.** `hf_search_models` provides a keyword-based fallback with weighted-sum scoring (not multiplicative). It works for quick lookups but has known limitations: no IDF weighting, N+1 queries, no negative constraints.
+- **Not a live search.** `navigate_models` reads the stored network and never queries HuggingFace. `search_models` is a separate, thin live-registry discovery tool; it does not rank by the network's geometry.
 
 ---
 

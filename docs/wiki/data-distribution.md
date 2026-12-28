@@ -52,8 +52,7 @@ ML practitioners already know how to pull HF datasets. Download stats provide us
 
 | Artifact | Why excluded |
 |----------|-------------|
-| `ingest_state.db` | Pipeline state tracking — only needed for running extraction, not querying |
-| `phase_c_work/` | Intermediate JSONL worker shards — ephemeral build artifacts |
+| `data/incoming/<host>/` | Worker JSONL awaiting reconciliation — ephemeral build artifacts |
 | `model_cards/` | Cached raw model card text — re-fetchable from HuggingFace API |
 | `gemini_validation.jsonl` | Raw audit results — summarized in release notes |
 
@@ -62,11 +61,7 @@ Everything needed to *use* ModelAtlas is in the release. Everything needed to *b
 ### Building From Source
 
 Users who want to build their own network:
-```bash
-python -m model_atlas.ingest --fetch --extract
-```
-
-Or incrementally through MCP tools (`hf_build_index`). But the pre-built network includes multi-tier extraction (deterministic + pattern + LLM + audit) that takes days of distributed compute to reproduce.
+Ingest models through `ingest_model` (fetch, build a record, apply it), then run `python -m model_atlas.derive`. There is no bulk-ingest CLI: the pre-built network is the result of a long fleet pull (deterministic tiers + the card reader + derive), which takes days of distributed compute to reproduce.
 
 ---
 

@@ -2,9 +2,9 @@
 generated: true
 generated_from: 
   - docs/wiki/concept-map.md
-source_hash: bc5fd2de19780a21
+source_hash: 2e77389e30a0ce6f
 spec_hash: 00dabc9cc59164af
-file_hash: c0527ab5460c9cb0
+file_hash: 0de8516a2c8f091b
 materializer_version: "0.2.0"
 theory_scope: false
 audience: user
@@ -54,7 +54,7 @@ THE THEORY
             Queries are movements through
             space, not WHERE clauses.
             Multiplicative scoring across
-            banks. Four SQL queries, not 18K.
+            banks. A handful of batched queries, not 18K.
 
                       ↓
 
@@ -65,15 +65,15 @@ THE SYSTEM
   │ Extraction   │  │ Data Model   │  │ Query Engine │
   │ Pipeline     │  │              │  │              │
   │              │  │ 6 tables,    │  │ navigate_    │
-  │ A: fetch     │  │ 8 banks,     │  │ models:      │
-  │ B: extract   │→ │ anchors,     │→ │ bank align × │
-  │ C: classify  │  │ links        │  │ anchor rel × │
-  │ D: audit     │  │              │  │ seed sim     │
+  │ fetch        │  │ 8 banks,     │  │ models:      │
+  │ build record │→ │ anchors,     │→ │ bank align × │
+  │ apply        │  │ links        │  │ anchor rel × │
+  │ derive       │  │              │  │ seed sim     │
   └──────────────┘  └──────────────┘  └──────┬───────┘
                                              ↓
                                     ┌──────────────┐
                                     │ MCP Server   │
-                                    │ 9 tools      │
+                                    │ 5 tools      │
                                     │ SQLite local  │
                                     └──────┬───────┘
                                            ↓

@@ -76,7 +76,7 @@ The 1.5B coder scores highest because it's aligned in *both* dimensions. The 34B
 
 ## What This Is Not
 
-- **Not embeddings.** There are no learned vectors. Positions are assigned by deterministic extraction and LLM classification, then audited.
+- **Not embeddings.** There are no learned vectors. Positions are assigned by deterministic extraction and the card reader, with every write audit-logged.
 - **Not a ranking system.** There's no "best model" score. Just "what's near here, and what path leads where you need."
 - **Not fixed categories.** The depth within each bank can grow as new models arrive. The structure is extensible without schema changes.
 

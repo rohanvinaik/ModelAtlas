@@ -10,14 +10,14 @@ data.
 | Mode | Tables | Write path | Cadence |
 |------|--------|------------|---------|
 | **Canonical reference** (Mode 1) | `models`, `model_positions`, `model_position_cells`, `model_links`, `anchors` | `patch_field()` — sourced, dry-run-default | Slow; human-curated or reconciler-driven |
-| **Observation / derived** (Mode 2) | `model_metadata`, `model_anchors`, `audit_findings`, `correction_events`, `phase_d_runs` | Direct insert/update from extractors and Phase D pipeline | Fast; worker-driven |
+| **Observation / derived** (Mode 2) | `model_metadata`, `model_anchors`, `audit_findings`, `correction_events`, `phase_d_runs` | `db.link_anchor` / `db.set_metadata` from `ingest_model.apply_record` and the derive pass (the `audit_findings`, `correction_events` and `phase_d_runs` tables belong to the retired D-phase audit and are not written by any live path) | Fast; worker-driven |
 
 `model_position_cells` is the reference-tier table holding the four-state cell source-of-truth: one row per model, bank and layer, written through `insert_canonical`/`patch_field` or the reconciler, like the other canonical tables.
 
 The split is the load-bearing invariant. Canonical rows describe *what
 exists* (a model's identity, its bank positions, the anchor vocabulary).
-Observation rows describe *what we saw* (extracted vibes, Phase D mismatch
-findings, derived confidence scores). Conflating them poisons reference
+Observation rows describe *what we saw* (held card content, stored
+surprise and significance, derived confidence scores). Conflating them poisons reference
 data — every direct write to a canonical table must justify a sourced
 reason.
 
@@ -98,7 +98,7 @@ Good reasons:
 
 - ✅ `"Confirmed via HF API 2026-05-16; org name canonicalized"`
 - ✅ `"Direct observation, ran inference and verified 7B parameter count"`
-- ✅ `"Reconciler pass 2026-05-10 from data/incoming/macpro/phase_b_2026-05-10.jsonl"`
+- ✅ `"Reconciler pass 2026-05-10 from data/incoming/macpro/records_2026-05-10.jsonl"`
 
 Bad reasons:
 
@@ -152,25 +152,25 @@ The reconciler is the *integration* of `patch_field` + `insert_canonical`
 with line-hash dedup — it's how workers should write to canonical data
 without bypassing the audit log.
 
-## Coherence audit
+## Health audit
 
-`python -m model_atlas.coherence` produces a health report covering
+`python -m model_atlas.health_audit` produces a health report covering
 bank orthogonality, NULL coverage, anchor orphans/oversaturation, and
 uncited audit-log entries. Read-only — never modifies the DB. See
-[`coherence.md`](coherence.md).
+[`coherence.md`](coherence.md) (the audit's reference; the module is `health_audit.py`).
 
 ## What this primitive does NOT do (yet)
 
 Per the persistent-knowledge doc, the full discipline has additional
 pieces that are not yet implemented in ModelAtlas:
 
-- **Routing existing phase merges through the reconciler**:
-  `ingest_phase_c_merge.py`, `phase_d_merge.py`, and
-  `scripts/phase_e_postprocess.py` still write directly. The primitives
-  now exist; migrating each call site is a per-site judgment call.
 - **Sanctioned-exception list with named exceptions**: see
-  `.claude/CLAUDE.md`. None registered yet — legacy paths are
-  pre-existing, not sanctioned.
+  `.claude/CLAUDE.md`. None are registered, and none are needed: the
+  legacy phase merges and the raw canonical writers
+  (`db.insert_model`, `db.set_position`, `db.add_link`,
+  `db.get_or_create_anchor`) that once bypassed these primitives are
+  removed, so every canonical write goes through `patch_field`,
+  `insert_canonical`, or the reconciler.
 - **`bank-derive --explain <model_id>`**: per-model derivation walk
   showing each rule's inputs and output. Requires design discussion
   about how to surface the current inline derivation logic.
