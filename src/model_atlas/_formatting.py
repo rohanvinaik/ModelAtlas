@@ -7,13 +7,15 @@ import json
 
 def fetch_from_hf_api(model_id: str) -> str:  # pragma: no cover — calls HfApi
     """Fetch model details directly from HuggingFace API."""
-    from huggingface_hub import HfApi
+    from .sources.huggingface import HuggingFaceAdapter
 
-    api = HfApi()
+    api = HuggingFaceAdapter()
     try:
-        info = api.model_info(model_id)
+        info, probe = api.fetch_model_info(model_id)
     except Exception as e:
         return json.dumps({"error": f"Failed to fetch model info: {e}"})
+    if info is None:
+        return json.dumps({"error": f"Failed to fetch model info: {probe.exc}"})
 
     return json.dumps(
         {
