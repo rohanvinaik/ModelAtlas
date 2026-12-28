@@ -8,7 +8,7 @@ import sqlite3
 
 import pytest
 
-from model_atlas import db
+from model_atlas import admin, db
 from model_atlas.spreading import _spread_anchors, _spread_links
 
 
@@ -22,16 +22,34 @@ def spread_db(tmp_path):
 
     # Insert models
     for mid in ["A", "B", "C", "D"]:
-        db.insert_model(conn, mid)
+        admin.insert_canonical(
+            "models",
+            {"model_id": mid, "author": "", "source": "huggingface", "display_name": mid.split("/")[-1]},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
 
     # Insert links: A -> B (fine_tuned_from), A -> C (same_family)
-    db.add_link(conn, "A", "B", "fine_tuned_from", 0.9)
-    db.add_link(conn, "A", "C", "same_family", 0.7)
+    admin.insert_canonical(
+        "model_links",
+        {"source_id": "A", "target_id": "B", "relation": "fine_tuned_from", "weight": 0.9},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_links",
+        {"source_id": "A", "target_id": "C", "relation": "same_family", "weight": 0.7},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
 
     # Insert anchors and link them
-    aid1 = db.get_or_create_anchor(conn, "tool-calling", "CAPABILITY")
-    aid2 = db.get_or_create_anchor(conn, "code-domain", "DOMAIN")
-    aid3 = db.get_or_create_anchor(conn, "instruction-following", "CAPABILITY")
+    aid1 = admin.ensure_anchor(conn, "tool-calling", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
+    aid2 = admin.ensure_anchor(conn, "code-domain", "DOMAIN", source="bootstrap", reason="test fixture", category="")
+    aid3 = admin.ensure_anchor(conn, "instruction-following", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
 
     # A has tool-calling + code-domain
     db.link_anchor(conn, "A", aid1)

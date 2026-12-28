@@ -6,6 +6,7 @@ import math
 
 import pytest
 
+from model_atlas import admin
 from model_atlas import db
 from model_atlas.config import NAVIGATE_MISSING_BANK_PENALTY
 from model_atlas.significance import surprise
@@ -374,7 +375,7 @@ class TestBatchPerformance:
 
 def _stamp_trusted(conn, model_id: str, label: str) -> None:
     """Re-link one existing anchor on one model as trusted (reader_version non-NULL)."""
-    aid = db.get_or_create_anchor(conn, label, "CAPABILITY")
+    aid = admin.ensure_anchor(conn, label, "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, model_id, aid, reader_version="card_reader:1")
 
 
@@ -400,19 +401,37 @@ class TestSurpriseFunction:
 
 class TestWarrantedAnchorSets:
     def test_trusted_row_returned_legacy_row_excluded(self, conn):
-        db.insert_model(conn, "org/trusted", author="org")
-        db.insert_model(conn, "org/legacy", author="org")
-        trusted_aid = db.get_or_create_anchor(conn, "trusted-label", "CAPABILITY")
-        legacy_aid = db.get_or_create_anchor(conn, "legacy-label", "CAPABILITY")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "org/trusted", "author": "org", "source": "huggingface", "display_name": "trusted"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "models",
+            {"model_id": "org/legacy", "author": "org", "source": "huggingface", "display_name": "legacy"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        trusted_aid = admin.ensure_anchor(conn, "trusted-label", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
+        legacy_aid = admin.ensure_anchor(conn, "legacy-label", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
         db.link_anchor(conn, "org/trusted", trusted_aid, reader_version="card_reader:1")
         db.link_anchor(conn, "org/legacy", legacy_aid)
         out = db.batch_get_warranted_anchor_sets(conn, ["org/trusted", "org/legacy"])
         assert out == {"org/trusted": {"trusted-label"}}
 
     def test_mixed_model_keeps_only_trusted_labels(self, conn):
-        db.insert_model(conn, "org/mixed", author="org")
-        trusted_aid = db.get_or_create_anchor(conn, "trusted-label", "CAPABILITY")
-        legacy_aid = db.get_or_create_anchor(conn, "legacy-label", "CAPABILITY")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "org/mixed", "author": "org", "source": "huggingface", "display_name": "mixed"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        trusted_aid = admin.ensure_anchor(conn, "trusted-label", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
+        legacy_aid = admin.ensure_anchor(conn, "legacy-label", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
         db.link_anchor(conn, "org/mixed", trusted_aid, reader_version="card_reader:1")
         db.link_anchor(conn, "org/mixed", legacy_aid)
         out = db.batch_get_warranted_anchor_sets(conn, ["org/mixed"])

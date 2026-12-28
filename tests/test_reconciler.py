@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from model_atlas import admin
 from model_atlas import db
 from model_atlas.admin import PatchError, read_audit_log
 from model_atlas.cell import POS
@@ -394,8 +395,20 @@ CAPTURED = "2026-12-27T00:00:00Z"
 
 @pytest.fixture
 def retract_conn(conn):
-    db.insert_model(conn, MODEL, author="org")
-    db.insert_model(conn, BASE, author="org")
+    admin.insert_canonical(
+        "models",
+        {"model_id": MODEL, "author": "org", "source": "huggingface", "display_name": MODEL.split("/")[-1]},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": BASE, "author": "org", "source": "huggingface", "display_name": BASE.split("/")[-1]},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     return conn
 
 
@@ -460,7 +473,7 @@ def _anchor_item(label):
 
 
 def _link_anchor(conn, label, *, status="known", reader_version="frontmatter:1"):
-    aid = db.get_or_create_anchor(conn, label, "CAPABILITY")
+    aid = admin.ensure_anchor(conn, label, "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, MODEL, aid, status=status, reader_version=reader_version)
     return aid
 
@@ -572,7 +585,13 @@ def test_a_restated_superseded_fact_is_live_again_through_the_normal_upsert(retr
 
 def test_rows_that_no_card_stamped_are_never_superseded(retract_conn, tmp_path):
     log = tmp_path / "patches.jsonl"
-    db.insert_model(retract_conn, "org/other", author="org")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "org/other", "author": "org", "source": "huggingface", "display_name": "other"},
+        reason="test fixture",
+        apply=True,
+        conn=retract_conn,
+    )
     _apply(
         retract_conn,
         [
@@ -586,7 +605,24 @@ def test_rows_that_no_card_stamped_are_never_superseded(retract_conn, tmp_path):
         ],
         log,
     )
-    db.set_position(retract_conn, MODEL, "CAPABILITY", 1, 1)  # legacy: no reader_version
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": MODEL,
+            "bank": "CAPABILITY",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("CAPABILITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=retract_conn,
+    )  # legacy: no reader_version
     _link_anchor(retract_conn, "deterministic-label", reader_version="deterministic:1")
 
     stats = retract_absent_card_rows(retract_conn, MODEL, [], audit_log_path=log)
@@ -615,7 +651,13 @@ def test_rows_that_no_card_stamped_are_never_superseded(retract_conn, tmp_path):
 
 def test_a_dropped_card_link_is_superseded_keyed_by_target_and_relation(retract_conn, tmp_path):
     log = tmp_path / "patches.jsonl"
-    db.insert_model(retract_conn, "org/quant", author="org")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "org/quant", "author": "org", "source": "huggingface", "display_name": "quant"},
+        reason="test fixture",
+        apply=True,
+        conn=retract_conn,
+    )
     _apply(
         retract_conn,
         [_link(BASE, relation="fine_tuned_from"), _link("org/quant", relation="quantized_from")],

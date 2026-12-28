@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from model_atlas import admin
 from model_atlas import db
 from model_atlas.admin import (
     CANONICAL_TABLES,
@@ -144,19 +145,52 @@ def test_no_row_match_rejected(file_conn):
 
 def test_multi_row_match_rejected(file_conn):
     # Add a second position row so a non-PK lookup matches multiple rows
-    db.set_position(
-        file_conn,
-        "meta-llama/Llama-3.1-8B-Instruct",
-        "EFFICIENCY",
-        0,
-        0,
-        ["7B-class"],
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "meta-llama/Llama-3.1-8B-Instruct",
+            "bank": "EFFICIENCY",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": '["7B-class"]',
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=file_conn,
     )
     file_conn.commit()
     # Lookup by bank alone matches > 1 row in model_positions across models if
     # we add another model. Set up that situation.
-    db.insert_model(file_conn, "Qwen/Qwen2.5-Coder-1.5B", author="Qwen")
-    db.set_position(file_conn, "Qwen/Qwen2.5-Coder-1.5B", "ARCHITECTURE", 0, 0)
+    admin.insert_canonical(
+        "models",
+        {"model_id": "Qwen/Qwen2.5-Coder-1.5B", "author": "Qwen", "source": "huggingface", "display_name": "Qwen2.5-Coder-1.5B"},
+        reason="test fixture",
+        apply=True,
+        conn=file_conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "Qwen/Qwen2.5-Coder-1.5B",
+            "bank": "ARCHITECTURE",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("ARCHITECTURE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=file_conn,
+    )
     file_conn.commit()
     with pytest.raises(PatchError, match="matches 2 rows"):
         patch_field(

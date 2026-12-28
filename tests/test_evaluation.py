@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import pytest
 
+from model_atlas import admin
 from model_atlas import db
 from model_atlas.evaluation.cases import CASES, EvalCase, case_by_name
 from model_atlas.evaluation.facts import (
@@ -34,9 +35,32 @@ from model_atlas.evaluation.harness import diff_reports, run_case, run_eval
 def corpus(conn):
     """Two chat models: one small with a known size, one with size unknown."""
     for mid, params, dl in [("good/small-1b", "1.0", "50000"), ("bad/unknown", None, "3")]:
-        db.insert_model(conn, mid, author="t", source="huggingface")
-        db.set_position(conn, mid, "EFFICIENCY", 0, 0)
-        aid = db.get_or_create_anchor(conn, "chat", "CAPABILITY")
+        admin.insert_canonical(
+            "models",
+            {"model_id": mid, "author": "t", "source": "huggingface", "display_name": mid.split("/")[-1]},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "model_positions",
+            {
+                "model_id": mid,
+                "bank": "EFFICIENCY",
+                "path_sign": 0,
+                "path_depth": 0,
+                "path_nodes": None,
+                "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+                "confidence": 1.0,
+                "evidence": "",
+                "status": "known",
+                "resolution": "resolved",
+            },
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        aid = admin.ensure_anchor(conn, "chat", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
         db.link_anchor(conn, mid, aid, confidence=1.0)
         if params:
             db.set_metadata(conn, mid, "parameter_count_b", params, "float")

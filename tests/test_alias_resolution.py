@@ -14,6 +14,7 @@ import sqlite3
 
 import pytest
 
+from model_atlas import admin
 from model_atlas import db
 from model_atlas.aliases import (
     add_anchor_alias,
@@ -29,10 +30,33 @@ from model_atlas.query_types import StructuredQuery
 @pytest.fixture
 def aliased_conn(conn):
     """A model carrying GGUF-available, reachable by its alias."""
-    anchor_id = db.get_or_create_anchor(conn, "GGUF-available", "COMPATIBILITY")
-    db.insert_model(conn, "test/quantized-7b", author="test", source="huggingface")
+    anchor_id = admin.ensure_anchor(conn, "GGUF-available", "COMPATIBILITY", source="bootstrap", reason="test fixture", category="")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "test/quantized-7b", "author": "test", "source": "huggingface", "display_name": "quantized-7b"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     db.link_anchor(conn, "test/quantized-7b", anchor_id, confidence=1.0)
-    db.set_position(conn, "test/quantized-7b", "COMPATIBILITY", 1, 1)
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "test/quantized-7b",
+            "bank": "COMPATIBILITY",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("COMPATIBILITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     add_anchor_alias(conn, "gguf", anchor_id, source="test")
     conn.commit()
     return conn
@@ -93,7 +117,7 @@ def test_two_spellings_of_one_anchor_collapse(aliased_conn):
 
 
 def test_alias_lookup_is_separator_and_case_insensitive(aliased_conn):
-    anchor_id = db.get_or_create_anchor(aliased_conn, "mixture-of-experts", "ARCHITECTURE")
+    anchor_id = admin.ensure_anchor(aliased_conn, "mixture-of-experts", "ARCHITECTURE", source="bootstrap", reason="test fixture", category="")
     add_anchor_alias(aliased_conn, "moe", anchor_id, source="test")
     aliased_conn.commit()
     for spelling in ("moe", "MoE", "M-o-E", " moe "):

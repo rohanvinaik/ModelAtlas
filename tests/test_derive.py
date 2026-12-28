@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from model_atlas import admin
 from model_atlas import db
 from model_atlas import derive as derive_module
 from model_atlas.derive import DeriveReport, derive_evidence, main
@@ -275,11 +276,17 @@ def _surprise_fixture(conn: sqlite3.Connection) -> None:
     and D carries the common anchor too. E carries trusted basis but no anchor, so it abstains; D has a
     trusted anchor but no basis, so it abstains."""
     _chain(conn)
-    db.insert_model(conn, "E", author="")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "E", "author": "", "source": "huggingface", "display_name": "E"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     for model_id in ("A", "B", "C", "E"):
         _trust(conn, model_id)
-    common = db.get_or_create_anchor(conn, "common", "CAPABILITY")
-    rare = db.get_or_create_anchor(conn, "rare", "CAPABILITY")
+    common = admin.ensure_anchor(conn, "common", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
+    rare = admin.ensure_anchor(conn, "rare", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     for model_id in ("A", "B", "C", "D"):
         db.link_anchor(conn, model_id, common, reader_version=TRUST)
     db.link_anchor(conn, "A", rare, reader_version=TRUST)
@@ -329,9 +336,21 @@ def _coherence_fixture(conn: sqlite3.Connection) -> None:
     lone is known and negative on CAPABILITY with no neighbour, so it is additive. z has no trusted
     position at all, so it has no basis and no reading is stored for it (R27, abstain)."""
     for model_id in ("m1", "n1", "lone", "z"):
-        db.insert_model(conn, model_id)
+        admin.insert_canonical(
+            "models",
+            {"model_id": model_id, "author": "", "source": "huggingface", "display_name": model_id.split("/")[-1]},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
     for source, target in (("m1", "n1"), ("n1", "m1")):
-        db.add_link(conn, source, target, "fine_tuned_from")
+        admin.insert_canonical(
+            "model_links",
+            {"source_id": source, "target_id": target, "relation": "fine_tuned_from", "weight": 1.0},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         conn.execute(
             "UPDATE model_links SET reader_version = ? WHERE source_id = ? AND target_id = ?",
             (TRUST, source, target),

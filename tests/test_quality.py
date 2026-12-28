@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from model_atlas import admin
 from model_atlas import db
 from model_atlas import quality as quality_module
 from model_atlas.cell import NEG, POS, is_decided, is_residual
@@ -44,12 +45,35 @@ def _chain_under_a_hub() -> ModelGraph:
 
 def _insert_models(conn) -> None:
     for model_id, author in (("A", "acme"), ("B", "acme"), ("C", "acme"), ("D", "")):
-        db.insert_model(conn, model_id, author=author)
+        admin.insert_canonical(
+            "models",
+            {"model_id": model_id, "author": author, "source": "huggingface", "display_name": model_id.split("/")[-1]},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
 
 
 def _trust(conn, model_id: str) -> None:
     """Give a model a trusted (re-read) position: a row stamped with a non-null reader_version."""
-    db.set_position(conn, model_id, "EFFICIENCY", 0, 0)
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": model_id,
+            "bank": "EFFICIENCY",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     conn.execute(
         "UPDATE model_positions SET reader_version = 'card_reader:1' WHERE model_id = ?",
         (model_id,),
@@ -212,10 +236,39 @@ def test_no_positions_means_no_model_has_basis(conn):
 
 
 def test_only_models_with_a_trusted_position_have_basis(conn):
-    db.insert_model(conn, "trusted")
-    db.insert_model(conn, "legacy")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "trusted", "author": "", "source": "huggingface", "display_name": "trusted"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "legacy", "author": "", "source": "huggingface", "display_name": "legacy"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _trust(conn, "trusted")
-    db.set_position(conn, "legacy", "EFFICIENCY", 0, 0)
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "legacy",
+            "bank": "EFFICIENCY",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
 
     assert _reread_models(conn) == {"trusted"}
 
@@ -223,9 +276,38 @@ def test_only_models_with_a_trusted_position_have_basis(conn):
 def test_a_quality_row_alone_is_not_basis(conn):
     """A QUALITY row is compute_quality's own output, not a reader's evidence. A model whose only
     trusted position is such a row has no basis; a model with a reader row does."""
-    db.insert_model(conn, "self")
-    db.insert_model(conn, "genuine")
-    db.set_position(conn, "self", "QUALITY", 1, 2)
+    admin.insert_canonical(
+        "models",
+        {"model_id": "self", "author": "", "source": "huggingface", "display_name": "self"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "genuine", "author": "", "source": "huggingface", "display_name": "genuine"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "self",
+            "bank": "QUALITY",
+            "path_sign": 1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("QUALITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     conn.execute(
         "UPDATE model_positions SET reader_version = ? WHERE model_id = ? AND bank = 'QUALITY'",
         (QUALITY_READER_VERSION, "self"),
@@ -238,9 +320,38 @@ def test_a_quality_row_alone_is_not_basis(conn):
 def test_a_model_whose_only_stamped_position_is_interpolated_has_no_basis(conn):
     """R43: an inferred position is not evidence, so a stamped INTERPOLATED row gives no basis.
     A KNOWN stamped position of another model still does."""
-    db.insert_model(conn, "inferred")
-    db.insert_model(conn, "observed")
-    db.set_position(conn, "inferred", "EFFICIENCY", 0, 0, status="interpolated")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "inferred", "author": "", "source": "huggingface", "display_name": "inferred"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "observed", "author": "", "source": "huggingface", "display_name": "observed"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "inferred",
+            "bank": "EFFICIENCY",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "interpolated",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     conn.execute(
         "UPDATE model_positions SET reader_version = 'card_reader:1' WHERE model_id = 'inferred'"
     )
@@ -343,7 +454,24 @@ def test_a_second_pass_does_not_manufacture_basis_from_its_own_output(conn):
     assert {item["key"]["model_id"] for item in first} == {"D"}
 
     position = _row(first, "model_positions")["row"]
-    db.set_position(conn, "D", "QUALITY", position["path_sign"], position["path_depth"])
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "D",
+            "bank": "QUALITY",
+            "path_sign": position["path_sign"],
+            "path_depth": position["path_depth"],
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("QUALITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     conn.execute(
         "UPDATE model_positions SET reader_version = ? WHERE model_id = 'D' AND bank = 'QUALITY'",
         (QUALITY_READER_VERSION,),
@@ -386,7 +514,24 @@ def test_the_quality_step_over_one_shared_pass_gives_compute_quality(conn):
 
 
 def _card_position(conn, model_id, bank, status):
-    db.set_position(conn, model_id, bank, 0, 0)
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": model_id,
+            "bank": bank,
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get(bank, ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     conn.execute(
         "UPDATE model_positions SET reader_version = 'frontmatter:1', status = ? "
         "WHERE model_id = ? AND bank = ?",

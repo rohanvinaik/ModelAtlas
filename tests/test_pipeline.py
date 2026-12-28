@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from model_atlas import admin
 from model_atlas import db
 from model_atlas.extraction.deterministic import ModelInput
 from model_atlas.extraction.pipeline import (
@@ -102,7 +103,13 @@ class TestExtractAndStore:
     def test_lineage_link_created(self, conn):
         """When a base model is detected, a fine_tuned_from link should be stored."""
         # Insert the base model first so the foreign key is valid
-        db.insert_model(conn, "meta-llama/Llama-3.1-8B", author="meta-llama")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "meta-llama/Llama-3.1-8B", "author": "meta-llama", "source": "huggingface", "display_name": "Llama-3.1-8B"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
 
         inp = ModelInput(
             model_id="user/Llama-3.1-8B-LoRA",
@@ -251,11 +258,41 @@ class TestExtractBatch:
 class TestInferRelationships:
     def test_sibling_inference(self, conn):
         """Models sharing a base model should get variant_of links."""
-        db.insert_model(conn, "base/Model", author="base")
-        db.insert_model(conn, "user/FT-A", author="user")
-        db.insert_model(conn, "user/FT-B", author="user")
-        db.add_link(conn, "user/FT-A", "base/Model", "fine_tuned_from")
-        db.add_link(conn, "user/FT-B", "base/Model", "fine_tuned_from")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "base/Model", "author": "base", "source": "huggingface", "display_name": "Model"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "models",
+            {"model_id": "user/FT-A", "author": "user", "source": "huggingface", "display_name": "FT-A"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "models",
+            {"model_id": "user/FT-B", "author": "user", "source": "huggingface", "display_name": "FT-B"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "model_links",
+            {"source_id": "user/FT-A", "target_id": "base/Model", "relation": "fine_tuned_from", "weight": 1.0},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "model_links",
+            {"source_id": "user/FT-B", "target_id": "base/Model", "relation": "fine_tuned_from", "weight": 1.0},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         conn.commit()
 
         count = infer_relationships(conn)
@@ -268,8 +305,20 @@ class TestInferRelationships:
 
     def test_variant_inference_shared_prefix(self, conn):
         """Models from same author with shared name prefix get variant_of."""
-        db.insert_model(conn, "meta/Llama-7B", author="meta")
-        db.insert_model(conn, "meta/Llama-13B", author="meta")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "meta/Llama-7B", "author": "meta", "source": "huggingface", "display_name": "Llama-7B"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "models",
+            {"model_id": "meta/Llama-13B", "author": "meta", "source": "huggingface", "display_name": "Llama-13B"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         conn.commit()
 
         count = infer_relationships(conn)
@@ -282,8 +331,20 @@ class TestInferRelationships:
 
     def test_fingerprint_inference(self, conn):
         """Models with same structural fingerprint get same_family links."""
-        db.insert_model(conn, "org/ModelA", author="org")
-        db.insert_model(conn, "org2/ModelB", author="org2")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "org/ModelA", "author": "org", "source": "huggingface", "display_name": "ModelA"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "models",
+            {"model_id": "org2/ModelB", "author": "org2", "source": "huggingface", "display_name": "ModelB"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         db.set_metadata(conn, "org/ModelA", "structural_fingerprint", "abc123", "str")
         db.set_metadata(conn, "org2/ModelB", "structural_fingerprint", "abc123", "str")
         conn.commit()
@@ -298,7 +359,13 @@ class TestInferRelationships:
 
     def test_no_op_on_single_model(self, conn):
         """Single model should produce no inferred links."""
-        db.insert_model(conn, "test/Solo", author="test")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "test/Solo", "author": "test", "source": "huggingface", "display_name": "Solo"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         conn.commit()
 
         count = infer_relationships(conn)
@@ -312,7 +379,13 @@ class TestInferRelationships:
             tags=["text-generation", "base_model:meta-llama/Llama-3.1-8B"],
             library_name="transformers",
         )
-        db.insert_model(conn, "meta-llama/Llama-3.1-8B", author="meta-llama")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "meta-llama/Llama-3.1-8B", "author": "meta-llama", "source": "huggingface", "display_name": "Llama-3.1-8B"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         extract_and_store(conn, inp)
         conn.commit()
 

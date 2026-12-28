@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from model_atlas import db
+from model_atlas import admin
 from model_atlas.spreading import spread
 
 
@@ -63,11 +63,29 @@ class TestSpreadSliceBounds:
     def test_neighbor_slice_respected(self, conn):
         """Slice bounds limit how many neighbors are explored."""
         # Create a hub model linked to many others
-        db.insert_model(conn, "hub/model", author="test")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "hub/model", "author": "test", "source": "huggingface", "display_name": "model"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         for i in range(30):
             mid = f"spoke/model-{i}"
-            db.insert_model(conn, mid, author="test")
-            db.add_link(conn, "hub/model", mid, "same_family")
+            admin.insert_canonical(
+                "models",
+                {"model_id": mid, "author": "test", "source": "huggingface", "display_name": mid.split("/")[-1]},
+                reason="test fixture",
+                apply=True,
+                conn=conn,
+            )
+            admin.insert_canonical(
+                "model_links",
+                {"source_id": "hub/model", "target_id": mid, "relation": "same_family", "weight": 1.0},
+                reason="test fixture",
+                apply=True,
+                conn=conn,
+            )
         conn.commit()
 
         scores = spread(conn, ["hub/model"], neighbor_slice=5, max_depth=1)

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import pytest
 
+from model_atlas import admin
 from model_atlas import db
 from model_atlas.query_navigate import _depth_constrained_ids, _nav_candidates, navigate
 from model_atlas.query_types import StructuredQuery
@@ -25,15 +26,38 @@ from model_atlas.query_types import StructuredQuery
 @pytest.fixture
 def banked(conn):
     """One model at each EFFICIENCY depth, positive and negative."""
-    anchor_id = db.get_or_create_anchor(conn, "chat", "CAPABILITY")
+    anchor_id = admin.ensure_anchor(conn, "chat", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     for name, sign, depth in [
         ("zero", 0, 0),
         ("pos1", 1, 1), ("pos2", 1, 2), ("pos3", 1, 3),
         ("neg1", -1, 1), ("neg2", -1, 2),
     ]:
         mid = f"t/{name}"
-        db.insert_model(conn, mid, author="t", source="huggingface")
-        db.set_position(conn, mid, "EFFICIENCY", sign, depth)
+        admin.insert_canonical(
+            "models",
+            {"model_id": mid, "author": "t", "source": "huggingface", "display_name": mid.split("/")[-1]},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "model_positions",
+            {
+                "model_id": mid,
+                "bank": "EFFICIENCY",
+                "path_sign": sign,
+                "path_depth": depth,
+                "path_nodes": None,
+                "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+                "confidence": 1.0,
+                "evidence": "",
+                "status": "known",
+                "resolution": "resolved",
+            },
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         db.link_anchor(conn, mid, anchor_id, confidence=1.0)
     conn.commit()
     return conn

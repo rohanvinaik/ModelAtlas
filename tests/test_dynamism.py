@@ -6,6 +6,7 @@ bool -> str sign, and the DB shell dynamism_of.
 
 from __future__ import annotations
 
+from model_atlas import admin
 from model_atlas import db
 from model_atlas.dynamism import dynamism_of, dynamism_sign, velocity
 
@@ -20,7 +21,13 @@ T3 = "2026-01-03T00:00:00Z"
 
 def test_snapshot_round_trip(conn):
     """A recorded snapshot reads back per metric, with its timestamp."""
-    db.insert_model(conn, MODEL)
+    admin.insert_canonical(
+        "models",
+        {"model_id": MODEL, "author": "", "source": "huggingface", "display_name": MODEL.split("/")[-1]},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     db.record_metric_snapshot(conn, MODEL, {"downloads": 100.0, "likes": 5.0}, T1)
 
     assert db.fetch_metric_history(conn, MODEL, "downloads") == [(T1, 100.0)]
@@ -29,7 +36,13 @@ def test_snapshot_round_trip(conn):
 
 def test_snapshot_rerecord_same_key_replaces(conn):
     """Re-recording the same (model, metric, captured_at) replaces the row: one row remains."""
-    db.insert_model(conn, MODEL)
+    admin.insert_canonical(
+        "models",
+        {"model_id": MODEL, "author": "", "source": "huggingface", "display_name": MODEL.split("/")[-1]},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     db.record_metric_snapshot(conn, MODEL, {"downloads": 100.0}, T1)
     db.record_metric_snapshot(conn, MODEL, {"downloads": 150.0}, T1)
 
@@ -45,7 +58,13 @@ def test_snapshot_rerecord_same_key_replaces(conn):
 def test_fetch_returns_oldest_first_for_one_metric(conn):
     """History is ordered by captured_at ascending whatever the insertion order, and holds only
     the requested metric."""
-    db.insert_model(conn, MODEL)
+    admin.insert_canonical(
+        "models",
+        {"model_id": MODEL, "author": "", "source": "huggingface", "display_name": MODEL.split("/")[-1]},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     db.record_metric_snapshot(conn, MODEL, {"downloads": 300.0, "likes": 30.0}, T3)
     db.record_metric_snapshot(conn, MODEL, {"downloads": 100.0}, T1)
     db.record_metric_snapshot(conn, MODEL, {"downloads": 200.0}, T2)
@@ -112,14 +131,26 @@ def test_sign_with_history_trending_or_legacy():
 
 def test_dynamism_of_no_history_is_unresolved(conn):
     """A model with no snapshots at all is cold-start: unresolved."""
-    db.insert_model(conn, MODEL)
+    admin.insert_canonical(
+        "models",
+        {"model_id": MODEL, "author": "", "source": "huggingface", "display_name": MODEL.split("/")[-1]},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
 
     assert dynamism_of(conn, MODEL) == "unresolved"
 
 
 def test_dynamism_of_one_snapshot_per_metric_is_unresolved(conn):
     """One snapshot per metric is still cold-start (fewer than two snapshots), however large."""
-    db.insert_model(conn, MODEL)
+    admin.insert_canonical(
+        "models",
+        {"model_id": MODEL, "author": "", "source": "huggingface", "display_name": MODEL.split("/")[-1]},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     db.record_metric_snapshot(conn, MODEL, {"downloads": 900.0, "likes": 90.0}, T1)
 
     assert dynamism_of(conn, MODEL) == "unresolved"
@@ -127,7 +158,13 @@ def test_dynamism_of_one_snapshot_per_metric_is_unresolved(conn):
 
 def test_dynamism_of_resolved_metric_decides_when_other_is_cold(conn):
     """One metric with two snapshots resolves the sign while the other is still cold-start."""
-    db.insert_model(conn, MODEL)
+    admin.insert_canonical(
+        "models",
+        {"model_id": MODEL, "author": "", "source": "huggingface", "display_name": MODEL.split("/")[-1]},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     db.record_metric_snapshot(conn, MODEL, {"downloads": 100.0}, T1)
     db.record_metric_snapshot(conn, MODEL, {"downloads": 200.0}, T2)
     db.record_metric_snapshot(conn, MODEL, {"likes": 9.0}, T1)
@@ -137,7 +174,13 @@ def test_dynamism_of_resolved_metric_decides_when_other_is_cold(conn):
 
 def test_dynamism_of_growing_model_is_trending(conn):
     """Both metrics rising (velocity 1.0 each) gives trending."""
-    db.insert_model(conn, MODEL)
+    admin.insert_canonical(
+        "models",
+        {"model_id": MODEL, "author": "", "source": "huggingface", "display_name": MODEL.split("/")[-1]},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     db.record_metric_snapshot(conn, MODEL, {"downloads": 100.0, "likes": 10.0}, T1)
     db.record_metric_snapshot(conn, MODEL, {"downloads": 200.0, "likes": 20.0}, T2)
 
@@ -146,7 +189,13 @@ def test_dynamism_of_growing_model_is_trending(conn):
 
 def test_dynamism_of_flat_model_is_legacy(conn):
     """Two snapshots with no change (velocity 0.0) is not growing: legacy, not unresolved."""
-    db.insert_model(conn, MODEL)
+    admin.insert_canonical(
+        "models",
+        {"model_id": MODEL, "author": "", "source": "huggingface", "display_name": MODEL.split("/")[-1]},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     db.record_metric_snapshot(conn, MODEL, {"downloads": 100.0, "likes": 10.0}, T1)
     db.record_metric_snapshot(conn, MODEL, {"downloads": 100.0, "likes": 10.0}, T2)
 
@@ -155,7 +204,13 @@ def test_dynamism_of_flat_model_is_legacy(conn):
 
 def test_dynamism_of_declining_model_is_legacy(conn):
     """Both metrics falling (velocity -0.5 each) is legacy."""
-    db.insert_model(conn, MODEL)
+    admin.insert_canonical(
+        "models",
+        {"model_id": MODEL, "author": "", "source": "huggingface", "display_name": MODEL.split("/")[-1]},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     db.record_metric_snapshot(conn, MODEL, {"downloads": 200.0, "likes": 20.0}, T1)
     db.record_metric_snapshot(conn, MODEL, {"downloads": 100.0, "likes": 10.0}, T2)
 
@@ -164,7 +219,13 @@ def test_dynamism_of_declining_model_is_legacy(conn):
 
 def test_dynamism_of_mixed_downloads_up_likes_flat_is_trending(conn):
     """Downloads doubled (velocity +1.0), likes flat (velocity 0.0): the mean +0.5 is above zero."""
-    db.insert_model(conn, MODEL)
+    admin.insert_canonical(
+        "models",
+        {"model_id": MODEL, "author": "", "source": "huggingface", "display_name": MODEL.split("/")[-1]},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     db.record_metric_snapshot(conn, MODEL, {"downloads": 10.0, "likes": 5.0}, T1)
     db.record_metric_snapshot(conn, MODEL, {"downloads": 20.0, "likes": 5.0}, T2)
 
@@ -173,7 +234,13 @@ def test_dynamism_of_mixed_downloads_up_likes_flat_is_trending(conn):
 
 def test_dynamism_of_mixed_downloads_flat_likes_declining_is_legacy(conn):
     """Downloads flat (0.0), likes declining (-0.5): the mean -0.25 is not above zero: legacy."""
-    db.insert_model(conn, MODEL)
+    admin.insert_canonical(
+        "models",
+        {"model_id": MODEL, "author": "", "source": "huggingface", "display_name": MODEL.split("/")[-1]},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     db.record_metric_snapshot(conn, MODEL, {"downloads": 10.0, "likes": 8.0}, T1)
     db.record_metric_snapshot(conn, MODEL, {"downloads": 10.0, "likes": 4.0}, T2)
 
@@ -183,7 +250,13 @@ def test_dynamism_of_mixed_downloads_flat_likes_declining_is_legacy(conn):
 def test_dynamism_of_small_up_large_down_is_legacy_mean_not_max(conn):
     """Downloads +0.1, likes -0.5: the MEAN -0.2 is legacy. An any-positive (max) rule would read
     the +0.1 as trending, so this pins the combination as the mean, not a max over the velocities."""
-    db.insert_model(conn, MODEL)
+    admin.insert_canonical(
+        "models",
+        {"model_id": MODEL, "author": "", "source": "huggingface", "display_name": MODEL.split("/")[-1]},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     db.record_metric_snapshot(conn, MODEL, {"downloads": 10.0, "likes": 8.0}, T1)
     db.record_metric_snapshot(conn, MODEL, {"downloads": 11.0, "likes": 4.0}, T2)
 

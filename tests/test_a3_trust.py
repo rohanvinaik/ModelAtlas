@@ -12,6 +12,7 @@ import sqlite3
 
 import pytest
 
+from model_atlas import admin
 from model_atlas import db
 from model_atlas.db_queries import batch_get_warranted_anchor_sets, is_trusted
 
@@ -89,8 +90,31 @@ def test_a_position_inserted_without_a_stamp_reads_null(conn):
 
 
 def test_a_stamped_position_reads_back_and_is_trusted(conn):
-    db.insert_model(conn, "m")
-    db.set_position(conn, "m", "EFFICIENCY", 0, 0)
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "m",
+            "bank": "EFFICIENCY",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     conn.execute("UPDATE model_positions SET reader_version = 'card_reader:1' WHERE model_id = 'm'")
     row = conn.execute(
         "SELECT reader_version FROM model_positions WHERE model_id = 'm'"
@@ -165,9 +189,15 @@ def test_a_legacy_row_is_not_trusted_whatever_its_status():
 
 
 def test_a_superseded_anchor_drops_out_of_the_warranted_set_that_surprise_reads(conn):
-    db.insert_model(conn, "org/m", author="")
-    kept = db.get_or_create_anchor(conn, "kept-label", "CAPABILITY")
-    retracted = db.get_or_create_anchor(conn, "retracted-label", "CAPABILITY")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "org/m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    kept = admin.ensure_anchor(conn, "kept-label", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
+    retracted = admin.ensure_anchor(conn, "retracted-label", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, "org/m", kept, reader_version="frontmatter:1")
     db.link_anchor(
         conn, "org/m", retracted, reader_version="frontmatter:1", status="superseded"
@@ -176,9 +206,15 @@ def test_a_superseded_anchor_drops_out_of_the_warranted_set_that_surprise_reads(
 
 
 def test_an_interpolated_anchor_drops_out_of_the_warranted_set_too(conn):
-    db.insert_model(conn, "org/m", author="")
-    kept = db.get_or_create_anchor(conn, "kept-label", "CAPABILITY")
-    inferred = db.get_or_create_anchor(conn, "inferred-label", "CAPABILITY")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "org/m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    kept = admin.ensure_anchor(conn, "kept-label", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
+    inferred = admin.ensure_anchor(conn, "inferred-label", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, "org/m", kept, reader_version="frontmatter:1")
     db.link_anchor(conn, "org/m", inferred, reader_version="frontmatter:1", status="interpolated")
     assert batch_get_warranted_anchor_sets(conn, ["org/m"]) == {"org/m": {"kept-label"}}

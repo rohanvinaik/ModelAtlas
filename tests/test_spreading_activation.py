@@ -2,16 +2,28 @@
 
 from __future__ import annotations
 
-from model_atlas import db, spreading_activation as sa
+from model_atlas import admin, db, spreading_activation as sa
 
 
 def _seed(conn) -> None:
     for mid in ("src", "kid", "sibling", "unrelated"):
-        db.insert_model(conn, mid, author="test")
+        admin.insert_canonical(
+            "models",
+            {"model_id": mid, "author": "test", "source": "huggingface", "display_name": mid.split("/")[-1]},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
     # Layer 1: lineage edge — kid fine-tuned from src
-    db.add_link(conn, "kid", "src", "fine_tuned_from")
+    admin.insert_canonical(
+        "model_links",
+        {"source_id": "kid", "target_id": "src", "relation": "fine_tuned_from", "weight": 1.0},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     # Layer 2: sibling shares an anchor with src (no direct link)
-    aid = db.get_or_create_anchor(conn, "shared-tag", "CAPABILITY")
+    aid = admin.ensure_anchor(conn, "shared-tag", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, "src", aid, confidence=0.9)
     db.link_anchor(conn, "sibling", aid, confidence=0.9)
     conn.commit()
@@ -64,10 +76,28 @@ def test_use_anchors_false_disables_layer2(conn):
 def test_popularity_cutoff_prunes_generic_anchors(conn):
     """An anchor attached to thousands of models is generic — activating
     every one drowns the signal. The cutoff should skip it entirely."""
-    db.insert_model(conn, "src", author="test")
-    db.insert_model(conn, "gen1", author="test")
-    db.insert_model(conn, "gen2", author="test")
-    aid = db.get_or_create_anchor(conn, "generic-anchor", "CAPABILITY")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "src", "author": "test", "source": "huggingface", "display_name": "src"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "gen1", "author": "test", "source": "huggingface", "display_name": "gen1"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "gen2", "author": "test", "source": "huggingface", "display_name": "gen2"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    aid = admin.ensure_anchor(conn, "generic-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, "src", aid, confidence=0.9)
     db.link_anchor(conn, "gen1", aid, confidence=0.9)
     db.link_anchor(conn, "gen2", aid, confidence=0.9)
@@ -84,11 +114,29 @@ def test_anchor_neighbors_bank_filter(conn):
     """`anchor_neighbors(bank='CAPABILITY')` filters to that bank only,
     even when the source has anchors in other banks that would reach
     other siblings."""
-    db.insert_model(conn, "src", author="test")
-    db.insert_model(conn, "cap_sib", author="test")
-    db.insert_model(conn, "arch_sib", author="test")
-    a_cap = db.get_or_create_anchor(conn, "cap-anchor", "CAPABILITY")
-    a_arch = db.get_or_create_anchor(conn, "arch-anchor", "ARCHITECTURE")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "src", "author": "test", "source": "huggingface", "display_name": "src"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "cap_sib", "author": "test", "source": "huggingface", "display_name": "cap_sib"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "arch_sib", "author": "test", "source": "huggingface", "display_name": "arch_sib"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    a_cap = admin.ensure_anchor(conn, "cap-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
+    a_arch = admin.ensure_anchor(conn, "arch-anchor", "ARCHITECTURE", source="bootstrap", reason="test fixture", category="")
     for m in ("src", "cap_sib"):
         db.link_anchor(conn, m, a_cap, confidence=0.9)
     for m in ("src", "arch_sib"):
@@ -103,12 +151,48 @@ def test_anchor_neighbors_bank_filter(conn):
 def test_multi_source_union(conn):
     """Multi-source spread activates the union of neighborhoods. If a
     model is reachable from EITHER source, it appears."""
-    db.insert_model(conn, "s1", author="test")
-    db.insert_model(conn, "s2", author="test")
-    db.insert_model(conn, "child_of_s1", author="test")
-    db.insert_model(conn, "child_of_s2", author="test")
-    db.add_link(conn, "child_of_s1", "s1", "fine_tuned_from")
-    db.add_link(conn, "child_of_s2", "s2", "fine_tuned_from")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "s1", "author": "test", "source": "huggingface", "display_name": "s1"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "s2", "author": "test", "source": "huggingface", "display_name": "s2"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "child_of_s1", "author": "test", "source": "huggingface", "display_name": "child_of_s1"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "child_of_s2", "author": "test", "source": "huggingface", "display_name": "child_of_s2"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_links",
+        {"source_id": "child_of_s1", "target_id": "s1", "relation": "fine_tuned_from", "weight": 1.0},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_links",
+        {"source_id": "child_of_s2", "target_id": "s2", "relation": "fine_tuned_from", "weight": 1.0},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     conn.commit()
     results = sa.spread(conn, ["s1", "s2"])
     reached = {r.model_id for r in results}

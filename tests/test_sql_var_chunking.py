@@ -15,7 +15,7 @@ import sqlite3
 
 import pytest
 
-from model_atlas import db
+from model_atlas import admin, db
 from model_atlas.db_queries import SQL_VAR_CHUNK, chunked
 from model_atlas.query_navigate import _anchor_counts_over
 
@@ -57,7 +57,7 @@ def big_conn(conn):
         "VALUES (?, 'EFFICIENCY', -1, 1)",
         [(i,) for i in ids],
     )
-    anchor_id = db.get_or_create_anchor(conn, "chat", "CAPABILITY")
+    anchor_id = admin.ensure_anchor(conn, "chat", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     conn.executemany(
         "INSERT INTO model_anchors (model_id, anchor_id) VALUES (?, ?)",
         [(i, anchor_id) for i in ids],

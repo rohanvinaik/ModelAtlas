@@ -6,6 +6,7 @@ import sqlite3
 
 import pytest
 
+from model_atlas import admin
 from model_atlas import db
 
 
@@ -48,8 +49,14 @@ def test_insert_and_get_model(conn):
 
 def test_anchor_linking(conn):
     """Models can be linked to anchors and queried back."""
-    db.insert_model(conn, "test/Model-A", author="test")
-    aid = db.get_or_create_anchor(conn, "code-generation", "CAPABILITY", "skill")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "test/Model-A", "author": "test", "source": "huggingface", "display_name": "Model-A"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    aid = admin.ensure_anchor(conn, "code-generation", "CAPABILITY", source="bootstrap", reason="test fixture", category="skill")
     db.link_anchor(conn, "test/Model-A", aid)
     conn.commit()
 
@@ -62,9 +69,27 @@ def test_anchor_linking(conn):
 
 def test_model_links(conn):
     """Explicit relationships between models."""
-    db.insert_model(conn, "base/Model", author="base")
-    db.insert_model(conn, "derived/Model-FT", author="derived")
-    db.add_link(conn, "derived/Model-FT", "base/Model", "fine_tuned_from")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "base/Model", "author": "base", "source": "huggingface", "display_name": "Model"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "derived/Model-FT", "author": "derived", "source": "huggingface", "display_name": "Model-FT"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_links",
+        {"source_id": "derived/Model-FT", "target_id": "base/Model", "relation": "fine_tuned_from", "weight": 1.0},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     conn.commit()
 
     model = db.get_model(conn, "derived/Model-FT")
@@ -77,10 +102,56 @@ def test_model_links(conn):
 
 def test_bank_range_query(conn):
     """Find models within a bank position range."""
-    db.insert_model(conn, "small/Model-1B", author="test")
-    db.set_position(conn, "small/Model-1B", "EFFICIENCY", -1, 2)
-    db.insert_model(conn, "big/Model-70B", author="test")
-    db.set_position(conn, "big/Model-70B", "EFFICIENCY", 1, 3)
+    admin.insert_canonical(
+        "models",
+        {"model_id": "small/Model-1B", "author": "test", "source": "huggingface", "display_name": "Model-1B"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "small/Model-1B",
+            "bank": "EFFICIENCY",
+            "path_sign": -1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "big/Model-70B", "author": "test", "source": "huggingface", "display_name": "Model-70B"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "big/Model-70B",
+            "bank": "EFFICIENCY",
+            "path_sign": 1,
+            "path_depth": 3,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     conn.commit()
 
     small = db.find_models_by_bank_range(conn, "EFFICIENCY", max_signed=-1)
@@ -90,8 +161,31 @@ def test_bank_range_query(conn):
 
 def test_network_stats(conn):
     """Stats reflect the network state."""
-    db.insert_model(conn, "test/Model", author="test")
-    db.set_position(conn, "test/Model", "ARCHITECTURE", 0, 0)
+    admin.insert_canonical(
+        "models",
+        {"model_id": "test/Model", "author": "test", "source": "huggingface", "display_name": "Model"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "test/Model",
+            "bank": "ARCHITECTURE",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("ARCHITECTURE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     conn.commit()
 
     stats = db.network_stats(conn)
@@ -155,8 +249,14 @@ def test_set_position_with_path_nodes(conn):
 
 def test_link_anchor_with_confidence(conn):
     """Anchors can be linked with custom weight and confidence."""
-    db.insert_model(conn, "test/Model", author="test")
-    aid = db.get_or_create_anchor(conn, "test-anchor", "CAPABILITY")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "test/Model", "author": "test", "source": "huggingface", "display_name": "Model"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    aid = admin.ensure_anchor(conn, "test-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, "test/Model", aid, weight=0.8, confidence=0.6)
     conn.commit()
 
@@ -170,8 +270,14 @@ def test_link_anchor_with_confidence(conn):
 
 def test_link_anchor_writes_the_standing_columns(conn):
     """The direct writer carries status, resolution, warrant and reader_version onto the link."""
-    db.insert_model(conn, "test/Model", author="test")
-    aid = db.get_or_create_anchor(conn, "test-facet-anchor", "CAPABILITY")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "test/Model", "author": "test", "source": "huggingface", "display_name": "Model"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    aid = admin.ensure_anchor(conn, "test-facet-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(
         conn,
         "test/Model",
@@ -198,8 +304,14 @@ def test_link_anchor_writes_the_standing_columns(conn):
 
 def test_link_anchor_standing_defaults_to_known_resolved_unwarranted(conn):
     """A caller that passes no standing gets the column defaults: KNOWN, RESOLVED, no warrant."""
-    db.insert_model(conn, "test/Model", author="test")
-    aid = db.get_or_create_anchor(conn, "test-default-standing", "CAPABILITY")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "test/Model", "author": "test", "source": "huggingface", "display_name": "Model"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    aid = admin.ensure_anchor(conn, "test-default-standing", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, "test/Model", aid)
     conn.commit()
 
@@ -217,8 +329,31 @@ def test_link_anchor_standing_defaults_to_known_resolved_unwarranted(conn):
 def test_batch_get_positions(conn):
     """Batch position retrieval returns data for multiple models."""
     for mid in ["test/A", "test/B"]:
-        db.insert_model(conn, mid, author="test")
-        db.set_position(conn, mid, "EFFICIENCY", 0, 0)
+        admin.insert_canonical(
+            "models",
+            {"model_id": mid, "author": "test", "source": "huggingface", "display_name": mid.split("/")[-1]},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "model_positions",
+            {
+                "model_id": mid,
+                "bank": "EFFICIENCY",
+                "path_sign": 0,
+                "path_depth": 0,
+                "path_nodes": None,
+                "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+                "confidence": 1.0,
+                "evidence": "",
+                "status": "known",
+                "resolution": "resolved",
+            },
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
     conn.commit()
 
     positions = db.batch_get_positions(conn, ["test/A", "test/B"])
@@ -230,8 +365,14 @@ def test_batch_get_positions(conn):
 def test_batch_get_anchor_sets(conn):
     """Batch anchor set retrieval works for multiple models."""
     for mid in ["test/A", "test/B"]:
-        db.insert_model(conn, mid, author="test")
-        aid = db.get_or_create_anchor(conn, f"{mid}-anchor", "CAPABILITY")
+        admin.insert_canonical(
+            "models",
+            {"model_id": mid, "author": "test", "source": "huggingface", "display_name": mid.split("/")[-1]},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        aid = admin.ensure_anchor(conn, f"{mid}-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
         db.link_anchor(conn, mid, aid)
     conn.commit()
 
@@ -242,10 +383,22 @@ def test_batch_get_anchor_sets(conn):
 
 def test_compute_anchor_idf(conn):
     """IDF computation returns positive values for rare anchors."""
-    db.insert_model(conn, "test/A", author="test")
-    db.insert_model(conn, "test/B", author="test")
-    rare = db.get_or_create_anchor(conn, "rare-anchor", "CAPABILITY")
-    common = db.get_or_create_anchor(conn, "common-anchor", "CAPABILITY")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "test/A", "author": "test", "source": "huggingface", "display_name": "A"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "test/B", "author": "test", "source": "huggingface", "display_name": "B"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    rare = admin.ensure_anchor(conn, "rare-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
+    common = admin.ensure_anchor(conn, "common-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, "test/A", rare)
     db.link_anchor(conn, "test/A", common)
     db.link_anchor(conn, "test/B", common)
@@ -357,7 +510,13 @@ class TestInsertAuditFinding:
 
     def test_returns_finding_id(self, conn):
         run_id = db.create_phase_d_run(conn, "d1")
-        db.insert_model(conn, "test/Model", author="test")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "test/Model", "author": "test", "source": "huggingface", "display_name": "Model"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         finding_id = db.insert_audit_finding(
             conn,
             run_id=run_id,
@@ -372,7 +531,13 @@ class TestInsertAuditFinding:
         import json
 
         run_id = db.create_phase_d_run(conn, "d1")
-        db.insert_model(conn, "test/Model", author="test")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "test/Model", "author": "test", "source": "huggingface", "display_name": "Model"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         detail = {"pipeline_tag": "text-generation", "det_found": ["code-gen"]}
         finding_id = db.insert_audit_finding(
             conn,
@@ -399,7 +564,13 @@ class TestInsertAuditFinding:
 
     def test_nullable_fields_default_to_none(self, conn):
         run_id = db.create_phase_d_run(conn, "d1")
-        db.insert_model(conn, "test/Model", author="test")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "test/Model", "author": "test", "source": "huggingface", "display_name": "Model"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         finding_id = db.insert_audit_finding(
             conn,
             run_id=run_id,
@@ -417,7 +588,13 @@ class TestInsertAuditFinding:
 
     def test_default_severity(self, conn):
         run_id = db.create_phase_d_run(conn, "d1")
-        db.insert_model(conn, "test/Model", author="test")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "test/Model", "author": "test", "source": "huggingface", "display_name": "Model"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         finding_id = db.insert_audit_finding(
             conn,
             run_id=run_id,
@@ -431,8 +608,20 @@ class TestInsertAuditFinding:
 
     def test_multiple_findings_same_run(self, conn):
         run_id = db.create_phase_d_run(conn, "d1")
-        db.insert_model(conn, "test/A", author="test")
-        db.insert_model(conn, "test/B", author="test")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "test/A", "author": "test", "source": "huggingface", "display_name": "A"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "models",
+            {"model_id": "test/B", "author": "test", "source": "huggingface", "display_name": "B"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         id1 = db.insert_audit_finding(
             conn,
             run_id=run_id,
@@ -457,7 +646,13 @@ class TestInsertCorrectionEvent:
 
     def test_returns_event_id(self, conn):
         run_id = db.create_phase_d_run(conn, "d3")
-        db.insert_model(conn, "test/Model", author="test")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "test/Model", "author": "test", "source": "huggingface", "display_name": "Model"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         event_id = db.insert_correction_event(
             conn,
             run_id=run_id,
@@ -471,7 +666,13 @@ class TestInsertCorrectionEvent:
         import json
 
         run_id = db.create_phase_d_run(conn, "d3")
-        db.insert_model(conn, "test/Model", author="test")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "test/Model", "author": "test", "source": "huggingface", "display_name": "Model"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         event_id = db.insert_correction_event(
             conn,
             run_id=run_id,
@@ -499,7 +700,13 @@ class TestInsertCorrectionEvent:
 
     def test_nullable_fields_default_to_none(self, conn):
         run_id = db.create_phase_d_run(conn, "d3")
-        db.insert_model(conn, "test/Model", author="test")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "test/Model", "author": "test", "source": "huggingface", "display_name": "Model"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         event_id = db.insert_correction_event(
             conn,
             run_id=run_id,
@@ -521,8 +728,20 @@ class TestInsertCorrectionEvent:
 
     def test_multiple_events_same_run(self, conn):
         run_id = db.create_phase_d_run(conn, "d3")
-        db.insert_model(conn, "test/A", author="test")
-        db.insert_model(conn, "test/B", author="test")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "test/A", "author": "test", "source": "huggingface", "display_name": "A"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "models",
+            {"model_id": "test/B", "author": "test", "source": "huggingface", "display_name": "B"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         id1 = db.insert_correction_event(
             conn,
             run_id=run_id,
@@ -549,19 +768,37 @@ class TestInsertCorrectionEvent:
 
 class TestCoherenceRelations:
     def test_round_trip(self, conn):
-        db.insert_model(conn, "org/m1", author="org")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "org/m1", "author": "org", "source": "huggingface", "display_name": "m1"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         db.record_coherence_reading(conn, "org/m1", {"EFFICIENCY": "additive", "DOMAIN": "agree"})
         assert db.fetch_coherence_relations(conn, ["org/m1"]) == {
             "org/m1": {"EFFICIENCY": "additive", "DOMAIN": "agree"}
         }
 
     def test_none_relation_is_not_stored(self, conn):
-        db.insert_model(conn, "org/m2", author="org")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "org/m2", "author": "org", "source": "huggingface", "display_name": "m2"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         db.record_coherence_reading(conn, "org/m2", {"EFFICIENCY": "none", "DOMAIN": "agree"})
         assert db.fetch_coherence_relations(conn, ["org/m2"]) == {"org/m2": {"DOMAIN": "agree"}}
 
     def test_the_same_model_and_bank_is_replaced(self, conn):
-        db.insert_model(conn, "org/m3", author="org")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "org/m3", "author": "org", "source": "huggingface", "display_name": "m3"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         db.record_coherence_reading(conn, "org/m3", {"EFFICIENCY": "additive"})
         db.record_coherence_reading(conn, "org/m3", {"EFFICIENCY": "overruled"})
         assert db.fetch_coherence_relations(conn, ["org/m3"]) == {"org/m3": {"EFFICIENCY": "overruled"}}
@@ -571,14 +808,32 @@ class TestCoherenceRelations:
         assert db.fetch_coherence_relations(conn, ["no/such-model"]) == {}
 
     def test_a_new_reading_replaces_the_whole_set(self, conn):
-        db.insert_model(conn, "org/m4", author="org")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "org/m4", "author": "org", "source": "huggingface", "display_name": "m4"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         db.record_coherence_reading(conn, "org/m4", {"EFFICIENCY": "additive"})
         db.record_coherence_reading(conn, "org/m4", {"EFFICIENCY": "none", "DOMAIN": "additive"})
         assert db.fetch_coherence_relations(conn, ["org/m4"]) == {"org/m4": {"DOMAIN": "additive"}}
 
     def test_a_reading_replaces_only_its_own_model(self, conn):
-        db.insert_model(conn, "org/m5", author="org")
-        db.insert_model(conn, "org/m6", author="org")
+        admin.insert_canonical(
+            "models",
+            {"model_id": "org/m5", "author": "org", "source": "huggingface", "display_name": "m5"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "models",
+            {"model_id": "org/m6", "author": "org", "source": "huggingface", "display_name": "m6"},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         db.record_coherence_reading(conn, "org/m5", {"EFFICIENCY": "additive"})
         db.record_coherence_reading(conn, "org/m6", {"DOMAIN": "overruled"})
         db.record_coherence_reading(conn, "org/m5", {"QUALITY": "unsettled"})

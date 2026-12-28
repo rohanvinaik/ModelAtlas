@@ -139,7 +139,13 @@ def test_the_readers_return_nothing_for_no_models_or_unknown_ones(conn):
 
 
 def test_a_cell_round_trips_its_layer_and_warrant(conn):
-    db.insert_model(conn, "m")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _cell(conn, "m", "EFFICIENCY", "interpolated", ZERO | SILENT, '["card_reader:1"]')
     assert batch_get_position_cells(conn, ["m"]) == {
         "m": {"EFFICIENCY": (ZERO | SILENT, "interpolated", '["card_reader:1"]')}
@@ -150,15 +156,33 @@ def test_a_cell_round_trips_its_layer_and_warrant(conn):
     "mask", [POS, NEG, ZERO, SILENT, POS | NEG, POS | NEG | ZERO | SILENT]
 )
 def test_a_cell_mask_round_trips_through_its_hex_storage(conn, mask):
-    db.insert_model(conn, "m")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _cell(conn, "m", "QUALITY", "known", mask, "[]")
     assert batch_get_position_cells(conn, ["m"]) == {"m": {"QUALITY": (mask, "known", "[]")}}
 
 
 def test_the_known_layer_wins_over_interpolated_for_one_bank(conn):
     """Both insertion orders are written, so the result cannot depend on which came first."""
-    db.insert_model(conn, "a")
-    db.insert_model(conn, "b")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "a", "author": "", "source": "huggingface", "display_name": "a"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "b", "author": "", "source": "huggingface", "display_name": "b"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _cell(conn, "a", "QUALITY", "interpolated", POS, "[]")
     _cell(conn, "a", "QUALITY", "known", NEG, '["known"]')
     _cell(conn, "b", "QUALITY", "known", NEG, '["known"]')
@@ -170,7 +194,13 @@ def test_the_known_layer_wins_over_interpolated_for_one_bank(conn):
 
 
 def test_a_null_warrant_reads_as_the_empty_string(conn):
-    db.insert_model(conn, "m")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     conn.execute(
         "INSERT INTO model_position_cells (model_id, bank, layer, mask, warrant) "
         "VALUES ('m', 'QUALITY', 'known', '1', NULL)"
@@ -182,7 +212,13 @@ def test_a_null_warrant_reads_as_the_empty_string(conn):
 
 
 def test_every_bank_gets_a_cell_even_on_an_empty_model(conn):
-    db.insert_model(conn, "m")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     d = decompose(conn, "m")
     assert d.model_id == "m"
     assert set(d.cells) == {b.value for b in Bank}
@@ -194,9 +230,49 @@ def test_every_bank_gets_a_cell_even_on_an_empty_model(conn):
 
 
 def test_a_model_with_only_legacy_positions_is_absent_in_every_bank(conn):
-    db.insert_model(conn, "m")
-    db.set_position(conn, "m", "EFFICIENCY", 1, 2)
-    db.set_position(conn, "m", "QUALITY", -1, 1)
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "m",
+            "bank": "EFFICIENCY",
+            "path_sign": 1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "m",
+            "bank": "QUALITY",
+            "path_sign": -1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("QUALITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     d = decompose(conn, "m")
     assert {c.presence for c in d.cells.values()} == {"absent"}
     assert d.cells["EFFICIENCY"] == BankCell(
@@ -212,8 +288,31 @@ def test_a_model_with_only_legacy_positions_is_absent_in_every_bank(conn):
 
 
 def test_a_trusted_position_with_its_cell_reads_presence_sign_depth_layer_and_warrant(conn):
-    db.insert_model(conn, "m")
-    db.set_position(conn, "m", "QUALITY", 1, 2, confidence=0.9, status="known")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "m",
+            "bank": "QUALITY",
+            "path_sign": 1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("QUALITY", ""),
+            "confidence": 0.9,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "m", "QUALITY")
     _cell(conn, "m", "QUALITY", "known", POS, '["card_reader:1"]')
     assert decompose(conn, "m").cells["QUALITY"] == BankCell(
@@ -229,8 +328,31 @@ def test_a_trusted_position_with_its_cell_reads_presence_sign_depth_layer_and_wa
 
 
 def test_the_cell_layer_wins_over_the_position_status(conn):
-    db.insert_model(conn, "m")
-    db.set_position(conn, "m", "QUALITY", 1, 2, status="known")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "m",
+            "bank": "QUALITY",
+            "path_sign": 1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("QUALITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "m", "QUALITY")
     _cell(conn, "m", "QUALITY", "interpolated", POS, "[]")
     cell = decompose(conn, "m").cells["QUALITY"]
@@ -238,8 +360,31 @@ def test_the_cell_layer_wins_over_the_position_status(conn):
 
 
 def test_a_trusted_position_with_no_cell_reads_its_sign_as_mask_and_its_status_as_layer(conn):
-    db.insert_model(conn, "m")
-    db.set_position(conn, "m", "LINEAGE", -1, 1, confidence=1.0, status="known")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "m",
+            "bank": "LINEAGE",
+            "path_sign": -1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("LINEAGE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "m", "LINEAGE")
     assert decompose(conn, "m").cells["LINEAGE"] == BankCell(
         bank="LINEAGE",
@@ -254,8 +399,31 @@ def test_a_trusted_position_with_no_cell_reads_its_sign_as_mask_and_its_status_a
 
 
 def test_a_stamped_interpolated_position_is_not_evidence_so_its_bank_reads_absent(conn):
-    db.insert_model(conn, "m")
-    db.set_position(conn, "m", "LINEAGE", -1, 1, confidence=1.0, status="interpolated")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "m",
+            "bank": "LINEAGE",
+            "path_sign": -1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("LINEAGE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "interpolated",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "m", "LINEAGE")
     _cell(conn, "m", "LINEAGE", "interpolated", NEG, "[]")
     assert decompose(conn, "m").cells["LINEAGE"] == BankCell(
@@ -271,8 +439,31 @@ def test_a_stamped_interpolated_position_is_not_evidence_so_its_bank_reads_absen
 
 
 def test_a_trusted_zero_sign_with_no_cell_reads_zero(conn):
-    db.insert_model(conn, "m")
-    db.set_position(conn, "m", "DOMAIN", 0, 0, status="known")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "m",
+            "bank": "DOMAIN",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("DOMAIN", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "m", "DOMAIN")
     cell = decompose(conn, "m").cells["DOMAIN"]
     assert (cell.presence, cell.sign, cell.depth, cell.layer) == ("zero", 0, 0, "known")
@@ -285,8 +476,31 @@ def test_a_trusted_zero_sign_with_no_cell_reads_zero(conn):
 def test_a_trusted_position_at_or_under_the_confidence_floor_reads_no_opinion(
     conn, confidence, presence
 ):
-    db.insert_model(conn, "m")
-    db.set_position(conn, "m", "TRAINING", 1, 1, confidence=confidence, status="known")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "m",
+            "bank": "TRAINING",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("TRAINING", ""),
+            "confidence": confidence,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "m", "TRAINING")
     cell = decompose(conn, "m").cells["TRAINING"]
     assert cell.presence == presence
@@ -709,9 +923,38 @@ def test_a_split_known_neighbourhood_reads_unsettled_at_the_reading_level():
 
 
 def test_a_corpus_with_only_legacy_positions_is_dormant_all_none_with_no_surprise(conn):
-    db.insert_model(conn, "m1")
-    db.insert_model(conn, "m2")
-    db.set_position(conn, "m1", "QUALITY", 1, 1, status="known")  # legacy: no reader_version
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m1", "author": "", "source": "huggingface", "display_name": "m1"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m2", "author": "", "source": "huggingface", "display_name": "m2"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "m1",
+            "bank": "QUALITY",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("QUALITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )  # legacy: no reader_version
     graph = _graph([("m1", "m2", 1.0)], {"m1": "model", "m2": "model"})
     readings = coherence_readings(graph, {m: decompose(conn, m) for m in ("m1", "m2")})
     for model_id in ("m1", "m2"):
@@ -720,9 +963,38 @@ def test_a_corpus_with_only_legacy_positions_is_dormant_all_none_with_no_surpris
 
 
 def test_an_interpolated_position_is_not_evidence_so_it_neither_agrees_nor_overrules(conn):
-    db.insert_model(conn, "m1")
-    db.insert_model(conn, "m2")
-    db.set_position(conn, "m1", "QUALITY", 1, 1, status="interpolated")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m1", "author": "", "source": "huggingface", "display_name": "m1"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m2", "author": "", "source": "huggingface", "display_name": "m2"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "m1",
+            "bank": "QUALITY",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("QUALITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "interpolated",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "m1", "QUALITY")
     graph = _graph([("m1", "m2", 1.0)], {"m1": "model", "m2": "model"})
     readings = coherence_readings(graph, {m: decompose(conn, m) for m in ("m1", "m2")})
@@ -735,12 +1007,69 @@ def test_an_interpolated_position_is_not_evidence_so_it_neither_agrees_nor_overr
 
 def test_a_known_neighbour_sharing_a_bank_agrees_and_a_lone_known_position_is_additive(conn):
     for model_id in ("m1", "n1", "lone"):
-        db.insert_model(conn, model_id)
-    db.set_position(conn, "m1", "LINEAGE", 1, 1, status="known")
+        admin.insert_canonical(
+            "models",
+            {"model_id": model_id, "author": "", "source": "huggingface", "display_name": model_id.split("/")[-1]},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "m1",
+            "bank": "LINEAGE",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("LINEAGE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "m1", "LINEAGE")
-    db.set_position(conn, "n1", "LINEAGE", 1, 1, status="known")
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "n1",
+            "bank": "LINEAGE",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("LINEAGE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "n1", "LINEAGE")
-    db.set_position(conn, "lone", "CAPABILITY", -1, 2, status="known")
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "lone",
+            "bank": "CAPABILITY",
+            "path_sign": -1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("CAPABILITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "lone", "CAPABILITY")
     graph = _graph([("m1", "n1", 1.0)], {"m1": "model", "n1": "model", "lone": "model"})
     decomps = {m: decompose(conn, m) for m in ("m1", "n1", "lone")}
@@ -766,11 +1095,57 @@ def test_a_known_neighbour_sharing_a_bank_agrees_and_a_lone_known_position_is_ad
 
 
 def test_an_interpolated_model_is_not_evidence_so_nothing_is_overruled(conn):
-    db.insert_model(conn, "m1")
-    db.insert_model(conn, "n1")
-    db.set_position(conn, "m1", "TRAINING", 1, 1, status="interpolated")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m1", "author": "", "source": "huggingface", "display_name": "m1"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "n1", "author": "", "source": "huggingface", "display_name": "n1"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "m1",
+            "bank": "TRAINING",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("TRAINING", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "interpolated",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "m1", "TRAINING")
-    db.set_position(conn, "n1", "TRAINING", -1, 1, status="known")
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "n1",
+            "bank": "TRAINING",
+            "path_sign": -1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("TRAINING", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "n1", "TRAINING")
     graph = _graph([("m1", "n1", 1.0)], {"m1": "model", "n1": "model"})
     readings = coherence_readings(graph, {m: decompose(conn, m) for m in ("m1", "n1")})
@@ -784,11 +1159,57 @@ def test_an_interpolated_model_is_not_evidence_so_nothing_is_overruled(conn):
 
 
 def test_an_interpolated_only_model_gets_no_decompose_cell_while_a_known_one_does(conn):
-    db.insert_model(conn, "observed")
-    db.insert_model(conn, "inferred")
-    db.set_position(conn, "observed", "EFFICIENCY", 1, 1, status="known")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "observed", "author": "", "source": "huggingface", "display_name": "observed"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "inferred", "author": "", "source": "huggingface", "display_name": "inferred"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "observed",
+            "bank": "EFFICIENCY",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "observed", "EFFICIENCY")
-    db.set_position(conn, "inferred", "EFFICIENCY", 1, 1, status="interpolated")
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "inferred",
+            "bank": "EFFICIENCY",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "interpolated",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "inferred", "EFFICIENCY")
 
     assert decompose(conn, "observed").cells["EFFICIENCY"].presence == "known"
@@ -801,8 +1222,31 @@ def test_an_interpolated_only_model_gets_no_decompose_cell_while_a_known_one_doe
 
 
 def test_a_superseded_trusted_position_and_its_cell_read_absent(conn):
-    db.insert_model(conn, "m", author="")
-    db.set_position(conn, "m", "EFFICIENCY", 1, 1)
+    admin.insert_canonical(
+        "models",
+        {"model_id": "m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "m",
+            "bank": "EFFICIENCY",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     _stamp(conn, "m", "EFFICIENCY")
     _cell(conn, "m", "EFFICIENCY", "known", POS, "[]")
     assert decompose(conn, "m").cells["EFFICIENCY"].presence == "known"

@@ -7,6 +7,7 @@ import sqlite3
 
 import pytest
 
+from model_atlas import admin
 from model_atlas import db
 from model_atlas.coherence import (
     check_anchor_orphans,
@@ -32,11 +33,23 @@ def conn():
 
 def _seed_minimal(c):
     """Two models, three anchors (one used by both, one used by one, one orphan)."""
-    db.insert_model(c, "a/m1", author="a")
-    db.insert_model(c, "a/m2", author="a")
-    aid_shared = db.get_or_create_anchor(c, "decoder-only", "ARCHITECTURE")
-    aid_one = db.get_or_create_anchor(c, "code-generation", "CAPABILITY")
-    db.get_or_create_anchor(c, "orphan-anchor", "QUALITY")  # never linked
+    admin.insert_canonical(
+        "models",
+        {"model_id": "a/m1", "author": "a", "source": "huggingface", "display_name": "m1"},
+        reason="test fixture",
+        apply=True,
+        conn=c,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "a/m2", "author": "a", "source": "huggingface", "display_name": "m2"},
+        reason="test fixture",
+        apply=True,
+        conn=c,
+    )
+    aid_shared = admin.ensure_anchor(c, "decoder-only", "ARCHITECTURE", source="bootstrap", reason="test fixture", category="")
+    aid_one = admin.ensure_anchor(c, "code-generation", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
+    admin.ensure_anchor(c, "orphan-anchor", "QUALITY", source="bootstrap", reason="test fixture", category="")  # never linked
     db.link_anchor(c, "a/m1", aid_shared)
     db.link_anchor(c, "a/m2", aid_shared)
     db.link_anchor(c, "a/m1", aid_one)
@@ -54,9 +67,38 @@ def test_null_coverage_with_no_models(conn):
 
 
 def test_null_coverage_partial(conn):
-    db.insert_model(conn, "a/m1")
-    db.insert_model(conn, "a/m2")
-    db.set_position(conn, "a/m1", "ARCHITECTURE", 0, 0)
+    admin.insert_canonical(
+        "models",
+        {"model_id": "a/m1", "author": "", "source": "huggingface", "display_name": "m1"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "a/m2", "author": "", "source": "huggingface", "display_name": "m2"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "a/m1",
+            "bank": "ARCHITECTURE",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("ARCHITECTURE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     out = check_null_coverage(conn)
     assert out["ARCHITECTURE"]["models_with"] == 1
     assert out["ARCHITECTURE"]["missing"] == 1
@@ -76,8 +118,14 @@ def test_anchor_orphans_finds_unlinked(conn):
 
 
 def test_anchor_orphans_empty_when_all_linked(conn):
-    db.insert_model(conn, "a/m1")
-    aid = db.get_or_create_anchor(conn, "decoder-only", "ARCHITECTURE")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "a/m1", "author": "", "source": "huggingface", "display_name": "m1"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    aid = admin.ensure_anchor(conn, "decoder-only", "ARCHITECTURE", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, "a/m1", aid)
     # The bootstrap dictionary is loaded by init_db, so all of THOSE are
     # orphans here. Just check that our explicitly-linked one is not.
@@ -102,9 +150,15 @@ def test_anchor_oversaturation_threshold_respected(conn):
     # Three models: anchor_a on 2 (66%), anchor_b on 1 (33%).
     # At threshold=70%, neither qualifies (cutoff = int(3*0.7) = 2; HAVING n > 2 needs n>=3).
     for i in range(3):
-        db.insert_model(conn, f"a/m{i}")
-    aid_a = db.get_or_create_anchor(conn, "anchor_a", "ARCHITECTURE")
-    aid_b = db.get_or_create_anchor(conn, "anchor_b", "CAPABILITY")
+        admin.insert_canonical(
+            "models",
+            {"model_id": f"a/m{i}", "author": "", "source": "huggingface", "display_name": f"a/m{i}".split("/")[-1]},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+    aid_a = admin.ensure_anchor(conn, "anchor_a", "ARCHITECTURE", source="bootstrap", reason="test fixture", category="")
+    aid_b = admin.ensure_anchor(conn, "anchor_b", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, "a/m0", aid_a)
     db.link_anchor(conn, "a/m1", aid_a)
     db.link_anchor(conn, "a/m0", aid_b)
@@ -126,12 +180,92 @@ def test_anchor_oversaturation_empty_when_no_models(conn):
 
 def test_bank_correlations_skips_when_too_few_data_points(conn):
     # Two models is below the n=3 minimum for stdev.
-    db.insert_model(conn, "a/m1")
-    db.insert_model(conn, "a/m2")
-    db.set_position(conn, "a/m1", "ARCHITECTURE", 0, 0)
-    db.set_position(conn, "a/m1", "EFFICIENCY", 0, 0)
-    db.set_position(conn, "a/m2", "ARCHITECTURE", 1, 1)
-    db.set_position(conn, "a/m2", "EFFICIENCY", 1, 1)
+    admin.insert_canonical(
+        "models",
+        {"model_id": "a/m1", "author": "", "source": "huggingface", "display_name": "m1"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "a/m2", "author": "", "source": "huggingface", "display_name": "m2"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "a/m1",
+            "bank": "ARCHITECTURE",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("ARCHITECTURE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "a/m1",
+            "bank": "EFFICIENCY",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "a/m2",
+            "bank": "ARCHITECTURE",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("ARCHITECTURE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "a/m2",
+            "bank": "EFFICIENCY",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     all_corr, suspicious = check_bank_correlations(conn)
     # With n=2 and matching pair, correlation is undefined → skipped
     assert all_corr == {}
@@ -142,11 +276,68 @@ def test_bank_correlations_detects_strong_alignment(conn):
     # Build a clear correlated pair: ARCHITECTURE == EFFICIENCY for 5 models.
     for i in range(5):
         mid = f"a/m{i}"
-        db.insert_model(conn, mid)
-        db.set_position(conn, mid, "ARCHITECTURE", 1 if i % 2 else -1, i)
-        db.set_position(conn, mid, "EFFICIENCY", 1 if i % 2 else -1, i)
+        admin.insert_canonical(
+            "models",
+            {"model_id": mid, "author": "", "source": "huggingface", "display_name": mid.split("/")[-1]},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "model_positions",
+            {
+                "model_id": mid,
+                "bank": "ARCHITECTURE",
+                "path_sign": 1 if i % 2 else -1,
+                "path_depth": i,
+                "path_nodes": None,
+                "zero_state": db.ZERO_STATES.get("ARCHITECTURE", ""),
+                "confidence": 1.0,
+                "evidence": "",
+                "status": "known",
+                "resolution": "resolved",
+            },
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
+        admin.insert_canonical(
+            "model_positions",
+            {
+                "model_id": mid,
+                "bank": "EFFICIENCY",
+                "path_sign": 1 if i % 2 else -1,
+                "path_depth": i,
+                "path_nodes": None,
+                "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+                "confidence": 1.0,
+                "evidence": "",
+                "status": "known",
+                "resolution": "resolved",
+            },
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         # CAPABILITY varies independently
-        db.set_position(conn, mid, "CAPABILITY", -1 if i % 2 else 1, 1 + (i % 3))
+        admin.insert_canonical(
+            "model_positions",
+            {
+                "model_id": mid,
+                "bank": "CAPABILITY",
+                "path_sign": -1 if i % 2 else 1,
+                "path_depth": 1 + (i % 3),
+                "path_nodes": None,
+                "zero_state": db.ZERO_STATES.get("CAPABILITY", ""),
+                "confidence": 1.0,
+                "evidence": "",
+                "status": "known",
+                "resolution": "resolved",
+            },
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
     all_corr, suspicious = check_bank_correlations(conn, threshold=0.9)
     pair = "ARCHITECTURE__EFFICIENCY"
     assert pair in all_corr

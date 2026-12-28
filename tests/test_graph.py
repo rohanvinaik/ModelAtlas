@@ -6,6 +6,7 @@ import dataclasses
 
 import pytest
 
+from model_atlas import admin
 from model_atlas import db
 from model_atlas.graph import (
     ANCHOR_BASE,
@@ -208,7 +209,13 @@ def test_model_graph_is_frozen():
 
 def test_trusted_lineage_link_is_an_edge_and_untrusted_one_is_not(conn):
     for model_id in ("org/child", "org/parent", "org/legacy-child", "org/legacy-parent"):
-        db.insert_model(conn, model_id, author="")
+        admin.insert_canonical(
+            "models",
+            {"model_id": model_id, "author": "", "source": "huggingface", "display_name": model_id.split("/")[-1]},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
     conn.execute(
         "INSERT INTO model_links (source_id, target_id, relation, reader_version) "
         "VALUES ('org/child', 'org/parent', 'fine_tuned_from', 'reader-1')"
@@ -224,8 +231,20 @@ def test_trusted_lineage_link_is_an_edge_and_untrusted_one_is_not(conn):
 
 
 def test_untrusted_reverse_link_does_not_make_a_trusted_link_reciprocal(conn):
-    db.insert_model(conn, "org/a", author="")
-    db.insert_model(conn, "org/b", author="")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "org/a", "author": "", "source": "huggingface", "display_name": "a"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "org/b", "author": "", "source": "huggingface", "display_name": "b"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     conn.execute(
         "INSERT INTO model_links (source_id, target_id, relation, reader_version) "
         "VALUES ('org/a', 'org/b', 'fine_tuned_from', 'reader-1')"
@@ -240,9 +259,15 @@ def test_untrusted_reverse_link_does_not_make_a_trusted_link_reciprocal(conn):
 
 
 def test_trusted_anchor_row_is_an_edge_and_untrusted_one_is_not(conn):
-    db.insert_model(conn, "org/m", author="")
-    trusted = db.get_or_create_anchor(conn, "trusted-anchor", "CAPABILITY")
-    legacy = db.get_or_create_anchor(conn, "legacy-anchor", "CAPABILITY")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "org/m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    trusted = admin.ensure_anchor(conn, "trusted-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
+    legacy = admin.ensure_anchor(conn, "legacy-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, "org/m", trusted, reader_version="reader-1")
     db.link_anchor(conn, "org/m", legacy)
     graph = load_graph(conn)
@@ -251,8 +276,20 @@ def test_trusted_anchor_row_is_an_edge_and_untrusted_one_is_not(conn):
 
 
 def test_all_legacy_database_has_no_lineage_and_no_anchor_edges(conn):
-    db.insert_model(conn, "meta/base", author="meta")
-    db.insert_model(conn, "meta/tuned", author="meta")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "meta/base", "author": "meta", "source": "huggingface", "display_name": "base"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "meta/tuned", "author": "meta", "source": "huggingface", "display_name": "tuned"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     conn.execute(
         "INSERT INTO model_links (source_id, target_id, relation, reader_version) "
         "VALUES ('meta/tuned', 'meta/base', 'fine_tuned_from', NULL)"
@@ -261,7 +298,7 @@ def test_all_legacy_database_has_no_lineage_and_no_anchor_edges(conn):
         "INSERT INTO model_links (source_id, target_id, relation, reader_version) "
         "VALUES ('meta/base', 'meta/tuned', 'merged_from', NULL)"
     )
-    legacy = db.get_or_create_anchor(conn, "legacy-anchor", "CAPABILITY")
+    legacy = admin.ensure_anchor(conn, "legacy-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, "meta/base", legacy)
     db.link_anchor(conn, "meta/tuned", legacy)
     graph = load_graph(conn)
@@ -278,7 +315,13 @@ def test_all_legacy_database_has_no_lineage_and_no_anchor_edges(conn):
 
 
 def test_every_model_in_the_database_is_a_node_even_when_isolated(conn):
-    db.insert_model(conn, "org/isolated", author="")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "org/isolated", "author": "", "source": "huggingface", "display_name": "isolated"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     graph = load_graph(conn)
     assert graph.node_kind == {"org/isolated": "model"}
     assert graph.neighbors("org/isolated") == {}
@@ -295,8 +338,20 @@ def test_null_author_is_blank_and_adds_no_org_node(conn):
 
 
 def test_a_superseded_lineage_link_is_not_an_edge(conn):
-    db.insert_model(conn, "org/child", author="")
-    db.insert_model(conn, "org/parent", author="")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "org/child", "author": "", "source": "huggingface", "display_name": "child"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "models",
+        {"model_id": "org/parent", "author": "", "source": "huggingface", "display_name": "parent"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     conn.execute(
         "INSERT INTO model_links (source_id, target_id, relation, reader_version, status) "
         "VALUES ('org/child', 'org/parent', 'fine_tuned_from', 'frontmatter:1', 'superseded')"
@@ -305,8 +360,14 @@ def test_a_superseded_lineage_link_is_not_an_edge(conn):
 
 
 def test_a_superseded_anchor_link_is_not_an_edge(conn):
-    db.insert_model(conn, "org/m", author="")
-    dropped = db.get_or_create_anchor(conn, "dropped-anchor", "CAPABILITY")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "org/m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    dropped = admin.ensure_anchor(conn, "dropped-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, "org/m", dropped, reader_version="frontmatter:1", status="superseded")
     assert "anchor:dropped-anchor" not in load_graph(conn).neighbors("org/m")
 
@@ -316,7 +377,13 @@ def test_a_superseded_anchor_link_is_not_an_edge(conn):
 
 def test_an_interpolated_lineage_link_is_not_an_edge_and_a_known_one_is(conn):
     for model_id in ("org/child", "org/parent", "org/inferred-child", "org/inferred-parent"):
-        db.insert_model(conn, model_id, author="")
+        admin.insert_canonical(
+            "models",
+            {"model_id": model_id, "author": "", "source": "huggingface", "display_name": model_id.split("/")[-1]},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
     conn.execute(
         "INSERT INTO model_links (source_id, target_id, relation, reader_version, status) "
         "VALUES ('org/child', 'org/parent', 'fine_tuned_from', 'frontmatter:1', 'known')"
@@ -333,9 +400,15 @@ def test_an_interpolated_lineage_link_is_not_an_edge_and_a_known_one_is(conn):
 
 
 def test_an_interpolated_anchor_row_is_not_an_edge_and_a_known_one_is(conn):
-    db.insert_model(conn, "org/m", author="")
-    known = db.get_or_create_anchor(conn, "known-anchor", "CAPABILITY")
-    inferred = db.get_or_create_anchor(conn, "inferred-anchor", "CAPABILITY")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "org/m", "author": "", "source": "huggingface", "display_name": "m"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    known = admin.ensure_anchor(conn, "known-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
+    inferred = admin.ensure_anchor(conn, "inferred-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     db.link_anchor(conn, "org/m", known, reader_version="frontmatter:1", status="known")
     db.link_anchor(conn, "org/m", inferred, reader_version="frontmatter:1", status="interpolated")
     graph = load_graph(conn)

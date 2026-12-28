@@ -6,7 +6,7 @@ import sqlite3
 
 import pytest
 
-from model_atlas import db
+from model_atlas import admin, db
 
 
 @pytest.fixture(autouse=True)
@@ -37,17 +37,157 @@ def conn():
 def populated_conn(conn):
     """Database pre-populated with sample models for query testing."""
     # Model 1: A standard 7B instruct model
-    db.insert_model(conn, "meta-llama/Llama-3.1-8B-Instruct", author="meta-llama")
-    db.set_position(
-        conn, "meta-llama/Llama-3.1-8B-Instruct", "ARCHITECTURE", 0, 0, ["decoder-only"]
+    admin.insert_canonical(
+        "models",
+        {"model_id": "meta-llama/Llama-3.1-8B-Instruct", "author": "meta-llama", "source": "huggingface", "display_name": "Llama-3.1-8B-Instruct"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
     )
-    db.set_position(conn, "meta-llama/Llama-3.1-8B-Instruct", "EFFICIENCY", 0, 0)
-    db.set_position(conn, "meta-llama/Llama-3.1-8B-Instruct", "CAPABILITY", 1, 2)
-    db.set_position(conn, "meta-llama/Llama-3.1-8B-Instruct", "LINEAGE", 1, 1)
-    db.set_position(conn, "meta-llama/Llama-3.1-8B-Instruct", "QUALITY", 1, 2)
-    db.set_position(conn, "meta-llama/Llama-3.1-8B-Instruct", "DOMAIN", 0, 0)
-    db.set_position(conn, "meta-llama/Llama-3.1-8B-Instruct", "COMPATIBILITY", 0, 0)
-    db.set_position(conn, "meta-llama/Llama-3.1-8B-Instruct", "TRAINING", 1, 2)
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "meta-llama/Llama-3.1-8B-Instruct",
+            "bank": "ARCHITECTURE",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": '["decoder-only"]',
+            "zero_state": db.ZERO_STATES.get("ARCHITECTURE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "meta-llama/Llama-3.1-8B-Instruct",
+            "bank": "EFFICIENCY",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "meta-llama/Llama-3.1-8B-Instruct",
+            "bank": "CAPABILITY",
+            "path_sign": 1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("CAPABILITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "meta-llama/Llama-3.1-8B-Instruct",
+            "bank": "LINEAGE",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("LINEAGE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "meta-llama/Llama-3.1-8B-Instruct",
+            "bank": "QUALITY",
+            "path_sign": 1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("QUALITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "meta-llama/Llama-3.1-8B-Instruct",
+            "bank": "DOMAIN",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("DOMAIN", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "meta-llama/Llama-3.1-8B-Instruct",
+            "bank": "COMPATIBILITY",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("COMPATIBILITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "meta-llama/Llama-3.1-8B-Instruct",
+            "bank": "TRAINING",
+            "path_sign": 1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("TRAINING", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     for label in [
         "decoder-only",
         "instruction-following",
@@ -56,21 +196,161 @@ def populated_conn(conn):
         "Llama-family",
         "community-favorite",
     ]:
-        aid = db.get_or_create_anchor(conn, label, "CAPABILITY")
+        aid = admin.ensure_anchor(conn, label, "CAPABILITY", source="bootstrap", reason="test fixture", category="")
         db.link_anchor(conn, "meta-llama/Llama-3.1-8B-Instruct", aid)
 
     # Model 2: A small code model
-    db.insert_model(conn, "Qwen/Qwen2.5-Coder-1.5B", author="Qwen")
-    db.set_position(
-        conn, "Qwen/Qwen2.5-Coder-1.5B", "ARCHITECTURE", 0, 0, ["decoder-only"]
+    admin.insert_canonical(
+        "models",
+        {"model_id": "Qwen/Qwen2.5-Coder-1.5B", "author": "Qwen", "source": "huggingface", "display_name": "Qwen2.5-Coder-1.5B"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
     )
-    db.set_position(conn, "Qwen/Qwen2.5-Coder-1.5B", "EFFICIENCY", -1, 2)
-    db.set_position(conn, "Qwen/Qwen2.5-Coder-1.5B", "CAPABILITY", 1, 2)
-    db.set_position(conn, "Qwen/Qwen2.5-Coder-1.5B", "LINEAGE", 0, 0)
-    db.set_position(conn, "Qwen/Qwen2.5-Coder-1.5B", "QUALITY", 1, 1)
-    db.set_position(conn, "Qwen/Qwen2.5-Coder-1.5B", "DOMAIN", 1, 1)
-    db.set_position(conn, "Qwen/Qwen2.5-Coder-1.5B", "COMPATIBILITY", 0, 0)
-    db.set_position(conn, "Qwen/Qwen2.5-Coder-1.5B", "TRAINING", 0, 0)
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "Qwen/Qwen2.5-Coder-1.5B",
+            "bank": "ARCHITECTURE",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": '["decoder-only"]',
+            "zero_state": db.ZERO_STATES.get("ARCHITECTURE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "Qwen/Qwen2.5-Coder-1.5B",
+            "bank": "EFFICIENCY",
+            "path_sign": -1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "Qwen/Qwen2.5-Coder-1.5B",
+            "bank": "CAPABILITY",
+            "path_sign": 1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("CAPABILITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "Qwen/Qwen2.5-Coder-1.5B",
+            "bank": "LINEAGE",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("LINEAGE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "Qwen/Qwen2.5-Coder-1.5B",
+            "bank": "QUALITY",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("QUALITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "Qwen/Qwen2.5-Coder-1.5B",
+            "bank": "DOMAIN",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("DOMAIN", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "Qwen/Qwen2.5-Coder-1.5B",
+            "bank": "COMPATIBILITY",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("COMPATIBILITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "Qwen/Qwen2.5-Coder-1.5B",
+            "bank": "TRAINING",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("TRAINING", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     for label in [
         "decoder-only",
         "code-generation",
@@ -79,19 +359,161 @@ def populated_conn(conn):
         "Qwen-family",
         "code-domain",
     ]:
-        aid = db.get_or_create_anchor(conn, label, "CAPABILITY")
+        aid = admin.ensure_anchor(conn, label, "CAPABILITY", source="bootstrap", reason="test fixture", category="")
         db.link_anchor(conn, "Qwen/Qwen2.5-Coder-1.5B", aid)
 
     # Model 3: A GGUF quantized derivative
-    db.insert_model(conn, "TheBloke/Llama-3.1-8B-Instruct-GGUF", author="TheBloke")
-    db.set_position(conn, "TheBloke/Llama-3.1-8B-Instruct-GGUF", "ARCHITECTURE", 0, 0)
-    db.set_position(conn, "TheBloke/Llama-3.1-8B-Instruct-GGUF", "EFFICIENCY", 0, 0)
-    db.set_position(conn, "TheBloke/Llama-3.1-8B-Instruct-GGUF", "CAPABILITY", 1, 2)
-    db.set_position(conn, "TheBloke/Llama-3.1-8B-Instruct-GGUF", "LINEAGE", 1, 3)
-    db.set_position(conn, "TheBloke/Llama-3.1-8B-Instruct-GGUF", "QUALITY", 0, 0)
-    db.set_position(conn, "TheBloke/Llama-3.1-8B-Instruct-GGUF", "DOMAIN", 0, 0)
-    db.set_position(conn, "TheBloke/Llama-3.1-8B-Instruct-GGUF", "COMPATIBILITY", 1, 2)
-    db.set_position(conn, "TheBloke/Llama-3.1-8B-Instruct-GGUF", "TRAINING", 0, 0)
+    admin.insert_canonical(
+        "models",
+        {"model_id": "TheBloke/Llama-3.1-8B-Instruct-GGUF", "author": "TheBloke", "source": "huggingface", "display_name": "Llama-3.1-8B-Instruct-GGUF"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "TheBloke/Llama-3.1-8B-Instruct-GGUF",
+            "bank": "ARCHITECTURE",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("ARCHITECTURE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "TheBloke/Llama-3.1-8B-Instruct-GGUF",
+            "bank": "EFFICIENCY",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "TheBloke/Llama-3.1-8B-Instruct-GGUF",
+            "bank": "CAPABILITY",
+            "path_sign": 1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("CAPABILITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "TheBloke/Llama-3.1-8B-Instruct-GGUF",
+            "bank": "LINEAGE",
+            "path_sign": 1,
+            "path_depth": 3,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("LINEAGE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "TheBloke/Llama-3.1-8B-Instruct-GGUF",
+            "bank": "QUALITY",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("QUALITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "TheBloke/Llama-3.1-8B-Instruct-GGUF",
+            "bank": "DOMAIN",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("DOMAIN", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "TheBloke/Llama-3.1-8B-Instruct-GGUF",
+            "bank": "COMPATIBILITY",
+            "path_sign": 1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("COMPATIBILITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "TheBloke/Llama-3.1-8B-Instruct-GGUF",
+            "bank": "TRAINING",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("TRAINING", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     for label in [
         "decoder-only",
         "instruction-following",
@@ -99,25 +521,168 @@ def populated_conn(conn):
         "Llama-family",
         "quantized",
     ]:
-        aid = db.get_or_create_anchor(conn, label, "CAPABILITY")
+        aid = admin.ensure_anchor(conn, label, "CAPABILITY", source="bootstrap", reason="test fixture", category="")
         db.link_anchor(conn, "TheBloke/Llama-3.1-8B-Instruct-GGUF", aid)
-    db.add_link(
-        conn,
-        "TheBloke/Llama-3.1-8B-Instruct-GGUF",
-        "meta-llama/Llama-3.1-8B-Instruct",
-        "quantized_from",
+    admin.insert_canonical(
+        "model_links",
+        {"source_id": "TheBloke/Llama-3.1-8B-Instruct-GGUF", "target_id": "meta-llama/Llama-3.1-8B-Instruct", "relation": "quantized_from", "weight": 1.0},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
     )
 
     # Model 4: A domain-specialized medical model (large, specialized)
-    db.insert_model(conn, "medicalai/BioMedGPT-LM-7B", author="medicalai")
-    db.set_position(conn, "medicalai/BioMedGPT-LM-7B", "ARCHITECTURE", 0, 0)
-    db.set_position(conn, "medicalai/BioMedGPT-LM-7B", "EFFICIENCY", 0, 0)
-    db.set_position(conn, "medicalai/BioMedGPT-LM-7B", "CAPABILITY", 1, 1)
-    db.set_position(conn, "medicalai/BioMedGPT-LM-7B", "LINEAGE", 1, 2)
-    db.set_position(conn, "medicalai/BioMedGPT-LM-7B", "QUALITY", 0, 0)
-    db.set_position(conn, "medicalai/BioMedGPT-LM-7B", "DOMAIN", 1, 2)
-    db.set_position(conn, "medicalai/BioMedGPT-LM-7B", "COMPATIBILITY", 0, 0)
-    db.set_position(conn, "medicalai/BioMedGPT-LM-7B", "TRAINING", 1, 1)
+    admin.insert_canonical(
+        "models",
+        {"model_id": "medicalai/BioMedGPT-LM-7B", "author": "medicalai", "source": "huggingface", "display_name": "BioMedGPT-LM-7B"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "medicalai/BioMedGPT-LM-7B",
+            "bank": "ARCHITECTURE",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("ARCHITECTURE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "medicalai/BioMedGPT-LM-7B",
+            "bank": "EFFICIENCY",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("EFFICIENCY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "medicalai/BioMedGPT-LM-7B",
+            "bank": "CAPABILITY",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("CAPABILITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "medicalai/BioMedGPT-LM-7B",
+            "bank": "LINEAGE",
+            "path_sign": 1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("LINEAGE", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "medicalai/BioMedGPT-LM-7B",
+            "bank": "QUALITY",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("QUALITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "medicalai/BioMedGPT-LM-7B",
+            "bank": "DOMAIN",
+            "path_sign": 1,
+            "path_depth": 2,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("DOMAIN", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "medicalai/BioMedGPT-LM-7B",
+            "bank": "COMPATIBILITY",
+            "path_sign": 0,
+            "path_depth": 0,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("COMPATIBILITY", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
+    admin.insert_canonical(
+        "model_positions",
+        {
+            "model_id": "medicalai/BioMedGPT-LM-7B",
+            "bank": "TRAINING",
+            "path_sign": 1,
+            "path_depth": 1,
+            "path_nodes": None,
+            "zero_state": db.ZERO_STATES.get("TRAINING", ""),
+            "confidence": 1.0,
+            "evidence": "",
+            "status": "known",
+            "resolution": "resolved",
+        },
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     for label in [
         "decoder-only",
         "instruction-following",
@@ -126,7 +691,7 @@ def populated_conn(conn):
         "fine-tune",
         "science-domain",
     ]:
-        aid = db.get_or_create_anchor(conn, label, "CAPABILITY")
+        aid = admin.ensure_anchor(conn, label, "CAPABILITY", source="bootstrap", reason="test fixture", category="")
         db.link_anchor(conn, "medicalai/BioMedGPT-LM-7B", aid)
 
     conn.commit()

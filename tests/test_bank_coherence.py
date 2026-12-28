@@ -12,6 +12,7 @@ import math
 
 import pytest
 
+from model_atlas import admin
 from model_atlas import db
 from model_atlas.bank_coherence import (
     DISSENT_THRESHOLD,
@@ -139,7 +140,13 @@ def test_geometry_separates_a_tiny_model_from_a_frontier_one():
 @pytest.fixture
 def corpus(conn):
     def add(mid, stored, layers, hidden, inter, vocab):
-        db.insert_model(conn, mid, author="t", source="huggingface")
+        admin.insert_canonical(
+            "models",
+            {"model_id": mid, "author": "t", "source": "huggingface", "display_name": mid.split("/")[-1]},
+            reason="test fixture",
+            apply=True,
+            conn=conn,
+        )
         for k, v in [("parameter_count_b", stored), ("num_layers", layers),
                      ("hidden_size", hidden), ("intermediate_size", inter),
                      ("vocab_size", vocab)]:
@@ -169,7 +176,13 @@ def test_a_finding_carries_both_estimates_for_triage(corpus):
 def test_models_missing_an_estimator_produce_no_finding(conn):
     """A single source cannot dissent, so an incomplete model must be silent
     rather than flagged."""
-    db.insert_model(conn, "t/partial", author="t", source="huggingface")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "t/partial", "author": "t", "source": "huggingface", "display_name": "partial"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     db.set_metadata(conn, "t/partial", "parameter_count_b", "7.0", "float")
     conn.commit()
     assert check_efficiency_coherence(conn) == []
@@ -182,7 +195,13 @@ def test_the_check_never_writes(corpus):
 
 
 def test_findings_are_ordered_worst_first(corpus):
-    db.insert_model(corpus, "bad/milder", author="t", source="huggingface")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "bad/milder", "author": "t", "source": "huggingface", "display_name": "milder"},
+        reason="test fixture",
+        apply=True,
+        conn=corpus,
+    )
     for k, v in [("parameter_count_b", 30.0), ("num_layers", 32),
                  ("hidden_size", 4096), ("intermediate_size", 14336),
                  ("vocab_size", 128256)]:
@@ -198,7 +217,13 @@ def test_threshold_governs_how_much_dissent_counts(corpus):
 
 
 def test_non_numeric_metadata_is_skipped_not_fatal(conn):
-    db.insert_model(conn, "t/junk", author="t", source="huggingface")
+    admin.insert_canonical(
+        "models",
+        {"model_id": "t/junk", "author": "t", "source": "huggingface", "display_name": "junk"},
+        reason="test fixture",
+        apply=True,
+        conn=conn,
+    )
     for k, v in [("parameter_count_b", "not-a-number"), ("num_layers", "32"),
                  ("hidden_size", "4096"), ("intermediate_size", "14336"),
                  ("vocab_size", "128256")]:
