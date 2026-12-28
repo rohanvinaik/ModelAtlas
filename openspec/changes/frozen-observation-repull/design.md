@@ -142,3 +142,11 @@ generation passes acceptance; a failed derive or publication leaves it usable.
 - Whether the first production pull captures `adapter_config.json` and `get_safetensors_metadata`
   (per-tensor) — depends on whether `fingerprint` is wired this phase (G3); deferrable, capture-for-future
   covers freezing them if listed.
+
+## Deferred lead-cleanup (fold into Wave 5 acceptance)
+
+- **Empty-membership guard (W3.2 flagged).** `Ledger.coverage(frozenset()).complete` is vacuously `True` on
+  0 admitted (nothing uncovered + `is_complete()` true for an empty run), so an empty corpus would pass the
+  derive gate. Make `complete` require `members > 0`, so an empty/misconfigured membership reads INCOMPLETE
+  and can never derive or publish. One line in `Ledger.coverage` + a test. Operationally the launch review
+  guards it meanwhile; this is the fail-safe. Lead-owned (shared primitive + the acceptance gate's concern).
