@@ -180,9 +180,12 @@ git clone https://github.com/rohanvinaik/ModelAtlas.git && cd ModelAtlas && uv s
 # 2. Download the pre-built network
 mkdir -p ~/.cache/model-atlas
 curl -L --fail -o ~/.cache/model-atlas/network.db \
-  https://github.com/rohanvinaik/ModelAtlas/releases/download/<release>/network.db
+  https://github.com/rohanvinaik/ModelAtlas/releases/download/v0.4.3/network.db
 ```
-<!-- FILL AFTER RE-PULL: pin the release tag that carries the freshly re-read network.db asset. -->
+<!-- The pinned release tracks the package version; the re-pull's Workflow follow-up bumps both to the
+     new generation's tag once that network.db asset is published. -->
+<!-- FILL AFTER RE-PULL: the corpus-size/coverage figures below and the comparison tables above. -->
+<!-- (The download link stays a valid pinned release until the re-pull publishes a newer one.) -->
 
 ```json
 {
