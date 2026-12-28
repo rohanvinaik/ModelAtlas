@@ -14,6 +14,7 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -28,8 +29,8 @@ from model_atlas.extraction.deterministic import ModelInput
 from model_atlas.ingest_model import apply_record, build_model_record
 from model_atlas.record import ModelRecord, from_jsonl, to_jsonl
 from model_atlas.reread import RereadReport, driver, nodes
-from model_atlas.reread.driver import interpret_one, run_reread
-from model_atlas.sources.base import SourceAdapter, SourceSearchResult
+from model_atlas.reread.driver import interpret_one, run_interpretation
+from model_atlas.reread.ledger import CorpusIncompleteError, CoverageReport, Disposition, Ledger
 from model_atlas.sources.context import ModelContext
 
 FROZEN_NOW = "2026-12-27T00:00:00Z"
@@ -76,38 +77,21 @@ CONTEXTS: dict[str, ModelContext] = {
 }
 
 DAG_NODES = {
-    "corpus_model_ids",
+    "planned_ids",
+    "coverage",
     "emitted_records",
     "apply_report",
     "derive_report",
     "run_report",
 }
+DAG_INPUTS = {"conn", "ledger", "membership", "dispatcher", "shard_size"}
+RUN = "run-1"
 
 
 @pytest.fixture(autouse=True)
 def _frozen_capture_time(monkeypatch: pytest.MonkeyPatch) -> None:
     """build_model_record stamps captured_at from the clock; freeze it so two builds of one model give one line."""
     monkeypatch.setattr(im, "_utc_iso_z", lambda: FROZEN_NOW)
-
-
-class _Source(SourceAdapter):
-    """Crafted contexts by model id. It never searches and never reaches the network."""
-
-    def __init__(self) -> None:
-        self.fetched: list[str] = []
-
-    @property
-    def name(self) -> str:
-        return "stub"
-
-    def search(
-        self, query: str, *, limit: int = 20, filters: dict | None = None
-    ) -> list[SourceSearchResult]:
-        return []
-
-    def get_detail(self, model_id: str) -> ModelContext:
-        self.fetched.append(model_id)
-        return CONTEXTS[model_id]
 
 
 def _record_line(model_id: str) -> str:
@@ -139,6 +123,15 @@ def _stub_dispatcher(
     return dispatch
 
 
+def _records_for() -> Callable[[list[str]], Iterator[str]]:
+    """A dispatcher that yields one ModelRecord line per model in each batch it is given."""
+
+    def dispatch(model_ids: list[str]) -> Iterator[str]:
+        return iter([_record_line(model_id) for model_id in model_ids])
+
+    return dispatch
+
+
 def _fresh_conn() -> sqlite3.Connection:
     connection = sqlite3.connect(":memory:")
     connection.row_factory = sqlite3.Row
@@ -147,11 +140,9 @@ def _fresh_conn() -> sqlite3.Connection:
     return connection
 
 
-def _add_models(conn: sqlite3.Connection, rows: list[tuple[str, str | None]]) -> None:
-    for model_id, source in rows:
-        conn.execute(
-            "INSERT INTO models (model_id, source) VALUES (?, ?)", (model_id, source)
-        )
+def _ledger(tmp_path: Path) -> Ledger:
+    """A ledger on a tmp DB for the run RUN. Reopening the same path sees the same rows."""
+    return Ledger(tmp_path / "ledger.db", run_id=RUN)
 
 
 def _dump(conn: sqlite3.Connection) -> dict[str, list[tuple[Any, ...]]]:
@@ -179,18 +170,68 @@ def _fixed_derive(monkeypatch: pytest.MonkeyPatch, report: DeriveReport) -> None
     )
 
 
-def test_corpus_model_ids_lists_only_the_huggingface_rows() -> None:
-    conn = _fresh_conn()
-    _add_models(
-        conn,
-        [
-            ("acme/hf-one", "huggingface"),
-            ("acme/ollama-one", "ollama"),
-            ("acme/hf-two", "huggingface"),
-            ("stub/no-source", None),
-        ],
+def _spy_derive(monkeypatch: pytest.MonkeyPatch) -> list[sqlite3.Connection]:
+    """Replace derive_evidence with a spy: it records each connection it is given and returns an empty report."""
+    calls: list[sqlite3.Connection] = []
+
+    def spy(conn: sqlite3.Connection, **_kwargs: Any) -> DeriveReport:
+        calls.append(conn)
+        return DeriveReport(quality_written=0, quality_absent=0, coherence_written=0)
+
+    monkeypatch.setattr(derive_module, "derive_evidence", spy)
+    return calls
+
+
+def test_planned_ids_is_exactly_the_acquired_set_sorted(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    ledger.plan(
+        [TINY, OBSERVED, "acme/unavailable", "acme/excluded", "acme/planned", "acme/unresolved"]
     )
-    assert sorted(nodes.corpus_model_ids(conn)) == ["acme/hf-one", "acme/hf-two"]
+    ledger.record(TINY, Disposition.ACQUIRED)
+    ledger.record(OBSERVED, Disposition.ACQUIRED)
+    ledger.record("acme/unavailable", Disposition.UNAVAILABLE)
+    ledger.record("acme/excluded", Disposition.EXCLUDED)
+    ledger.record("acme/unresolved", Disposition.UNRESOLVED)
+    assert nodes.planned_ids(ledger) == sorted([TINY, OBSERVED])
+
+
+def test_coverage_is_the_ledgers_own_check_for_the_membership(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    ledger.plan([TINY, OBSERVED])
+    ledger.record(TINY, Disposition.ACQUIRED)
+    membership = frozenset({TINY, OBSERVED, "acme/absent"})
+    assert nodes.coverage(ledger, membership) == ledger.coverage(membership)
+
+
+@pytest.mark.parametrize(
+    ("shard_size", "expected"),
+    [
+        (1, [["a"], ["b"], ["c"], ["d"], ["e"]]),
+        (2, [["a", "b"], ["c", "d"], ["e"]]),
+        (5, [["a", "b", "c", "d", "e"]]),
+        (99, [["a", "b", "c", "d", "e"]]),
+    ],
+)
+def test_emitted_records_dispatches_one_batch_per_shard(
+    shard_size: int, expected: list[list[str]]
+) -> None:
+    given: list[list[str]] = []
+
+    def dispatch(model_ids: list[str]) -> Iterator[str]:
+        given.append(list(model_ids))
+        return iter([f"line:{model_id}" for model_id in model_ids])
+
+    ids = ["a", "b", "c", "d", "e"]
+    lines = list(nodes.emitted_records(ids, dispatch, shard_size))
+    assert given == expected
+    assert lines == [f"line:{model_id}" for model_id in ids]
+
+
+def test_emitted_records_dispatches_nothing_for_an_empty_plan() -> None:
+    given: list[list[str]] = []
+    lines = list(nodes.emitted_records([], _stub_dispatcher([], given), 2))
+    assert given == []
+    assert lines == []
 
 
 OBS_ID = "acme/Frozen-Model-7B"
@@ -463,27 +504,49 @@ def test_a_line_with_an_unknown_schema_is_refused() -> None:
         nodes.apply_report(iter([json.dumps({"schema": "other/1"})]), _fresh_conn())
 
 
-def test_the_dispatcher_is_given_the_huggingface_corpus_and_nothing_else(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_complete_ledger_derives_over_the_full_set_and_the_report_carries_the_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _fixed_derive(
-        monkeypatch,
-        DeriveReport(quality_written=0, quality_absent=0, coherence_written=0),
+    fixed = DeriveReport(
+        quality_written=2, quality_absent=0, coherence_written=2, quality_errors=()
     )
-    conn = _fresh_conn()
-    _add_models(
-        conn,
-        [(TINY, "huggingface"), (OBSERVED, "huggingface"), ("acme/ollama", "ollama")],
-    )
+    seen: list[int] = []
+
+    def spy(conn: sqlite3.Connection, **_kwargs: Any) -> DeriveReport:
+        seen.append(conn.execute("SELECT COUNT(*) FROM models").fetchone()[0])
+        return fixed
+
+    monkeypatch.setattr(derive_module, "derive_evidence", spy)
+    ledger = _ledger(tmp_path)
+    membership = frozenset({TINY, OBSERVED, "acme/unavailable", "acme/excluded"})
+    ledger.plan(membership)
+    ledger.record(TINY, Disposition.ACQUIRED)
+    ledger.record(OBSERVED, Disposition.ACQUIRED)
+    ledger.record("acme/unavailable", Disposition.UNAVAILABLE)
+    ledger.record("acme/excluded", Disposition.EXCLUDED)
     given: list[list[str]] = []
-    run_reread(
-        conn, source=_Source(), dispatcher=_stub_dispatcher([], given), shard_size=1
+    lines = [_record_line(TINY), _record_line(OBSERVED), _cost_line(TINY, 1.0, 100.0)]
+    report = run_interpretation(
+        _fresh_conn(),
+        ledger=ledger,
+        membership=membership,
+        dispatcher=_stub_dispatcher(lines, given),
+        shard_size=10,
     )
-    assert [sorted(ids) for ids in given] == [[OBSERVED, TINY]]
+    assert given == [[OBSERVED, TINY]]
+    assert seen == [2]
+    assert isinstance(report, RereadReport)
+    assert report.derive == fixed
+    assert isinstance(report.coverage, CoverageReport)
+    assert report.coverage == ledger.coverage(membership)
+    assert report.coverage.complete is True
+    assert report.coverage.uncovered == ()
+    assert report.apply.models == 2
+    assert len(report.apply.costs) == 1
 
 
 def test_derive_runs_once_and_only_after_every_line_is_applied(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[int] = []
 
@@ -492,89 +555,245 @@ def test_derive_runs_once_and_only_after_every_line_is_applied(
         return DeriveReport(quality_written=0, quality_absent=0, coherence_written=0)
 
     monkeypatch.setattr(derive_module, "derive_evidence", spy)
-    conn = _fresh_conn()
-    _add_models(conn, [(TINY, "huggingface"), (OBSERVED, "huggingface")])
-    run_reread(
-        conn,
-        source=_Source(),
-        dispatcher=_stub_dispatcher([_record_line(TINY), _record_line(OBSERVED)]),
+    ledger = _ledger(tmp_path)
+    membership = frozenset({TINY, OBSERVED})
+    ledger.plan(membership)
+    ledger.record(TINY, Disposition.ACQUIRED)
+    ledger.record(OBSERVED, Disposition.ACQUIRED)
+    run_interpretation(
+        _fresh_conn(),
+        ledger=ledger,
+        membership=membership,
+        dispatcher=_records_for(),
         shard_size=1,
     )
     assert len(seen) == 1
     assert seen[0] > 0
 
 
-def test_run_reread_merges_the_apply_counts_the_derive_report_and_the_costs(
-    monkeypatch: pytest.MonkeyPatch,
+def test_run_interpretation_merges_the_apply_derive_coverage_and_costs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fixed = DeriveReport(
         quality_written=2, quality_absent=0, coherence_written=2, quality_errors=()
     )
     _fixed_derive(monkeypatch, fixed)
-    conn = _fresh_conn()
-    _add_models(conn, [(TINY, "huggingface"), (OBSERVED, "huggingface")])
+    ledger = _ledger(tmp_path)
+    membership = frozenset({TINY, OBSERVED})
+    ledger.plan(membership)
+    ledger.record(TINY, Disposition.ACQUIRED)
+    ledger.record(OBSERVED, Disposition.ACQUIRED)
     lines = [_record_line(TINY), _record_line(OBSERVED), _cost_line(TINY, 1.0, 100.0)]
-    report = run_reread(
-        conn, source=_Source(), dispatcher=_stub_dispatcher(lines), shard_size=2
+    report = run_interpretation(
+        _fresh_conn(),
+        ledger=ledger,
+        membership=membership,
+        dispatcher=_stub_dispatcher(lines),
+        shard_size=2,
     )
     assert isinstance(report, RereadReport)
     assert report.derive == fixed
+    assert report.coverage == ledger.coverage(membership)
     assert report.apply.models == 2
     assert len(report.apply.costs) == 1
     assert report.apply.positions > 0
 
 
-def test_run_reread_runs_the_real_derive_pass_over_the_applied_graph() -> None:
-    conn = _fresh_conn()
-    _add_models(conn, [(TINY, "huggingface"), (OBSERVED, "huggingface")])
-    report = run_reread(
-        conn,
-        source=_Source(),
-        dispatcher=_stub_dispatcher([_record_line(TINY), _record_line(OBSERVED)]),
+def test_run_interpretation_runs_the_real_derive_pass_over_the_applied_graph(
+    tmp_path: Path,
+) -> None:
+    ledger = _ledger(tmp_path)
+    membership = frozenset({TINY, OBSERVED})
+    ledger.plan(membership)
+    ledger.record(TINY, Disposition.ACQUIRED)
+    ledger.record(OBSERVED, Disposition.ACQUIRED)
+    report = run_interpretation(
+        _fresh_conn(),
+        ledger=ledger,
+        membership=membership,
+        dispatcher=_records_for(),
         shard_size=1,
     )
     assert isinstance(report.derive, DeriveReport)
     assert report.apply.models == 2
+    assert report.coverage.complete is True
 
 
 @pytest.mark.parametrize("bad", [0, -1])
-def test_shard_size_below_one_is_refused_before_anything_runs(bad: int) -> None:
+def test_shard_size_below_one_is_refused_before_anything_runs(
+    bad: int, tmp_path: Path
+) -> None:
     given: list[list[str]] = []
     with pytest.raises(ValueError, match="shard_size"):
-        run_reread(
+        run_interpretation(
             _fresh_conn(),
-            source=_Source(),
+            ledger=_ledger(tmp_path),
+            membership=frozenset(),
             dispatcher=_stub_dispatcher([], given),
             shard_size=bad,
         )
     assert given == []
 
 
-def test_the_dag_has_exactly_the_five_nodes_and_nothing_dangles() -> None:
+def test_a_planned_member_blocks_derive_and_derive_does_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _spy_derive(monkeypatch)
+    ledger = _ledger(tmp_path)
+    membership = frozenset({TINY, OBSERVED})
+    ledger.plan(membership)
+    ledger.record(TINY, Disposition.ACQUIRED)
+    with pytest.raises(CorpusIncompleteError) as excinfo:
+        run_interpretation(
+            _fresh_conn(),
+            ledger=ledger,
+            membership=membership,
+            dispatcher=_records_for(),
+            shard_size=1,
+        )
+    assert calls == []
+    assert OBSERVED in str(excinfo.value)
+
+
+def test_an_unresolved_member_blocks_derive_and_derive_does_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _spy_derive(monkeypatch)
+    ledger = _ledger(tmp_path)
+    membership = frozenset({TINY, OBSERVED})
+    ledger.plan(membership)
+    ledger.record(TINY, Disposition.ACQUIRED)
+    ledger.record(OBSERVED, Disposition.UNRESOLVED)
+    with pytest.raises(CorpusIncompleteError) as excinfo:
+        run_interpretation(
+            _fresh_conn(),
+            ledger=ledger,
+            membership=membership,
+            dispatcher=_records_for(),
+            shard_size=1,
+        )
+    assert calls == []
+    assert OBSERVED in str(excinfo.value)
+
+
+def test_an_admitted_id_absent_from_the_ledger_blocks_derive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _spy_derive(monkeypatch)
+    ledger = _ledger(tmp_path)
+    membership = frozenset({TINY, OBSERVED, "acme/absent"})
+    ledger.plan([TINY, OBSERVED])
+    ledger.record(TINY, Disposition.ACQUIRED)
+    ledger.record(OBSERVED, Disposition.ACQUIRED)
+    with pytest.raises(CorpusIncompleteError) as excinfo:
+        run_interpretation(
+            _fresh_conn(),
+            ledger=ledger,
+            membership=membership,
+            dispatcher=_records_for(),
+            shard_size=1,
+        )
+    assert calls == []
+    assert "acme/absent" in str(excinfo.value)
+
+
+def test_a_planned_row_outside_the_membership_still_blocks_derive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _spy_derive(monkeypatch)
+    ledger = _ledger(tmp_path)
+    ledger.plan([TINY, "acme/outside"])
+    ledger.record(TINY, Disposition.ACQUIRED)
+    with pytest.raises(CorpusIncompleteError):
+        run_interpretation(
+            _fresh_conn(),
+            ledger=ledger,
+            membership=frozenset({TINY}),
+            dispatcher=_records_for(),
+            shard_size=1,
+        )
+    assert calls == []
+
+
+def test_shard_size_binds_the_dispatch_across_the_whole_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fixed_derive(
+        monkeypatch,
+        DeriveReport(quality_written=0, quality_absent=0, coherence_written=0),
+    )
+    ledger = _ledger(tmp_path)
+    ids = ["acme/m1", "acme/m2", "acme/m3"]
+    ledger.plan(ids)
+    for model_id in ids:
+        ledger.record(model_id, Disposition.ACQUIRED)
+    given: list[list[str]] = []
+    report = run_interpretation(
+        _fresh_conn(),
+        ledger=ledger,
+        membership=frozenset(ids),
+        dispatcher=_stub_dispatcher([], given),
+        shard_size=2,
+    )
+    assert given == [["acme/m1", "acme/m2"], ["acme/m3"]]
+    assert report.coverage.complete is True
+
+
+def test_the_run_writes_into_the_fresh_staging_connection_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fixed_derive(
+        monkeypatch,
+        DeriveReport(quality_written=0, quality_absent=0, coherence_written=0),
+    )
+    ledger = _ledger(tmp_path)
+    membership = frozenset({TINY, OBSERVED})
+    ledger.plan(membership)
+    ledger.record(TINY, Disposition.ACQUIRED)
+    ledger.record(OBSERVED, Disposition.ACQUIRED)
+    staging = _fresh_conn()
+    run_interpretation(
+        staging,
+        ledger=ledger,
+        membership=membership,
+        dispatcher=_records_for(),
+        shard_size=2,
+    )
+    # The run applies the acquired ids in planned order, OBSERVED before TINY.
+    expected = _fresh_conn()
+    for model_id in (OBSERVED, TINY):
+        apply_record(expected, from_jsonl(_record_line(model_id)))
+    assert _dump(staging) == _dump(expected)
+
+
+def test_the_dag_has_exactly_the_six_nodes_and_nothing_dangles(tmp_path: Path) -> None:
     dag = hamilton_driver.Builder().with_modules(nodes).build()
     names = {variable.name for variable in dag.list_available_variables()}
-    assert names == DAG_NODES | {"conn", "dispatcher"}
+    assert names == DAG_NODES | DAG_INPUTS
     upstream = {node.name for node in dag.what_is_upstream_of("run_report")}
-    assert upstream == DAG_NODES | {"conn", "dispatcher"}
+    assert upstream == DAG_NODES | DAG_INPUTS
     # Hamilton's own validation: it raises on a missing input, a type mismatch or an unresolved node.
     dag.validate_execution(
         final_vars=["run_report"],
-        inputs={"conn": _fresh_conn(), "dispatcher": _stub_dispatcher([])},
+        inputs={
+            "conn": _fresh_conn(),
+            "ledger": _ledger(tmp_path),
+            "membership": frozenset(),
+            "dispatcher": _stub_dispatcher([]),
+            "shard_size": 1,
+        },
     )
 
 
-def test_derive_report_is_downstream_of_apply_report_so_it_waits_for_the_barrier() -> (
-    None
-):
+def test_derive_report_waits_for_the_apply_barrier_and_the_completion_check() -> None:
     dag = hamilton_driver.Builder().with_modules(nodes).build()
     downstream = {node.name for node in dag.what_is_downstream_of("apply_report")}
     assert {"derive_report", "run_report"} <= downstream
-    assert "apply_report" in {
-        node.name for node in dag.what_is_upstream_of("derive_report")
-    }
+    upstream = {node.name for node in dag.what_is_upstream_of("derive_report")}
+    assert {"apply_report", "coverage", "ledger", "membership"} <= upstream
 
 
-def test_nodes_publishes_only_its_five_node_functions() -> None:
+def test_nodes_publishes_only_its_six_node_functions() -> None:
     public = sorted(
         name
         for name, value in vars(nodes).items()

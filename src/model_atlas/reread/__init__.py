@@ -1,9 +1,10 @@
 """The fleet re-read runner (OpenSpec trusted-reextraction-pipeline, P3b; R37, R38).
 
-`driver.reread_one` is the remote unit a fleet item runs: it builds one model's record and writes nothing.
-`driver.run_reread` is the local side: the emitted lines are applied and the derive pass runs, as the Hamilton DAG in
-`nodes` wires them. The report types are plain data and are defined here, so that `nodes` keeps only its five node
-functions public.
+`driver.interpret_one` is the remote unit a fleet item runs: it builds one model's record and writes nothing.
+`driver.run_interpretation` is the local side: the emitted lines are applied, the run's completion is verified, and the
+derive pass runs only on a verified complete corpus, as the Hamilton DAG in `nodes` wires them. The report types are
+plain data and are defined here, so that `nodes` keeps only its six node functions public. `CoverageReport` is defined in
+`ledger`, the one completion check both DAGs share, and is imported here.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..derive import DeriveReport
+from .ledger import CoverageReport
 
 
 @dataclass(frozen=True)
@@ -36,7 +38,8 @@ class ApplyReport:
 
 @dataclass(frozen=True)
 class RereadReport:
-    """One corpus re-read: the apply's counts and costs, with the derive pass's report."""
+    """One corpus re-read: the apply's counts and costs, the derive pass's report, and the coverage the derive gate verified."""
 
     apply: ApplyReport
     derive: DeriveReport
+    coverage: CoverageReport

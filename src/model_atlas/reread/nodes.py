@@ -2,11 +2,13 @@
 
 Hamilton collects every public function of this module as a node and wires it by parameter name:
 
-    corpus_model_ids(conn) -> emitted_records(corpus_model_ids, dispatcher) -> apply_report(emitted_records, conn)
-        -> derive_report(apply_report, conn) -> run_report(apply_report, derive_report)
+    planned_ids(ledger) -> emitted_records(planned_ids, dispatcher, shard_size) -> apply_report(emitted_records, conn)
+        -> coverage(ledger, membership) -> derive_report(apply_report, coverage, conn)
+        -> run_report(apply_report, derive_report, coverage)
 
-`conn` and `dispatcher` are the inputs the driver supplies. The report types live in the package `__init__`, and the
-remote unit and the driver in `driver`, so the public functions of this module are exactly the five nodes.
+`ledger`, `membership`, `dispatcher`, `shard_size` and `conn` are the inputs the driver supplies. The completion check and
+its report types live in `ledger`, the report type in the package `__init__`, and the remote unit and the driver in
+`driver`, so the public functions of this module are exactly the six nodes.
 """
 
 from __future__ import annotations
@@ -22,25 +24,32 @@ from ..derive import DeriveReport
 from ..ingest_model import apply_record
 from ..record import from_jsonl
 from . import ApplyReport, RereadReport
+from .ledger import CorpusIncompleteError, CoverageReport, Ledger
 
 # The fleet's per-item cost document (spine-07, fleet.schedule.record/1). A cost line carries this in its schema key,
 # with the item's id, node, attempt, wall_s and peak_rss_mb.
 _COST_SCHEMA = "fleet.schedule.record/1"
 
 
-def corpus_model_ids(conn: sqlite3.Connection) -> list[str]:
-    """The HF-fetchable corpus: every model whose source is 'huggingface'. Stubs and ollama rows are not HF re-reads (R38)."""
-    return [
-        row[0]
-        for row in conn.execute(
-            "SELECT model_id FROM models WHERE source='huggingface'"
-        )
-    ]
+def planned_ids(ledger: Ledger) -> list[str]:
+    """The ids to interpret: the run's ACQUIRED ids, sorted. UNAVAILABLE and EXCLUDED items have no model to interpret."""
+    return ledger.acquired()
 
 
-def emitted_records(corpus_model_ids: list[str], dispatcher: Any) -> Iterator[str]:
-    """The lines the dispatcher emits for the corpus: one ModelRecord JSON line per model, and one cost line per item."""
-    return iter(dispatcher(corpus_model_ids))
+def coverage(ledger: Ledger, membership: frozenset[str]) -> CoverageReport:
+    """The run's completion against the admitted membership: the ledger's shared check (design D5), returned unchanged."""
+    return ledger.coverage(membership)
+
+
+def emitted_records(planned_ids: list[str], dispatcher: Any, shard_size: int) -> Iterator[str]:
+    """The lines the dispatcher emits for the planned ids, one shard at a time.
+
+    The ids are chunked, in their given order, into batches of `shard_size`, and each batch is dispatched in turn. Each
+    dispatch yields one ModelRecord JSON line per model and one cost line per item, as the dispatcher emits them. An empty
+    list dispatches nothing.
+    """
+    for start in range(0, len(planned_ids), shard_size):
+        yield from dispatcher(planned_ids[start : start + shard_size])
 
 
 def apply_report(
@@ -93,11 +102,28 @@ def apply_report(
     )
 
 
-def derive_report(apply_report: ApplyReport, conn: sqlite3.Connection) -> DeriveReport:
-    """The derive pass over the fully re-read trusted graph, run once. It consumes apply_report, so it runs after every line is applied."""
+def derive_report(
+    apply_report: ApplyReport, coverage: CoverageReport, conn: sqlite3.Connection
+) -> DeriveReport:
+    """The derive pass over the fully re-read trusted graph, run once, and only over a verified complete corpus (design D5).
+
+    It consumes apply_report and coverage, so it runs after every line is applied and after completion is verified. When
+    the corpus is not complete it raises CorpusIncompleteError, and derive does not run.
+    """
+    if not coverage.complete:
+        sample = ", ".join(coverage.uncovered[:10])
+        raise CorpusIncompleteError(
+            f"corpus incomplete: {coverage.members} admitted, {coverage.acquired} acquired, "
+            f"{coverage.unavailable} unavailable, {coverage.excluded} excluded, "
+            f"{coverage.unresolved} unresolved, {coverage.planned} planned; "
+            f"{len(coverage.uncovered)} admitted ids uncovered"
+            + (f" (first: {sample})" if sample else "")
+        )
     return derive.derive_evidence(conn)
 
 
-def run_report(apply_report: ApplyReport, derive_report: DeriveReport) -> RereadReport:
-    """The run's one report: the apply's counts and costs, with the derive pass's report."""
-    return RereadReport(apply=apply_report, derive=derive_report)
+def run_report(
+    apply_report: ApplyReport, derive_report: DeriveReport, coverage: CoverageReport
+) -> RereadReport:
+    """The run's one report: the apply's counts and costs, the derive pass's report, and the verified coverage."""
+    return RereadReport(apply=apply_report, derive=derive_report, coverage=coverage)

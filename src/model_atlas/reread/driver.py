@@ -1,8 +1,9 @@
 """The re-read runner's entry points (OpenSpec trusted-reextraction-pipeline, P3b; R37, R38).
 
 `interpret_one` is the interpretation remote unit: one fleet item reads one model's frozen observation and builds its
-record. It fetches nothing, writes nothing and takes no connection. `run_reread` is the local side: it builds the
-Hamilton driver over `nodes` and executes `run_report`. It is not a DAG node, so it lives here and not in `nodes`.
+record. It fetches nothing, writes nothing and takes no connection. `run_interpretation` is the local side: it builds the
+Hamilton driver over `nodes` and executes `run_report`, which verifies the run's completion before the derive pass. It is
+not a DAG node, so it lives here and not in `nodes`.
 """
 
 from __future__ import annotations
@@ -19,9 +20,9 @@ from ..acquisition.observation import Observation
 from ..extraction.deterministic import ModelInput
 from ..ingest_model import build_model_record
 from ..record import ModelRecord
-from ..sources.base import SourceAdapter
 from ..sources.context import ModelContext
 from . import RereadReport, nodes
+from .ledger import Ledger
 
 
 def interpret_one(observation: Observation) -> ModelRecord:
@@ -75,23 +76,36 @@ def interpret_one(observation: Observation) -> ModelRecord:
     return replace(record, metric_snapshot={**record.metric_snapshot, "captured_at": stamp})
 
 
-def run_reread(
+def run_interpretation(
     conn: sqlite3.Connection,
     *,
-    source: SourceAdapter,
+    ledger: Ledger,
+    membership: frozenset[str],
     dispatcher: Any,
     shard_size: int,
 ) -> RereadReport:
-    """Re-read the HF corpus: dispatch it, apply the emitted lines into `conn`, derive, and return the one report.
+    """Interpret the run's acquired corpus into `conn`, verify its completion, derive, and return the one report.
 
-    `shard_size` must be at least 1; that is checked before the driver is built. `source` is not read by the local DAG,
-    because the remote unit, `interpret_one`, takes a frozen observation and no source. The caller commits.
+    `ledger` plans the work: its ACQUIRED ids are dispatched in shards of `shard_size`. `membership` is the admitted set
+    that completion is verified against. The derive pass runs only when the run is complete, so when an admitted id has no
+    terminal disposition the run raises CorpusIncompleteError and derive does not run.
+
+    `conn` MUST be a freshly initialized staging DB (design D7): the new network is built into a clean database, never
+    rebuilt in place. The caller owns opening and initializing it, and committing. `shard_size` must be at least 1; that
+    is checked before the driver is built.
     """
     if shard_size < 1:
         raise ValueError(f"shard_size must be at least 1, got {shard_size}")
     dag = hamilton_driver.Builder().with_modules(nodes).build()
     result = dag.execute(
-        ["run_report"], inputs={"conn": conn, "dispatcher": dispatcher}
+        ["run_report"],
+        inputs={
+            "conn": conn,
+            "ledger": ledger,
+            "membership": membership,
+            "dispatcher": dispatcher,
+            "shard_size": shard_size,
+        },
     )
     report: RereadReport = result["run_report"]
     return report
