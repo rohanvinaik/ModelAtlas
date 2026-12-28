@@ -7,7 +7,8 @@ rule. Layout under the store root:
 - `blobs/{digest[:2]}/{digest}`: one file per artifact body, where digest = sha256 of the body's UTF-8 bytes. Identical
   bodies share one file.
 - `records/{shard}/{name}.jsonl.gz`: one gzipped Observation JSON line, each artifact body replaced by its digest.
-  shard = sha256(model_id)[:2]. name = sha256 of the key bytes, where the key is (model_id, sha, captured_at).
+  shard = sha256(model_id)[:2]. name = sha256 of the key bytes, where the key is (model_id, sha, captured_at) and a
+  repo-missing record's sha (None) is keyed as the empty string.
 - `manifest.jsonl`: append-only, one ManifestEntry JSON per line. The current entry for a key is its last line.
 """
 
@@ -38,14 +39,15 @@ class StoreIntegrityError(Exception):
 
 @dataclass(frozen=True)
 class ManifestEntry:
-    """One manifest line. The key is (model_id, sha, captured_at).
+    """One manifest line. The key is (model_id, sha, captured_at), with a repo-missing sha (None) keyed as "".
 
     captured_at is `captured_at.isoformat()`. record_path is a POSIX path relative to the store root. artifact_digests maps
-    each present artifact's filename to its digest; an absent artifact has no key. sealed is the seal recorded on this line.
+    each stored artifact's filename to its digest; a file with no entry in `files` has no key. sealed is the seal recorded
+    on this line.
     """
 
     model_id: str
-    sha: str
+    sha: str | None
     captured_at: str
     record_path: str
     artifact_digests: dict[str, str]
@@ -56,8 +58,13 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _record_path(model_id: str, sha: str, captured_at: str) -> str:
-    key_bytes = "\x00".join([model_id, sha, captured_at]).encode("utf-8")
+def _key_of(model_id: str, sha: str | None, captured_at: str) -> tuple[str, str, str]:
+    """The record key. A repo-missing record has no revision, so its sha is keyed as the empty string."""
+    return (model_id, sha or "", captured_at)
+
+
+def _record_path(model_id: str, sha: str | None, captured_at: str) -> str:
+    key_bytes = "\x00".join(_key_of(model_id, sha, captured_at)).encode("utf-8")
     name = hashlib.sha256(key_bytes).hexdigest()
     return PurePosixPath("records", _digest(model_id)[:2], f"{name}.jsonl.gz").as_posix()
 
@@ -66,43 +73,31 @@ def _blob_path(root: Path, digest: str) -> Path:
     return root / "blobs" / digest[:2] / digest
 
 
-def _present(obs: Observation) -> list[tuple[str, str]]:
-    """(filename, text) for each present artifact: config.json, README.md, then the others."""
-    blocks = [obs.artifacts.config_json, obs.artifacts.readme_md, *obs.artifacts.others.values()]
-    return [(artifact.filename, artifact.text) for artifact in blocks if artifact.text is not None]
-
-
 def _validate(obs: Observation) -> None:
     """Refuse malformed input. Called before anything is written."""
-    filenames = [name for name, _ in _present(obs)]
+    filenames = [artifact.filename for artifact in obs.artifacts.files.values()]
     if len(set(filenames)) != len(filenames):
-        raise ValueError(f"two present artifacts share a filename: {filenames!r}")
-    for label, value in (
-        ("model_id", obs.model_id),
-        ("sha", obs.sha),
-        ("captured_at", obs.captured_at.isoformat()),
-    ):
+        raise ValueError(f"two artifacts share a filename: {filenames!r}")
+    for name, artifact in obs.artifacts.files.items():
+        if name != artifact.filename:
+            raise ValueError(
+                f"a files key must be its artifact's filename: key {name!r}, filename {artifact.filename!r}"
+            )
+    checked = [("model_id", obs.model_id), ("captured_at", obs.captured_at.isoformat())]
+    if obs.sha is not None:
+        checked.append(("sha", obs.sha))
+    for label, value in checked:
         if "\x00" in value:
             raise ValueError(f"{label} contains a NUL character: {value!r}")
 
 
 def _as_refs(obs: Observation) -> Observation:
-    """The observation as it is stored: each present artifact body replaced by its digest."""
-
-    def ref(artifact: Artifact) -> Artifact:
-        if artifact.text is None:
-            return artifact
-        return dataclasses.replace(artifact, text=_digest(artifact.text))
-
-    blocks = obs.artifacts
-    return dataclasses.replace(
-        obs,
-        artifacts=ArtifactBlock(
-            config_json=ref(blocks.config_json),
-            readme_md=ref(blocks.readme_md),
-            others={name: ref(artifact) for name, artifact in blocks.others.items()},
-        ),
-    )
+    """The observation as it is stored: each artifact body replaced by its digest."""
+    files = {
+        name: dataclasses.replace(artifact, text=_digest(artifact.text))
+        for name, artifact in obs.artifacts.files.items()
+    }
+    return dataclasses.replace(obs, artifacts=ArtifactBlock(files=files))
 
 
 def _store_blob(root: Path, text: str) -> None:
@@ -149,7 +144,7 @@ def _manifest_entries(root: Path) -> list[ManifestEntry]:
 
 
 def _key(entry: ManifestEntry) -> tuple[str, str, str]:
-    return (entry.model_id, entry.sha, entry.captured_at)
+    return _key_of(entry.model_id, entry.sha, entry.captured_at)
 
 
 def _current(root: Path) -> dict[tuple[str, str, str], ManifestEntry]:
@@ -184,7 +179,7 @@ def write_observation(
     """
     _validate(obs)
     captured_at = obs.captured_at.isoformat()
-    key = (obs.model_id, obs.sha, captured_at)
+    key = _key_of(obs.model_id, obs.sha, captured_at)
     record_path = _record_path(obs.model_id, obs.sha, captured_at)
     record_json = to_jsonl(_as_refs(obs))
     existing = _current(root).get(key)
@@ -197,16 +192,16 @@ def write_observation(
             return existing
         if existing.sealed:
             raise SealedRecordError(f"a differing write to the sealed key {key!r}")
-    present = _present(obs)
-    for _name, text in present:
-        _store_blob(root, text)
+    files = list(obs.artifacts.files.values())
+    for artifact in files:
+        _store_blob(root, artifact.text)
     _write_record(root, record_path, record_json)
     entry = ManifestEntry(
         model_id=obs.model_id,
         sha=obs.sha,
         captured_at=captured_at,
         record_path=record_path,
-        artifact_digests={name: _digest(text) for name, text in present},
+        artifact_digests={artifact.filename: _digest(artifact.text) for artifact in files},
         sealed=sealed,
     )
     _append_manifest(root, entry)
@@ -214,14 +209,15 @@ def write_observation(
 
 
 def _recency(entry: ManifestEntry) -> tuple[datetime, str, str]:
-    """Ordering for 'latest': by captured_at as an instant, then by sha, so a tie goes to the larger sha (R6)."""
-    return (datetime.fromisoformat(entry.captured_at), entry.sha, entry.captured_at)
+    """Ordering for 'latest': by captured_at as an instant, then by sha, so a tie goes to the larger sha (R6).
+
+    A repo-missing sha is ordered as the empty string, the same as in its key.
+    """
+    return (datetime.fromisoformat(entry.captured_at), entry.sha or "", entry.captured_at)
 
 
 def _resolve(root: Path, artifact: Artifact) -> Artifact:
     """The artifact with its digest replaced by the blob's text. Raises LookupError or StoreIntegrityError."""
-    if artifact.text is None:
-        return artifact
     digest = artifact.text
     path = _blob_path(root, digest)
     if not path.exists():
@@ -252,15 +248,8 @@ def read_observation(
         raise LookupError(f"no observation stored for {model_id!r} at revision {revision!r}")
     chosen = max(candidates, key=_recency)
     stored = from_jsonl(_read_record(root, chosen.record_path))
-    blocks = stored.artifacts
-    return dataclasses.replace(
-        stored,
-        artifacts=ArtifactBlock(
-            config_json=_resolve(root, blocks.config_json),
-            readme_md=_resolve(root, blocks.readme_md),
-            others={name: _resolve(root, artifact) for name, artifact in blocks.others.items()},
-        ),
-    )
+    files = {name: _resolve(root, artifact) for name, artifact in stored.artifacts.files.items()}
+    return dataclasses.replace(stored, artifacts=ArtifactBlock(files=files))
 
 
 def iter_manifest(root: Path = OBSERVATION_STORE_DIR) -> Iterator[ManifestEntry]:
