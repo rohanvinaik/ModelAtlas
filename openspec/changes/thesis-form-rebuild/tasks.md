@@ -61,25 +61,27 @@ at dispatch and serializes any pair that shares a file into different waves.**
 
 ## 3. Wave 3 — the deletes that wave 2 unblocks (parallel; file-disjoint)
 
-- [ ] 3.1 De-shard search/spread/coherence. Files: rm `spreading.py`, `spreading_activation.py`,
+- [x] 3.1 De-shard search/spread/coherence. Files: rm `spreading.py`, `spreading_activation.py`,
   `bank_coherence.py`; trim `query.py` (remove `search` and the navigate-helper re-exports no longer
   needed); rename `coherence.py` (the health audit) to end the name collision and update its importers +
   the `python -m` entry. Delete `test_query.py`, `test_compound_query.py`, `test_score_constraint_mcdc.py`,
   `test_spreading*.py`, `test_bank_coherence.py`. Verify: one search / one spread / one coherence remain;
   gate + eval.
-- [ ] 3.2 Delete the legacy extraction half. Files: `extraction/pipeline.py` (remove `extract_and_store`,
+- [x] 3.2 Delete the legacy extraction half. Files: `extraction/pipeline.py` (remove `extract_and_store`,
   `extract_batch`, `infer_relationships` and legacy-only helpers; KEEP `_build_canonical_items`,
   `_certified_anchor_specs`, `_infer_hardware_requirement`, `_utc_iso_z`), rm `extraction/vibes.py`,
   `patterns.py` (remove `_compute_card_quality`); fold the held-benchmark route into `cards/encode` and
   retire `extraction/benchmarks` as a route (keep only what `cards/encode` still imports, if anything).
   Delete the obsolete-green tests (`test_vibes`, `test_benchmarks`, the legacy cases in `test_pipeline`/
   `test_patterns`). Verify: `ingest_model` still imports its trusted helpers; gate + eval.
-- [ ] 3.3 One-DB collapse + raw-writer removal + pyproject/config cleanup. Files: `db.py` (remove the
+- [x] 3.3 One-DB collapse + raw-writer removal + pyproject/config cleanup. Files: `db.py` (remove the
   `db_ingest` re-exports and — now that fixtures migrated — the raw `insert_model`/`set_position`/
   `add_link`/`get_or_create_anchor` writers), rm `db_ingest.py`, `certifier/merge_bridge.py` (+ test),
   `config.py` (remove `INGEST_DB_PATH` + the ~14 dead constants), `pyproject.toml` (remove the
   `model-atlas-ingest` console script and the ruff/coverage entries for deleted files). Verify: no live
   code references a removed writer or `INGEST_DB_PATH`; gate + eval.
+
+- [x] Wave 3 executed as 3A-3D (finer cut): 3A retire the legacy search/index surface + query.search (8->5 tools); 3B de-shard spreading/coherence + delete the dead search/ package (coherence.py->health_audit.py); 3C delete the legacy extraction half (pipeline legacy, vibes, benchmarks, _compute_card_quality); 3D one-DB collapse + retire the raw canonical writers + config/pyproject cleanup + audit_score filter + merge_bridge.
 
 ## 4. Wave 4 — lead: full-DAG consolidation, integration, acceptance
 
