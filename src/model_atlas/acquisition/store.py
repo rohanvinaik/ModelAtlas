@@ -1,0 +1,277 @@
+"""The frozen-observation store: plain sharded files, content-addressed artifacts and a manifest (R45, design D2).
+
+A dumb persistence layer for `model_atlas.acquisition.observation.Observation` records. It persists what it is given, with
+the `sealed` flag the caller passes, and enforces immutability. It computes neither seal nor reachability: that is W2.1's
+rule. Layout under the store root:
+
+- `blobs/{digest[:2]}/{digest}`: one file per artifact body, where digest = sha256 of the body's UTF-8 bytes. Identical
+  bodies share one file.
+- `records/{shard}/{name}.jsonl.gz`: one gzipped Observation JSON line, each artifact body replaced by its digest.
+  shard = sha256(model_id)[:2]. name = sha256 of the key bytes, where the key is (model_id, sha, captured_at).
+- `manifest.jsonl`: append-only, one ManifestEntry JSON per line. The current entry for a key is its last line.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import gzip
+import hashlib
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path, PurePosixPath
+
+from model_atlas.acquisition.observation import Artifact, ArtifactBlock, Observation, from_jsonl, to_jsonl
+from model_atlas.config import OBSERVATION_STORE_DIR
+
+MANIFEST_NAME = "manifest.jsonl"
+
+
+class SealedRecordError(Exception):
+    """A write whose record differs from the stored record of a sealed key."""
+
+
+class StoreIntegrityError(Exception):
+    """A stored blob's bytes do not hash to the digest it is stored under."""
+
+
+@dataclass(frozen=True)
+class ManifestEntry:
+    """One manifest line. The key is (model_id, sha, captured_at).
+
+    captured_at is `captured_at.isoformat()`. record_path is a POSIX path relative to the store root. artifact_digests maps
+    each present artifact's filename to its digest; an absent artifact has no key. sealed is the seal recorded on this line.
+    """
+
+    model_id: str
+    sha: str
+    captured_at: str
+    record_path: str
+    artifact_digests: dict[str, str]
+    sealed: bool
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _record_path(model_id: str, sha: str, captured_at: str) -> str:
+    key_bytes = "\x00".join([model_id, sha, captured_at]).encode("utf-8")
+    name = hashlib.sha256(key_bytes).hexdigest()
+    return PurePosixPath("records", _digest(model_id)[:2], f"{name}.jsonl.gz").as_posix()
+
+
+def _blob_path(root: Path, digest: str) -> Path:
+    return root / "blobs" / digest[:2] / digest
+
+
+def _present(obs: Observation) -> list[tuple[str, str]]:
+    """(filename, text) for each present artifact: config.json, README.md, then the others."""
+    blocks = [obs.artifacts.config_json, obs.artifacts.readme_md, *obs.artifacts.others.values()]
+    return [(artifact.filename, artifact.text) for artifact in blocks if artifact.text is not None]
+
+
+def _validate(obs: Observation) -> None:
+    """Refuse malformed input. Called before anything is written."""
+    filenames = [name for name, _ in _present(obs)]
+    if len(set(filenames)) != len(filenames):
+        raise ValueError(f"two present artifacts share a filename: {filenames!r}")
+    for label, value in (
+        ("model_id", obs.model_id),
+        ("sha", obs.sha),
+        ("captured_at", obs.captured_at.isoformat()),
+    ):
+        if "\x00" in value:
+            raise ValueError(f"{label} contains a NUL character: {value!r}")
+
+
+def _as_refs(obs: Observation) -> Observation:
+    """The observation as it is stored: each present artifact body replaced by its digest."""
+
+    def ref(artifact: Artifact) -> Artifact:
+        if artifact.text is None:
+            return artifact
+        return dataclasses.replace(artifact, text=_digest(artifact.text))
+
+    blocks = obs.artifacts
+    return dataclasses.replace(
+        obs,
+        artifacts=ArtifactBlock(
+            config_json=ref(blocks.config_json),
+            readme_md=ref(blocks.readme_md),
+            others={name: ref(artifact) for name, artifact in blocks.others.items()},
+        ),
+    )
+
+
+def _store_blob(root: Path, text: str) -> None:
+    """Write a body once, under its digest. A blob that already exists is left as it is."""
+    digest = _digest(text)
+    path = _blob_path(root, digest)
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+
+
+def _write_record(root: Path, record_path: str, record_json: str) -> None:
+    path = root / record_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(gzip.compress((record_json + "\n").encode("utf-8"), mtime=0))
+
+
+def _read_record(root: Path, record_path: str) -> str:
+    """The stored record's JSON line. Raises LookupError when the file is missing."""
+    path = root / record_path
+    if not path.exists():
+        raise LookupError(f"record {record_path} is missing from the store")
+    return gzip.decompress(path.read_bytes()).decode("utf-8").removesuffix("\n")
+
+
+def _entry_from_line(line: str) -> ManifestEntry:
+    payload = json.loads(line)
+    return ManifestEntry(
+        model_id=payload["model_id"],
+        sha=payload["sha"],
+        captured_at=payload["captured_at"],
+        record_path=payload["record_path"],
+        artifact_digests=dict(payload["artifact_digests"]),
+        sealed=payload["sealed"],
+    )
+
+
+def _manifest_entries(root: Path) -> list[ManifestEntry]:
+    """Every manifest line, in file order. A missing manifest is an empty store."""
+    path = root / MANIFEST_NAME
+    if not path.exists():
+        return []
+    return [_entry_from_line(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def _key(entry: ManifestEntry) -> tuple[str, str, str]:
+    return (entry.model_id, entry.sha, entry.captured_at)
+
+
+def _current(root: Path) -> dict[tuple[str, str, str], ManifestEntry]:
+    """The current entry for each key: its last manifest line."""
+    current: dict[tuple[str, str, str], ManifestEntry] = {}
+    for entry in _manifest_entries(root):
+        current[_key(entry)] = entry
+    return current
+
+
+def _append_manifest(root: Path, entry: ManifestEntry) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(dataclasses.asdict(entry), sort_keys=True)
+    with (root / MANIFEST_NAME).open("a", encoding="utf-8") as handle:
+        handle.write(line + "\n")
+
+
+def write_observation(
+    obs: Observation,
+    *,
+    root: Path = OBSERVATION_STORE_DIR,
+    sealed: bool = False,
+) -> ManifestEntry:
+    """Persist `obs` under its key and return the manifest entry recorded for it.
+
+    Malformed input raises ValueError before anything is written. For a key that is already stored:
+    - the same serialized record is a no-op and returns the existing entry, except that `sealed=True` on an unsealed key
+      first appends a line recording the seal;
+    - a differing record under a sealed key raises SealedRecordError;
+    - a differing record under an unsealed key overwrites the record and appends a line.
+    Sealing is monotonic: `sealed=False` never clears a seal.
+    """
+    _validate(obs)
+    captured_at = obs.captured_at.isoformat()
+    key = (obs.model_id, obs.sha, captured_at)
+    record_path = _record_path(obs.model_id, obs.sha, captured_at)
+    record_json = to_jsonl(_as_refs(obs))
+    existing = _current(root).get(key)
+    if existing is not None:
+        if _read_record(root, existing.record_path) == record_json:
+            if sealed and not existing.sealed:
+                entry = dataclasses.replace(existing, sealed=True)
+                _append_manifest(root, entry)
+                return entry
+            return existing
+        if existing.sealed:
+            raise SealedRecordError(f"a differing write to the sealed key {key!r}")
+    present = _present(obs)
+    for _name, text in present:
+        _store_blob(root, text)
+    _write_record(root, record_path, record_json)
+    entry = ManifestEntry(
+        model_id=obs.model_id,
+        sha=obs.sha,
+        captured_at=captured_at,
+        record_path=record_path,
+        artifact_digests={name: _digest(text) for name, text in present},
+        sealed=sealed,
+    )
+    _append_manifest(root, entry)
+    return entry
+
+
+def _recency(entry: ManifestEntry) -> tuple[datetime, str, str]:
+    """Ordering for 'latest': by captured_at as an instant, then by sha, so a tie goes to the larger sha (R6)."""
+    return (datetime.fromisoformat(entry.captured_at), entry.sha, entry.captured_at)
+
+
+def _resolve(root: Path, artifact: Artifact) -> Artifact:
+    """The artifact with its digest replaced by the blob's text. Raises LookupError or StoreIntegrityError."""
+    if artifact.text is None:
+        return artifact
+    digest = artifact.text
+    path = _blob_path(root, digest)
+    if not path.exists():
+        raise LookupError(f"blob {digest} is missing from the store")
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise StoreIntegrityError(f"blob {digest} does not hash to its digest")
+    return dataclasses.replace(artifact, text=data.decode("utf-8"))
+
+
+def read_observation(
+    model_id: str,
+    *,
+    revision: str | None = None,
+    root: Path = OBSERVATION_STORE_DIR,
+) -> Observation:
+    """The stored observation for `model_id`: at `revision` (a sha) when given, else the latest by captured_at.
+
+    Raises LookupError when no record matches, or when a record or blob it names is missing. Raises StoreIntegrityError
+    when a blob does not hash to its digest.
+    """
+    candidates = [
+        entry
+        for entry in _current(root).values()
+        if entry.model_id == model_id and (revision is None or entry.sha == revision)
+    ]
+    if not candidates:
+        raise LookupError(f"no observation stored for {model_id!r} at revision {revision!r}")
+    chosen = max(candidates, key=_recency)
+    stored = from_jsonl(_read_record(root, chosen.record_path))
+    blocks = stored.artifacts
+    return dataclasses.replace(
+        stored,
+        artifacts=ArtifactBlock(
+            config_json=_resolve(root, blocks.config_json),
+            readme_md=_resolve(root, blocks.readme_md),
+            others={name: _resolve(root, artifact) for name, artifact in blocks.others.items()},
+        ),
+    )
+
+
+def iter_manifest(root: Path = OBSERVATION_STORE_DIR) -> Iterator[ManifestEntry]:
+    """Each stored key's current entry, once, in the file order of that entry's line."""
+    entries = _manifest_entries(root)
+    last_line = {_key(entry): index for index, entry in enumerate(entries)}
+    for index, entry in enumerate(entries):
+        if last_line[_key(entry)] == index:
+            yield entry
+
+
+def list_models(root: Path = OBSERVATION_STORE_DIR) -> list[str]:
+    """The distinct model ids with a stored record, sorted."""
+    return sorted({entry.model_id for entry in _current(root).values()})

@@ -6,6 +6,7 @@ from pathlib import Path
 CACHE_DIR = Path.home() / ".cache" / "model-atlas"
 MODEL_CARD_CACHE_DIR = CACHE_DIR / "model_cards"
 NETWORK_DB_PATH = CACHE_DIR / "network.db"
+OBSERVATION_STORE_DIR = CACHE_DIR / "observations"
 
 # Cache TTL (seconds)
 MODEL_CARD_TTL = 60 * 60 * 24  # 24 hours
