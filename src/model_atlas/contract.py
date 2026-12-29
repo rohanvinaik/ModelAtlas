@@ -48,6 +48,20 @@ class Bank(str, Enum):
     TRAINING = "TRAINING"
 
 
+BANK_BIPOLARITY: dict[Bank, bool] = {
+    Bank.ARCHITECTURE: False,
+    Bank.CAPABILITY: True,
+    Bank.EFFICIENCY: True,
+    Bank.COMPATIBILITY: True,
+    Bank.LINEAGE: False,
+    Bank.DOMAIN: True,
+    Bank.QUALITY: True,
+    Bank.TRAINING: False,
+}
+"""Whether each bank has a negative pole. A True (bipolar) bank can be signed NEG; a False
+(unipolar) bank has no NEG pole, so its cell opens without NEG."""
+
+
 class EvidenceType(str, Enum):
     """Where an anchor's supporting evidence lives.
 
