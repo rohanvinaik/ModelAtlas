@@ -160,3 +160,119 @@ def test_derive_then_navigate_is_five_factor_and_vibe_free() -> None:
     assert stored_surprise.get(_BASE, 0.0) > 0.0, "surprise is stored and non-zero on a trusted model"
     assert stored_sig.get(_BASE, 0.0) > 0.0, "significance is stored and non-zero on a trusted model"
     assert top.surprise > 0.0, "navigate reads the stored, non-zero surprise"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Wave 5.3 — the FROZEN-observation path, end to end, with the defining criterion:
+# a full rebuild from the sealed frozen record touches NO network (R45).
+#
+# The live path above drives `ingest_model(source=Stub(ModelContext))`. The re-pull's
+# production path instead ACQUIRES each model into an immutable frozen observation, then
+# INTERPRETS that record offline. This set exercises that: acquire_one (the only network
+# step, through a mock client) -> the frozen store -> read_observation -> interpret_one ->
+# apply_record -> derive -> navigate, and proves the rebuild half makes zero client calls.
+# ─────────────────────────────────────────────────────────────────────────────
+
+from unittest.mock import MagicMock  # noqa: E402
+
+from huggingface_hub import ModelInfo  # noqa: E402
+
+from model_atlas.acquisition.acquire import acquire_one  # noqa: E402
+from model_atlas.acquisition.store import read_observation  # noqa: E402
+from model_atlas.ingest_model import apply_record  # noqa: E402
+from model_atlas.reread.driver import interpret_one  # noqa: E402
+from model_atlas.sources.huggingface import ClientProbe, HuggingFaceAdapter  # noqa: E402
+
+_SHA = "0123456789abcdef0123456789abcdef01234567"
+_PRESENT = ClientProbe("present", None)
+_BASE_CONFIG_JSON = '{"architectures": ["LlamaForCausalLM"], "model_type": "llama"}'
+
+
+def _recorded_client() -> MagicMock:
+    """A mock HF client that returns the recorded base + fine-tune as `ModelInfo` + artifacts.
+
+    It stands in for the one network step (`acquire_one`); the rebuild below is given NO client,
+    so any network access there would be a programming error, not a mocked call.
+    """
+    infos = {
+        _BASE: ModelInfo(
+            id=_BASE, author="acme", sha=_SHA, pipeline_tag="text-generation",
+            tags=["text-generation", "7B"], library_name="transformers",
+            downloads=10_000, likes=500,
+            cardData={"license": "apache-2.0"},
+            siblings=[{"rfilename": "config.json"}, {"rfilename": "README.md"}],
+        ),
+        _FT: ModelInfo(
+            id=_FT, author="acme", sha=_SHA, pipeline_tag="text-generation",
+            tags=["text-generation", "7B"], library_name="transformers",
+            downloads=800, likes=50,
+            cardData={"license": "apache-2.0", "base_model": "acme/base-7b",
+                      "base_model_relation": "finetune"},
+            siblings=[{"rfilename": "config.json"}, {"rfilename": "README.md"}],
+        ),
+    }
+    artifacts = {
+        _BASE: {"config.json": (_BASE_CONFIG_JSON, _PRESENT), "README.md": (_BASE_CARD, _PRESENT)},
+        _FT: {"config.json": (_BASE_CONFIG_JSON, _PRESENT), "README.md": (_FT_CARD, _PRESENT)},
+    }
+    client = MagicMock(spec=HuggingFaceAdapter)
+    client.fetch_model_info.side_effect = lambda mid, *, expand=None: (infos[mid], _PRESENT)
+    client.fetch_artifact.side_effect = (
+        lambda mid, filename, *, revision=None: artifacts[mid][filename]
+    )
+    return client
+
+
+def test_rebuild_from_the_frozen_record_touches_no_network_and_reproduces_the_thesis(tmp_path) -> None:
+    store = tmp_path / "observations"
+    client = _recorded_client()
+
+    # 1. ACQUIRE: the one network step. Each model freezes to a sealed observation.
+    for mid in (_BASE, _FT):
+        entry = acquire_one(mid, client=client, root=store)
+        assert entry.sealed, f"{mid} sealed"
+    calls_after_acquire = client.fetch_model_info.call_count + client.fetch_artifact.call_count
+    assert calls_after_acquire > 0, "acquisition is where the network is used"
+
+    # 2. REBUILD from the sealed store, offline: read -> interpret -> apply. No client is passed;
+    #    the rebuild must need none. This is the defining criterion (R45).
+    conn = _fresh()
+    for mid in (_BASE, _FT):
+        obs = read_observation(mid, root=store)
+        apply_record(conn, interpret_one(obs))
+    conn.commit()
+    assert (
+        client.fetch_model_info.call_count + client.fetch_artifact.call_count == calls_after_acquire
+    ), "the rebuild from the frozen record made no further client calls — zero network"
+
+    # 3. The trusted thesis is reproduced through the frozen path, not just the live one.
+    derive_evidence(conn)
+    conn.commit()
+    results = navigate(conn, StructuredQuery())
+    ids = {r.model_id for r in results}
+    assert _BASE in ids and _FT in ids, "navigate returns the rebuilt models"
+
+    # card-sourced lineage survived the freeze/thaw (R34): the fine-tune links to its stated base.
+    links = conn.execute(
+        "SELECT target_id, relation FROM model_links WHERE source_id = ?", (_FT,)
+    ).fetchall()
+    assert any(r["target_id"] == _BASE and r["relation"] == "fine_tuned_from" for r in links)
+
+    # the evidence layer is LIVE on the rebuilt trusted set.
+    stored_surprise = batch_get_metadata_float(conn, "surprise", [_BASE, _FT])
+    assert stored_surprise.get(_BASE, 0.0) > 0.0, "surprise is stored and non-zero after a frozen-path rebuild"
+
+
+def test_the_frozen_record_reinterprets_deterministically_without_reacquiring(tmp_path) -> None:
+    """A second interpretation of the same sealed observation yields the same canonical record
+    (modulo the metric-snapshot stamp, which D9 sources from the observation's own captured_at)."""
+    store = tmp_path / "observations"
+    acquire_one(_BASE, client=_recorded_client(), root=store)
+    obs = read_observation(_BASE, root=store)
+
+    first = interpret_one(obs)
+    second = interpret_one(read_observation(_BASE, root=store))
+    assert first.canonical_items == second.canonical_items
+    assert first.certified_anchors == second.certified_anchors
+    assert first.card_facet_anchors == second.card_facet_anchors
+    assert first.metric_snapshot == second.metric_snapshot
