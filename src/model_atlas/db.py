@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -144,49 +143,6 @@ CREATE INDEX IF NOT EXISTS idx_links_target ON model_links(target_id);
 CREATE INDEX IF NOT EXISTS idx_model_anchors_model ON model_anchors(model_id);
 CREATE INDEX IF NOT EXISTS idx_model_anchors_anchor ON model_anchors(anchor_id);
 CREATE INDEX IF NOT EXISTS idx_metadata_key ON model_metadata(key);
-"""
-
-_PHASE_D_SCHEMA = """
-CREATE TABLE IF NOT EXISTS phase_d_runs (
-    run_id      TEXT PRIMARY KEY,
-    phase       TEXT NOT NULL,
-    started_at  TEXT NOT NULL,
-    finished_at TEXT,
-    config      TEXT,
-    status      TEXT DEFAULT 'running',
-    summary     TEXT
-);
-
-CREATE TABLE IF NOT EXISTS audit_findings (
-    finding_id    INTEGER PRIMARY KEY AUTOINCREMENT,
-    run_id        TEXT REFERENCES phase_d_runs(run_id),
-    model_id      TEXT REFERENCES models(model_id),
-    mismatch_type TEXT NOT NULL,
-    bank          TEXT,
-    c2_anchor     TEXT,
-    det_anchor    TEXT,
-    severity      REAL DEFAULT 0.5,
-    detail        TEXT
-);
-
-CREATE TABLE IF NOT EXISTS correction_events (
-    event_id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    run_id            TEXT REFERENCES phase_d_runs(run_id),
-    model_id          TEXT REFERENCES models(model_id),
-    tier              TEXT NOT NULL,
-    original_prompt   TEXT,
-    original_response TEXT,
-    healed_response   TEXT,
-    anchors_added     TEXT,
-    anchors_removed   TEXT,
-    rationale         TEXT,
-    created_at        TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_audit_model ON audit_findings(model_id);
-CREATE INDEX IF NOT EXISTS idx_audit_run ON audit_findings(run_id);
-CREATE INDEX IF NOT EXISTS idx_correction_model ON correction_events(model_id);
-CREATE INDEX IF NOT EXISTS idx_correction_run ON correction_events(run_id);
 """
 
 
@@ -325,7 +281,6 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
     """Create tables, bootstrap anchor dictionary, and seed its alias table."""
     with transaction(conn) as c:
         c.executescript(_SCHEMA)
-        c.executescript(_PHASE_D_SCHEMA)
         # Alias tables. All CREATE ... IF NOT EXISTS, so this is idempotent and
         # a no-op on the shipped corpus (which already carries them). Without
         # it a freshly-initialised DB has no `anchor_aliases` at all and every
@@ -481,149 +436,6 @@ def record_coherence_reading(
         )
 
 
-# --- Phase D Helpers ---
-
-
-def create_phase_d_run(
-    conn: sqlite3.Connection,
-    phase: str,
-    config: dict | None = None,
-) -> str:
-    """Create a new Phase D run record. Returns run_id (UUID)."""
-    import uuid
-    from datetime import datetime, timezone
-
-    run_id = str(uuid.uuid4())
-    conn.execute(
-        """INSERT INTO phase_d_runs (run_id, phase, started_at, config, status)
-           VALUES (?, ?, ?, ?, 'running')""",
-        (
-            run_id,
-            phase,
-            datetime.now(timezone.utc).isoformat(),
-            json.dumps(config) if config else None,
-        ),
-    )
-    return run_id
-
-
-def finish_phase_d_run(
-    conn: sqlite3.Connection,
-    run_id: str,
-    status: str,
-    summary: dict | None = None,
-) -> None:
-    """Update a Phase D run with completion status."""
-    from datetime import datetime, timezone
-
-    conn.execute(
-        """UPDATE phase_d_runs
-           SET finished_at = ?, status = ?, summary = ?
-           WHERE run_id = ?""",
-        (
-            datetime.now(timezone.utc).isoformat(),
-            status,
-            json.dumps(summary) if summary else None,
-            run_id,
-        ),
-    )
-
-
-@dataclass
-class AuditFinding:
-    """Data for one audit finding row."""
-
-    run_id: str
-    model_id: str
-    mismatch_type: str
-    bank: str | None = None
-    c2_anchor: str | None = None
-    det_anchor: str | None = None
-    severity: float = 0.5
-    detail: dict | None = None
-
-
-def insert_audit_finding(
-    conn: sqlite3.Connection,
-    finding: AuditFinding | None = None,
-    /,
-    **kwargs: Any,
-) -> int:
-    """Insert an audit finding. Returns finding_id.
-
-    Accepts either an AuditFinding dataclass or keyword arguments
-    (backward-compatible with the old positional signature).
-    """
-    if finding is None:
-        finding = AuditFinding(**kwargs)
-    cursor = conn.execute(
-        """INSERT INTO audit_findings
-           (run_id, model_id, mismatch_type, bank, c2_anchor, det_anchor, severity, detail)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (
-            finding.run_id,
-            finding.model_id,
-            finding.mismatch_type,
-            finding.bank,
-            finding.c2_anchor,
-            finding.det_anchor,
-            finding.severity,
-            json.dumps(finding.detail) if finding.detail else None,
-        ),
-    )
-    return cursor.lastrowid or 0
-
-
-@dataclass
-class CorrectionEvent:
-    """Data for one correction event row."""
-
-    run_id: str
-    model_id: str
-    tier: str
-    original_prompt: str | None = None
-    original_response: str | None = None
-    healed_response: str | None = None
-    anchors_added: list[str] | None = None
-    anchors_removed: list[str] | None = None
-    rationale: str | None = None
-
-
-def insert_correction_event(
-    conn: sqlite3.Connection,
-    event: CorrectionEvent | None = None,
-    /,
-    **kwargs: Any,
-) -> int:
-    """Insert a correction event. Returns event_id.
-
-    Accepts either a CorrectionEvent dataclass or keyword arguments.
-    """
-    from datetime import datetime, timezone
-
-    if event is None:
-        event = CorrectionEvent(**kwargs)
-    cursor = conn.execute(
-        """INSERT INTO correction_events
-           (run_id, model_id, tier, original_prompt, original_response,
-            healed_response, anchors_added, anchors_removed, rationale, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (
-            event.run_id,
-            event.model_id,
-            event.tier,
-            event.original_prompt,
-            event.original_response,
-            event.healed_response,
-            json.dumps(event.anchors_added) if event.anchors_added else None,
-            json.dumps(event.anchors_removed) if event.anchors_removed else None,
-            event.rationale,
-            datetime.now(timezone.utc).isoformat(),
-        ),
-    )
-    return cursor.lastrowid or 0
-
-
 # --- Re-exports for backward compatibility ---
 from .db_queries import (  # noqa: E402
     SQL_VAR_CHUNK,
@@ -664,8 +476,4 @@ __all__ = [
     "chunked",
     "SQL_VAR_CHUNK",
     "network_stats",
-    "create_phase_d_run",
-    "finish_phase_d_run",
-    "insert_audit_finding",
-    "insert_correction_event",
 ]

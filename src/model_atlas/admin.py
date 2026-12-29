@@ -14,8 +14,7 @@ until explicitly migrated.
 Canonical vs. observation tables
 --------------------------------
 ``CANONICAL_TABLES`` lists the reference tier (Mode 1 in the doc). Other
-tables (``model_metadata``, ``audit_findings``, ``correction_events``,
-``phase_d_runs``) are observation/derived (Mode 2) and accept direct writes.
+tables (``model_metadata``) are observation/derived (Mode 2) and accept direct writes.
 
 Audit log location
 ------------------
