@@ -48,11 +48,11 @@ Across a construction-history edge (quantization, fine-tuning, distillation, mer
 - **THEN** the capability attaches to the base object, and the quantization's corresponding cell stays open unless the card warrants the transfer.
 
 ### Requirement: Residuals are first-class, structural, and never resolved by assimilation
-A placement residual MUST carry the object and reading it arose from, what structure was established, which projection(s) it would have borne on, why it did not place, and the verbatim source. The encode MUST NOT resolve a residual by assimilating the concept to the nearest anchor, and MUST NOT create an anchor to clear one. A residual MAY be emitted for a distinction the card makes that the object-theory cannot express even when every placeable bank placed correctly. The encode MUST NOT assign the seven-level semantic residual type.
+A placement residual MUST carry the record and object it concerns, what structure was established around it, the per-card-detectable reason it did not place (`no_satisfying_concept` or `all_interpretations_dropped`), and the verbatim source. The encode MUST NOT resolve a residual by assimilating the concept to the nearest anchor, and MUST NOT create an anchor to clear one. The encode MUST NOT assign the seven-level semantic residual type, and MUST NOT attempt to label a residual an "unrepresentable distinction" per card — that is a cross-card discovery over the census, by hand. Residuals are emitted per-record, so they survive a reading in which other records placed correctly.
 
-#### Scenario: an unrepresentable distinction survives a successful reading
-- **WHEN** a card draws a consequential distinction the object-theory has no provision for, while every bank the engine can place is placed correctly
-- **THEN** the engine emits a residual recording the distinction and its established structure, and the correct bank placements still stand.
+#### Scenario: a residual survives a successful reading
+- **WHEN** some records of a card place correctly and another BODY record satisfies no concept in the object-theory
+- **THEN** the engine emits a residual for the unplaced record (reason `no_satisfying_concept`) carrying its established structure, and the correct bank placements still stand.
 
 #### Scenario: an unfamiliar distinction is not assimilated
 - **WHEN** a card expresses a distinction absent from the object-theory
