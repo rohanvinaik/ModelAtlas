@@ -14,7 +14,7 @@ few regex families) knows is EXPLICIT with its purpose; any other heading is UNR
 never guessed. `section_purpose` and its table are unchanged by it.
 
 `read_topology_anchors(structure)` ports the mechanism of the Story Engine's `topology_anchors`
-(`~/resume/Pipeline/tools/story_engine/topology_anchors.py`) to a card. It forms, for each region of the
+(the Story Engine's topology-anchors mechanism) to a card. It forms, for each region of the
 card's structure, the bounded hypothesis of which of the ten construction-history functions
 (`FUNCTIONS`: IDENTITY, DERIVATION, CAPABILITY, TRAINING, INTENDED_USE, OPERATING_CONDITIONS,
 REPORTED_BEHAVIOR, LIMITATIONS, PROVENANCE, DISTRIBUTION; `docs/internal/card-reader-topology.md` §3) the
@@ -476,7 +476,7 @@ LEAD_IN_FUNCTIONS: dict[str, tuple[str, ...]] = {
 
 # Local cue words: a closed list of (function, pattern). A pattern is searched in the casefolded text of one
 # member (a list item body, a table header or first-column cell, a code fence). The Story Engine's
-# `_member_cue`, over card words instead of hiring words.
+# `_member_cue`, over card words instead of the source domain's words.
 _CUE_SOURCES: tuple[tuple[str, str], ...] = (
     ("IDENTITY", r"\b\d+(?:\.\d+)?\s?[bm]\s+param(?:eter)?s?\b|\b(?:parameters|layers|hidden size|vocab(?:ulary)? size|context (?:length|window)|mixture[- ]of[- ]experts|moe|architecture)\b"),
     ("DERIVATION", r"\b(?:merge[ds]?|merging|quantiz(?:ed|ation)|fine[- ]?tuned (?:from|on top of)|finetuned from|based on|derived from|base model|parent models?|converted from|distilled from)\b"),
