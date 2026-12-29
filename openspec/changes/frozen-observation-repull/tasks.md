@@ -87,7 +87,7 @@ change's `design.md`.
 
 ## 5. Wave 5 — lead: acceptance, eval rework, end-to-end
 
-- [ ] 5.1 The acceptance gates as runnable checks: acquisition (every planned model accounted for; no failure
+- [x] 5.1 The acceptance gates as runnable checks: acquisition (every planned model accounted for; no failure
   turned into negative evidence), determinism (offline rebuild; order-independence), semantic integrity
   (every canonical mutation audited; no unauthorized QUALITY; standing survives serialization), navigation +
   Jeeves (eval vs baseline with ranking changes explained; refinement questions discriminate; missing/
