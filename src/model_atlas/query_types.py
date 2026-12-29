@@ -90,16 +90,6 @@ class StructuredQuery:
     # differently depending on the surrounding facets.
     context_anchors: list[str] = field(default_factory=list)
 
-    # Vibe targeting (Osgood EPA — Evaluation / Potency / Activity). Each
-    # is a target in [-1, +1] or None for "don't care". A candidate's
-    # stored `vibe_e/p/a` is compared to the target; distance in the
-    # specified axes becomes a soft multiplicative factor. Absent
-    # candidate EPA (no vibe_summary or no lexicon hits) is neutral,
-    # never a penalty — abstention is honest.
-    vibe_e: float | None = None
-    vibe_p: float | None = None
-    vibe_a: float | None = None
-
     # Query mode — INERT since the five-factor refactor (T-G3c): accepted
     # for input-contract compatibility but no longer affects scoring (the
     # tuned soft-signal weights it steered were removed).
