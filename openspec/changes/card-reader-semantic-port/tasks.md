@@ -84,7 +84,7 @@ acceptance); source engine: the Story Engine Stage-2 reader (exact paths in the 
 
 ## 5. Wave 5 — acceptance (lead)
 
-- [ ] 5.1 F7 — the perturbation acceptance suite (lead-authored). The topology §9 set as runnable tests over
+- [x] 5.1 F7 — the perturbation acceptance suite (lead-authored). The topology §9 set as runnable tests over
   the real + crafted cards, each scored per dimension (subject-binding / relationship / polarity / modality
   / evidence-fidelity / unresolved) **separately**, never an aggregate count; include independent-base,
   adapter, multi-artifact and sparse cards that re-test the "it's one of those, except…" genre. Verify: the
