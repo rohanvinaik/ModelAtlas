@@ -4,7 +4,7 @@ r"""Reported: what a card says was measured, held as the author's claim (topolog
 else, the evaluations a card reports, and returns the uniform reader result
 `{"statements": [...], "relations": [...], "residuals": [...]}`. It ports the mechanism of the Story Engine's
 held-content reading (a claim the source holds, kept apart from the facts it asserts, its operands read by their
-grammatical role and left open), and replaces the hiring grammar with the grammar of a model card's results.
+grammatical role and left open), and replaces the the source domain's grammar with the grammar of a model card's results.
 
 What it reads. A context whose candidate functions include REPORTED_BEHAVIOR, and which `sections.section_admission`
 does not censor (a CREDITS section yields nothing). `observations` are the `observations.Observation`s of the card

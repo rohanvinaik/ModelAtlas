@@ -5,7 +5,7 @@ card and returns `{"statements": [...], "relations": [...], "residuals": [...]}`
 Engine's `empty_read()`. It is the training channel of the semantic reader: it carries over the mechanism of the
 Story Engine's channel readers (a governing predicate that a heading, a lead-in or an introducing sentence supplies
 to the members of a list; role-first, open operands; the unread kept as a typed residual) and replaces their
-hiring grammar with the grammar of a card's training disclosures. It reads grammar and structure; it holds no list of
+the source domain's grammar with the grammar of a card's training disclosures. It reads grammar and structure; it holds no list of
 datasets, tools, methods or organisations, and no operand is ever looked up.
 
 What it reads. Two artifact relationships, `trained_on` (the data) and `trained_by` (the actor and the method), and

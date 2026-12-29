@@ -39,30 +39,30 @@ acceptance); source engine: the Story Engine Stage-2 reader (exact paths in the 
 
 ## 3. Wave 3 — the channel readers + compositional relations (the bulk; parallel, disjoint; needs Waves 1–2)
 
-- [ ] 3.1 F3a — identity / derivation / distribution reader. `cards/readers/derivation.py`: read
+- [x] 3.1 F3a — identity / derivation / distribution reader. `cards/readers/derivation.py`: read
   `is_a`/`has_property`/`derived_from`/`finetuned_from`/`merged_from`/`quantized_from` (operand roles:
   method vs container vs numeric format) and DISTRIBUTION (files/variants/license/access) from grammar and
   structure within objects, with the dimensions. Verify: the §9 merge (per-parent layer contributions) and
   quant perturbations bind correctly; gate.
-- [ ] 3.2 F3b — capability / intended-use reader. `cards/readers/capability.py`: read `supports` and
+- [x] 3.2 F3b — capability / intended-use reader. `cards/readers/capability.py`: read `supports` and
   `intended_for` (including out-of-scope negative, prospective, and conditional readings) with dimensions and
   open operands. Verify: the §9 supported / planned / unsupported / conditional-vision / unknown-capability
   perturbations; gate.
-- [ ] 3.3 F3c — training reader. `cards/readers/training.py`: read `trained_on`/`trained_by` (a procedure
+- [x] 3.3 F3c — training reader. `cards/readers/training.py`: read `trained_on`/`trained_by` (a procedure
   may also participate in DERIVATION). Verify: post-train / dataset / actor cases on the real cards; gate.
-- [ ] 3.4 F3d — operating-conditions reader. `cards/readers/operating.py`: read `runs_with`/`requires`
+- [x] 3.4 F3d — operating-conditions reader. `cards/readers/operating.py`: read `runs_with`/`requires`
   (format/runtime/hardware/dependency/configuration roles), including a requirement stated in usage prose or
   a code-fence context. Verify: the §9 required-runtime-branch and two-quants-different-hardware
   perturbations; gate.
-- [ ] 3.5 F3e — reported-behavior (held) reader. `cards/readers/reported.py`: read `evaluated_on` as
+- [x] 3.5 F3e — reported-behavior (held) reader. `cards/readers/reported.py`: read `evaluated_on` as
   structured attributed held-content {subject, benchmark, metric, value, unit, configuration,
   comparison-artifact, attribution, anchors}; the fact of evaluation distinct from the score; table columns
   bound to their own models. Verify: the §9 reordered-benchmark-columns perturbation; nothing sets a model
   position; gate.
-- [ ] 3.6 F3f — limitations / provenance reader. `cards/readers/limitations.py`: read `limited_by`
+- [x] 3.6 F3f — limitations / provenance reader. `cards/readers/limitations.py`: read `limited_by`
   (LIMITATIONS is communicative function — polarity not auto-inverted) and `developed_by`/`cites`
   (provenance; boilerplate set aside). Verify: the §9 affirmative-limitation perturbation; gate.
-- [ ] 3.7 F4 — compositional relations + governed members. `cards/relations.py` (reader side):
+- [x] 3.7 F4 — compositional relations + governed members. `cards/relations.py` (reader side):
   REFERENCE/CONTRAST/CONDITION/COMPARISON/GROUP/ALTERNATIVE/PURPOSE/ATTRIBUTION/ELABORATION + the
   governing-predicate mechanism (port `governed_relationships`); relations whose operands are themselves
   relations. Verify: a condition governs a capability; a contrast links two artifacts; gate.
