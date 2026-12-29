@@ -23,6 +23,11 @@ from ..standing import Resolution, Standing, Status
 
 POLARITIES: frozenset[str] = frozenset({"positive", "negative", "unresolved"})
 SCOPES: frozenset[str] = frozenset({"this_model", "base", "sibling", "variant", "general"})
+MODALITIES: frozenset[str] = frozenset({"asserted", "possible", "planned", "necessary", "recommended"})
+"""How the claim is put: asserted, possible, planned, necessary or recommended."""
+ASSERTED = "asserted"
+DEFAULT_ATTRIBUTION = "source"
+"""The claim is made by the card itself; any other value names who holds it."""
 
 
 class StatementError(Exception):
@@ -31,15 +36,34 @@ class StatementError(Exception):
 
 @dataclass(frozen=True)
 class Literal:
+    """One claim: the EVENT node `[subject, predicate, value]` and its independent dimensions.
+
+    `subject`, `predicate` and `value` are the EVENT[subject, verb, object] node. The
+    dimensions are separate axes, none implied by another:
+
+    - `polarity`: the predicate affirmed, denied or unresolved ("does not support video").
+    - `modality`: one of `MODALITIES` ("video support is planned").
+    - `attribution`: who makes or holds the claim; `DEFAULT_ATTRIBUTION` when the card does.
+    - `condition`: the source's literal text of what must hold for the claim to apply
+      ("only when the projector is loaded"); "" when the claim is unconditional.
+    """
+
     subject: str
     predicate: str
     value: str
     polarity: str
     evidence: tuple[Provenance, ...] = ()
+    modality: str = ASSERTED
+    attribution: str = DEFAULT_ATTRIBUTION
+    condition: str = ""
 
     def __post_init__(self) -> None:
         if self.polarity not in POLARITIES:
             raise StatementError("bad_polarity")
+        if self.modality not in MODALITIES:
+            raise StatementError("bad_modality")
+        if not self.attribution:
+            raise StatementError("missing_attribution")
 
 
 @dataclass(frozen=True)
@@ -138,6 +162,9 @@ def _to_node(obj: object) -> dict[str, Any]:
             "value": obj.value,
             "polarity": obj.polarity,
             "evidence": [_to_node(p) for p in obj.evidence],
+            "modality": obj.modality,
+            "attribution": obj.attribution,
+            "condition": obj.condition,
         }
     if isinstance(obj, Opaque):
         return {"class": "Opaque", "ref": obj.ref}
@@ -230,6 +257,9 @@ def _literal_from_node(node: Any) -> Literal:
         value=_required(node, "value"),
         polarity=_required(node, "polarity"),
         evidence=tuple(_provenance_from_node(p) for p in _optional(node, "evidence", ())),
+        modality=_optional(node, "modality", ASSERTED),
+        attribution=_optional(node, "attribution", DEFAULT_ATTRIBUTION),
+        condition=_optional(node, "condition", ""),
     )
 
 
