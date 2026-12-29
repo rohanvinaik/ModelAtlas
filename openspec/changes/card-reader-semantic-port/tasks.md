@@ -31,7 +31,7 @@ acceptance); source engine: the Story Engine Stage-2 reader (exact paths in the 
   CREDITS; UNKNOWN → UNRESOLVED kept) + the ten-function topology-anchor hypotheses (porting
   `topology_anchors`' mechanism; abstention kept, never guessed). Verify: a known heading maps to its
   purpose; an unknown heading stays UNRESOLVED with enclosing context; gate.
-- [ ] 2.2 F2b — contextual objects + participant/subject-binding. `cards/units.py`: bounded contextual
+- [x] 2.2 F2b — contextual objects + participant/subject-binding. `cards/units.py`: bounded contextual
   objects (scope, standing) + the participant model (source-local identity + source-supported designation +
   relationship-to-the-disclosed-artifact) + subject-binding (scope derived from relationships; the
   **no-inheritance invariant**). Verify: a quant card binds `this_model` vs base distinctly; a merge-of-three
