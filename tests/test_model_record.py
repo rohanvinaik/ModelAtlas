@@ -240,6 +240,50 @@ def test_build_model_record_states_the_record_and_writes_nothing(monkeypatch: py
     )
 
 
+# The quantization rules are triggered by the structural config quant_method. The model name is never a trusted source.
+
+QUANT_ID = "acme/tiny-llm"
+QUANT_LABELS = {"quantized", "GPTQ-available", "AWQ-available", "gptq-quantized", "awq-quantized"}
+
+
+def test_config_gptq_fires_the_gptq_rule_and_its_anchors_are_trusted() -> None:
+    record = build_model_record(
+        _ctx(ModelInput(model_id=QUANT_ID, config={"quantization_config": {"quant_method": "gptq"}}))
+    )
+    specs = {spec["label"]: spec for spec in record.certified_anchors}
+    # gptq-quantized is the deterministic config anchor, already proposed, so it keeps its deterministic stamp. The
+    # rule adds GPTQ-available and quantized, stamped certifier:1.
+    assert specs["gptq-quantized"]["reader_version"] == "deterministic:1"
+    for label in ("GPTQ-available", "quantized"):
+        assert specs[label]["reader_version"] == "certifier:1"
+        assert specs[label]["reason"] == f"certifier for {QUANT_ID} (auto_added)"
+
+
+def test_config_awq_fires_the_awq_rule_and_its_anchors_are_trusted() -> None:
+    record = build_model_record(
+        _ctx(ModelInput(model_id=QUANT_ID, config={"quantization_config": {"quant_method": "awq"}}))
+    )
+    specs = {spec["label"]: spec for spec in record.certified_anchors}
+    assert specs["awq-quantized"]["reader_version"] == "deterministic:1"
+    for label in ("AWQ-available", "quantized"):
+        assert specs[label]["reader_version"] == "certifier:1"
+        assert specs[label]["reason"] == f"certifier for {QUANT_ID} (auto_added)"
+
+
+def test_no_quantization_config_means_no_quant_anchor() -> None:
+    record = build_model_record(_ctx(ModelInput(model_id=QUANT_ID)))
+    assert not {spec["label"] for spec in record.certified_anchors} & QUANT_LABELS
+
+
+def test_a_gguf_name_does_not_testify_to_quantization() -> None:
+    record = build_model_record(_ctx(ModelInput(model_id="acme/tiny-llm-GGUF")))
+    specs = {spec["label"]: spec for spec in record.certified_anchors}
+    # The name pattern proposes GGUF-available as an untrusted pattern anchor. No rule trusts quantized from the name.
+    assert specs["GGUF-available"]["reader_version"] is None
+    assert "quantized" not in specs
+    assert not [spec for spec in record.certified_anchors if spec["label"] in QUANT_LABELS and spec["reader_version"]]
+
+
 # --- The apply side: the local write --------------------------------------------------------------------------
 
 

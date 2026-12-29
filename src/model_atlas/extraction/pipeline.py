@@ -170,6 +170,9 @@ def _certified_anchor_specs(
         VOCABULARY,
     )
 
+    # The structural config quant_method (quantization_config, CONFIG_JSON): the quantization rules' trigger.
+    _qcfg = (inp.config or {}).get("quantization_config")
+    _quant = _qcfg.get("quant_method", "") if isinstance(_qcfg, dict) else ""
     facts = HFFacts(
         model_id=inp.model_id,
         pipeline_tag=inp.pipeline_tag or "",
@@ -178,6 +181,7 @@ def _certified_anchor_specs(
         tags=tuple(str(t) for t in (inp.tags or ())),
         safetensors_present=bool(inp.safetensors_info),
         model_type=str((inp.config or {}).get("model_type", "")),
+        quantization_level=str(_quant or ""),
         config=dict(inp.config or {}),
     )
 

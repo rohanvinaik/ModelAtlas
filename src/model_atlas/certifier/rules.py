@@ -325,14 +325,10 @@ SAFETENSORS_RULES: tuple[Rule, ...] = (
 )
 
 
+# quantization_level is the structural config quant_method (quantization_config.quant_method, CONFIG_JSON).
+# GGUF is a file format, not a quant_method, so it has no quantization rule: library_gguf and tag_gguf_variant
+# cover it.
 QUANTIZATION_RULES: tuple[Rule, ...] = (
-    Rule(
-        name="quantization_gguf",
-        tier=RuleTier.STRUCTURAL,
-        trigger=_quantization_is("GGUF"),
-        requires=("GGUF-available", "quantized"),
-        reason_template="quantization_level=GGUF implies GGUF format + quantized",
-    ),
     Rule(
         name="quantization_gptq",
         tier=RuleTier.STRUCTURAL,
