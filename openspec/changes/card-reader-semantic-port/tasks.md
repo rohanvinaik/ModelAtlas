@@ -12,13 +12,13 @@ acceptance); source engine: the Story Engine Stage-2 reader (exact paths in the 
 
 ## 1. Wave 1 — the record + the structure reader (foundations; disjoint)
 
-- [ ] 1.1 F0 — extend the scoped record. `cards/statement.py` (+ `cards/relations.py` for the new shapes):
+- [x] 1.1 F0 — extend the scoped record. `cards/statement.py` (+ `cards/relations.py` for the new shapes):
   add the independent dimensions (modality, condition, attribution) to `Literal`/`Statement` beside
   polarity/standing/scope; add `Relation` (artifact + compositional kinds; operands referencing
   statement/context/term/reference ids; status READ|PARTIAL) and a typed `Residual`; keep the
   `EVENT[subject, verb, object]` node; `canonical`/`from_canonical` round-trip for every shape. Verify:
   round-trip tests for each new shape; a Statement carries the four dimensions independently; gate.
-- [ ] 1.2 F1 — the markdown structure reader. `cards/blocks.py` (rebuild) + the observations/groups/regions
+- [x] 1.2 F1 — the markdown structure reader. `cards/blocks.py` (rebuild) + the observations/groups/regions
   shapes: markdown / YAML front-matter / tables (row/column/header/cell identities + source anchors) / code
   fences → blocks → observations → groups → regions, porting the Story Engine `source_*` record *shapes*
   (not its HTML parsing). Verify: over the eight real cards (topology §10) + a benchmark-table card, blocks,
