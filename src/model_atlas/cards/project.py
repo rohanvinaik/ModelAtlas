@@ -1,17 +1,26 @@
-"""Projection by constraint propagation (card-position-encode, design section 4, stage 3).
+"""Projection over configuration-cells (card-position-encode, design sections 2 and 5, stages 3 and 4).
 
-`project(reading, frame, objects, object_theory)` says, for each object of one reading, what bank states the
-object-theory leaves possible, over every way the recognition left the object's records open. It is mechanism over the
-object-theory it is given: it writes no concept content and maps no phrase to a bank. What a concept is, which bank it
-bears on and at what sign are the theory's; this module only evaluates, narrows, prunes and unions.
+`project(reading, frame, objects, geometry, object_theory, *, quantities=())` says, for each object of one reading, which
+configurations of each bank the object-theory leaves possible, over every way the recognition left the object's records
+open. It is mechanism over the geometry and the object-theory it is given: it writes no concept content, maps no phrase
+to a bank and decides no distinction a bank draws. What a concept is, which restriction it makes on which bank and at
+which bound are the theory's; what a restriction admits is the geometry's; this module only establishes, derives,
+narrows, prunes and unions.
+
+`geometry` maps each `Bank` to its `BankGeometry`. A satisfied concept whose restriction names a bank the mapping lacks,
+or one the bank's geometry cannot compile (`geometry.GeometryError`), is a mismatch between the seed and the geometry,
+not a property of the card: it raises (`ProjectError("no_bank_geometry")` or the `GeometryError`) rather than being
+skipped.
 
 The `reading` is passed in because the object-theory's conditions test `Statement` and `Relation` content that the
 `frame` and the `objects` reference only by id.
 
 The slice. For each object that has records attached (`ObjectSet.attachments`), the statements and relations attached to
 it, in attachment order, form its `ReadingSlice`. The slice's `governing_functions` is the set of the functions assigned
-to those records by the interpretation (see below), so a `FunctionCondition` can evaluate. A record's function enters
-the slice only when it is established: the `UNRESOLVED` sentinel never does.
+to those records by the interpretation (see below), so a `FunctionCondition` can evaluate; a record's function enters
+the slice only when it is established: the `UNRESOLVED` sentinel never does. The slice's `quantities` are the caller's
+`Quantity`s whose `evidence` names a record of the object; one that names none of its records is in no slice (nothing is
+attached by guess), and the reading itself carries none.
 
 Interpretations. An interpretation of one object assigns, to each of its records that recognition left open, one choice:
 
@@ -30,45 +39,63 @@ meet: an object whose every interpretation is dropped does not drop another's.
 
 Within one interpretation. The concepts asserted are those the slice satisfies (`object_theory.satisfies`), closed over
 `ConceptDef.entails` (an entailed concept is added whether or not its own constitutive conditions hold). If any asserted
-concept excludes another asserted one, the interpretation is dropped (`mutual_exclusion`). Otherwise, in theory order,
-each asserted concept yields its `(bank, sign)` projections (`project_concept` for a satisfied concept; for a concept
-only entailed, each of its projections signed by `sign_of_projection` over the slice). The object's cell for that bank is
-opened once with `cell.start(BANK_BIPOLARITY[bank])`, then narrowed with `cell.intersect` to the state of the sign
-(POS, NEG or ZERO: the projection asserts the bank applies, so never SILENT). `cell.intersect` is the only operation that
-changes a cell. A cell that narrows to mask 0 (two projections demand incompatible signs, or NEG lands on a unipolar bank,
-which opens without NEG) makes the interpretation inconsistent: it is dropped (`empty_cell`), never given a forced sign.
+concept excludes another asserted one, the interpretation is dropped (`mutual_exclusion`). Otherwise the facts each
+satisfied concept establishes (`object_theory.establish_facts`) are pooled and closed under the theory's derivations
+(`derive_facts`), and, in theory order, each satisfied concept yields its `(bank, restriction)` pairs
+(`object_theory.restrictions_of`). The object's cell for a bank is opened once with `cell.start(geometry[bank])`, then
+narrowed with `cell.intersect(cell, region(geometry[bank], restriction))`, so the cell holds the configurations every
+restriction admits together (a magnitude bound and a membership on one bank narrow different constituents and both
+hold). `cell.intersect` is the only operation that changes a cell. A cell that narrows to empty (two restrictions
+admit no configuration together, or a NEG direction lands on a unipolar bank) makes the interpretation inconsistent: it
+is dropped (`empty_cell`), never forced. An entailed concept that is not itself satisfied establishes no fact and no
+restriction: the theory computes restrictions only for a satisfied concept.
 
-Across survivors. Per object per bank, the cell is the union of the survivors' masks: every state possible under any
-survivor. A survivor that did not project onto the bank holds it at its opening state (`cell.start`), so it says nothing
-and the union is the opening state. A bank with one state across the survivors has resolved; a bank with several is open.
-The open states are the survivors' own: ZERO and SILENT are never added to stand in for the openness. An object with
-records and no surviving interpretation places nothing: its records are listed in `unplaced`, for the residual stage.
+Across survivors. Per object per bank, the cell is the union of the survivors' cells (`cell.union`): every configuration
+possible under any survivor. A survivor that did not restrict the bank holds it at its opening (`cell.start`). The union
+alone over-approximates, so the joint is kept as well: `ObjectJoint` holds, for each survivor in order, its cell for
+every bank some survivor restricted (one row per survivor, one cell per bank: linear, never the product of the banks'
+marginals). A cross-bank combination is possible only where one survivor's row allows every bank of it (`admits`); the
+marginals never admit one that no survivor does. An object with records and no surviving interpretation places nothing:
+its records are listed in `unplaced`, for the residual stage.
 
-Provenance. Each surviving interpretation lists, for each projection it made, the concept, bank and sign, and the records
-of the slice that individually satisfy some condition the concept's projection rests on (its constitutive conditions and
-the sign case that decided the sign).
+Provenance. Each surviving interpretation lists, for each restriction it made, the concept, bank, restriction, and the
+records of the slice that individually satisfy some condition the contraction rests on (the concept's constitutive
+conditions, the `when` of the rules that yield it, and the records its facts name as evidence).
+
+The compatibility form. `project(reading, frame, objects, object_theory)` (no geometry) is the previous four-state
+sign-cell projection, kept unchanged only so `transform` and its tests keep working until the transform stage is
+reworked over configuration-cells; it fills `Interpretation.cells`/`provenance` and `Interpretations.placements` with
+masks, and none of the configuration fields. It is retired with that rework.
 
 This module is pure: no I/O, no DB, no side effects. It imports only the stdlib, `cell`, `contract` and the card modules
-`object_theory`, `objects`, `recognition`, `relations` and `semantic_read`.
+`geometry`, `object_theory`, `objects`, `recognition`, `relations` and `semantic_read`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import product
+from typing import overload
 
 from .. import cell
+from ..cell import PositionCell
 from ..contract import BANK_BIPOLARITY, Bank
+from .geometry import BankGeometry, Region, Restriction, region
 from .object_theory import (
     ConceptDef,
     Condition,
+    Fact,
     FunctionCondition,
     ObjectTheory,
     Projection,
+    Quantity,
     ReadingSlice,
+    derive_facts,
+    establish_facts,
     holds,
     project_concept,
+    restrictions_of,
     satisfies,
     sign_of_projection,
 )
@@ -82,6 +109,11 @@ MUTUAL_EXCLUSION = "mutual_exclusion"
 EMPTY_CELL = "empty_cell"
 DROP_REASONS: frozenset[str] = frozenset({MUTUAL_EXCLUSION, EMPTY_CELL})
 """Why an interpretation was dropped: two asserted concepts exclude each other, or a bank's cell narrowed to mask 0."""
+
+
+class ProjectError(Exception):
+    """Raised with a short code string as its only argument, e.g. "no_bank_geometry"."""
+
 
 _SIGN_STATE: dict[str, int] = {"POS": cell.POS, "NEG": cell.NEG, "ZERO": cell.ZERO}
 _BANK_ORDER: dict[Bank, int] = {bank: index for index, bank in enumerate(Bank)}
@@ -123,8 +155,32 @@ class BankCell:
 
 
 @dataclass(frozen=True)
+class ConfiguredBank:
+    """One bank's configuration-cell under one interpretation."""
+
+    bank: Bank
+    position: PositionCell
+
+
+@dataclass(frozen=True)
+class RestrictionProvenance:
+    """One contraction a surviving interpretation made: the concept, the bank, the restriction, and the records behind it."""
+
+    concept: str
+    bank: Bank
+    restriction: Restriction
+    records: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Interpretation:
-    """A surviving interpretation of one object: its choices, the concepts asserted, its cells, and provenance."""
+    """A surviving interpretation of one object: its choices, the concepts asserted, its cells, and provenance.
+
+    `cells` and `provenance` are the four-state form (the compatibility `project` fills them, the configured one leaves
+    them empty). `facts`, `configurations` and `restrictions` are the configured form: the pooled facts closed under the
+    derivations, the object's configuration-cell for each bank it restricted (in `Bank` order), and each contraction in
+    the order it was made.
+    """
 
     object: str
     functions: tuple[FunctionChoice, ...]
@@ -132,6 +188,16 @@ class Interpretation:
     concepts: tuple[str, ...]
     cells: tuple[BankCell, ...]
     provenance: tuple[ProjectionProvenance, ...]
+    facts: tuple[Fact, ...] = ()
+    configurations: tuple[ConfiguredBank, ...] = ()
+    restrictions: tuple[RestrictionProvenance, ...] = ()
+
+    def position(self, bank: Bank) -> PositionCell | None:
+        """This interpretation's configuration-cell for the bank, or None when it did not restrict it."""
+        for item in self.configurations:
+            if item.bank == bank:
+                return item.position
+        return None
 
 
 @dataclass(frozen=True)
@@ -169,12 +235,84 @@ class ObjectBank:
 
 
 @dataclass(frozen=True)
+class ObjectConfiguration:
+    """One object's configuration-cell for one bank: the union of its surviving interpretations' cells."""
+
+    object: str
+    bank: Bank
+    position: PositionCell
+
+
+Query = Mapping[Bank, PositionCell | Region]
+"""A cross-bank combination asked of a joint: per bank, the configurations (a cell or a compiled region) wanted."""
+
+
+@dataclass(frozen=True)
+class ObjectJoint:
+    """The interpretation-level joint of one object: its survivors' cells, side by side across the banks.
+
+    `rows[i]` is the i-th surviving interpretation of the object (`Interpretations.of_object` order), holding one cell
+    per bank of `banks` (the banks some survivor restricted; a survivor that did not holds the bank's opening). The joint
+    is these rows and nothing larger: a combination across banks is possible only where a single row allows it, so the
+    marginal unions never admit one no survivor allows. Nothing is expanded; a question is answered row by row.
+    """
+
+    object: str
+    banks: tuple[Bank, ...]
+    rows: tuple[tuple[PositionCell, ...], ...]
+
+    def marginal(self, bank: Bank) -> PositionCell | None:
+        """The union over the rows of the bank's cells, or None when no survivor restricted the bank."""
+        if bank not in self.banks:
+            return None
+        column = self.banks.index(bank)
+        return cell.union(row[column] for row in self.rows)
+
+    def admits(self, query: Query) -> bool:
+        """Whether one survivor allows the whole combination: every queried bank's cell shares a configuration with it.
+
+        A bank no survivor restricted is not constrained by the joint and is ignored. No rows admit nothing.
+        """
+        return any(self._allows(row, query) for row in self.rows)
+
+    def given(self, query: Query) -> ObjectJoint:
+        """The joint with only the rows that admit `query`, each queried bank's cell narrowed by it (`cell.intersect`)."""
+        kept: list[tuple[PositionCell, ...]] = []
+        for row in self.rows:
+            if not self._allows(row, query):
+                continue
+            kept.append(
+                tuple(
+                    cell.intersect(position, _as_region(query[bank]))
+                    if bank in query
+                    else position
+                    for bank, position in zip(self.banks, row, strict=True)
+                )
+            )
+        return replace(self, rows=tuple(kept))
+
+    def _allows(self, row: tuple[PositionCell, ...], query: Query) -> bool:
+        return all(
+            cell.possible(position, query[bank])
+            for bank, position in zip(self.banks, row, strict=True)
+            if bank in query
+        )
+
+
+def _as_region(wanted: PositionCell | Region) -> Region:
+    return wanted.region if isinstance(wanted, PositionCell) else wanted
+
+
+@dataclass(frozen=True)
 class Interpretations:
     """What the projection stage leaves: survivors, dropped, the unioned cells, and the records that placed nothing.
 
     `placements` lists, per object (in `ObjectSet.object_ids` order) and per bank (in `Bank` order), the union of the
-    survivors' masks, for each bank some survivor projected onto. `unplaced` lists the records (in attachment order) of
-    every object that has records and no surviving interpretation.
+    survivors' masks, for each bank some survivor projected onto (the compatibility form). `configurations` lists the
+    same per object and bank as the union of the survivors' configuration-cells, and `joints` the interpretation-level
+    joint of each object that has survivors (the configured form; `geometry_version` is the geometries' version, "" for
+    the compatibility form). `unplaced` lists the records (in attachment order) of every object that has records and no
+    surviving interpretation.
     """
 
     interpretations: tuple[Interpretation, ...]
@@ -182,6 +320,9 @@ class Interpretations:
     placements: tuple[ObjectBank, ...]
     unplaced: tuple[str, ...]
     object_theory_version: str
+    configurations: tuple[ObjectConfiguration, ...] = ()
+    joints: tuple[ObjectJoint, ...] = ()
+    geometry_version: str = ""
 
     def of_object(self, object_id: str) -> tuple[Interpretation, ...]:
         """The surviving interpretations of this object."""
@@ -194,22 +335,83 @@ class Interpretations:
                 return item.mask
         return None
 
+    def configuration(self, object_id: str, bank: Bank) -> PositionCell | None:
+        """The unioned configuration-cell of this object's bank, or None when no survivor restricted it."""
+        for item in self.configurations:
+            if item.object == object_id and item.bank == bank:
+                return item.position
+        return None
 
+    def joint(self, object_id: str) -> ObjectJoint | None:
+        """The interpretation-level joint of this object's survivors, or None when it has none."""
+        for item in self.joints:
+            if item.object == object_id:
+                return item
+        return None
+
+
+Interpret = Callable[
+    [str, Sequence[str], tuple[FunctionChoice, ...], tuple[OperandChoice, ...]],
+    Interpretation | DroppedInterpretation,
+]
+"""One interpretation of one object (its id, its records, its function and operand choices): kept or dropped."""
+
+
+@overload
 def project(
     reading: CardReading,
     frame: Frame,
     objects: ObjectSet,
+    geometry: Mapping[Bank, BankGeometry],
     object_theory: ObjectTheory,
+    *,
+    quantities: Sequence[Quantity] = (),
+) -> Interpretations: ...
+@overload
+def project(
+    reading: CardReading,
+    frame: Frame,
+    objects: ObjectSet,
+    geometry: ObjectTheory,
+) -> Interpretations: ...
+def project(
+    reading: CardReading,
+    frame: Frame,
+    objects: ObjectSet,
+    geometry: Mapping[Bank, BankGeometry] | ObjectTheory,
+    object_theory: ObjectTheory | None = None,
+    *,
+    quantities: Sequence[Quantity] = (),
 ) -> Interpretations:
-    """Project each object's records through `object_theory` by constraint propagation. Pure; decides no residual."""
-    statements = {item.id: item for item in reading.statements}
-    relations = {item.id: item for item in reading.relations}
-    governing = {entry.record_id: entry.functions for entry in frame}
-    named = _named_functions(object_theory)
+    """Project each object's records through `object_theory` over the bank geometries. Pure; decides no residual.
 
-    survivors: list[Interpretation] = []
+    Given `geometry` (a `Bank` -> `BankGeometry` mapping) and `object_theory`: the configured form, over
+    configuration-cells (`quantities` are the typed quantities the reader parsed, attached to an object by the records
+    their `evidence` names). Given the object-theory alone in the fourth place: the compatibility form over four-state
+    masks (no quantities). Anything else raises `ProjectError` ("missing_object_theory" or "bad_arguments").
+    """
+    if isinstance(geometry, ObjectTheory):
+        if object_theory is not None or quantities:
+            raise ProjectError("bad_arguments")
+        return _project_signs(reading, frame, objects, geometry)
+    if object_theory is None:
+        raise ProjectError("missing_object_theory")
+    return _project_configured(
+        reading, frame, objects, geometry, object_theory, tuple(quantities)
+    )
+
+
+def _drive(
+    objects: ObjectSet,
+    object_theory: ObjectTheory,
+    relations: dict[str, Relation],
+    governing: dict[str, tuple[str, ...]],
+    interpret: Interpret,
+) -> tuple[dict[str, list[Interpretation]], list[DroppedInterpretation], list[str]]:
+    """Every object's interpretations, split into the survivors by object (in object order), the dropped, the unplaced."""
+    named = _named_functions(object_theory)
+    survivors: dict[str, list[Interpretation]] = {}
     dropped: list[DroppedInterpretation] = []
-    placements: list[ObjectBank] = []
     unplaced: list[str] = []
     for object_id in objects.object_ids:
         records = objects.attached_to(object_id)
@@ -217,31 +419,117 @@ def project(
             continue
         kept: list[Interpretation] = []
         for functions, operands in _choices(records, relations, governing, named):
-            outcome = _interpret(
-                object_id,
-                records,
-                statements,
-                relations,
-                governing,
-                functions,
-                operands,
-                object_theory,
-            )
+            outcome = interpret(object_id, records, functions, operands)
             if isinstance(outcome, Interpretation):
                 kept.append(outcome)
             else:
                 dropped.append(outcome)
         if kept:
-            survivors.extend(kept)
-            placements.extend(_union(object_id, kept))
+            survivors[object_id] = kept
         else:
             unplaced.extend(records)
+    return survivors, dropped, unplaced
+
+
+def _project_signs(
+    reading: CardReading,
+    frame: Frame,
+    objects: ObjectSet,
+    object_theory: ObjectTheory,
+) -> Interpretations:
+    """The compatibility form: four-state masks from the concepts' sign projections."""
+    statements = {item.id: item for item in reading.statements}
+    relations = {item.id: item for item in reading.relations}
+    governing = {entry.record_id: entry.functions for entry in frame}
+
+    def interpret(
+        object_id: str,
+        records: Sequence[str],
+        functions: tuple[FunctionChoice, ...],
+        operands: tuple[OperandChoice, ...],
+    ) -> Interpretation | DroppedInterpretation:
+        return _interpret(
+            object_id,
+            records,
+            statements,
+            relations,
+            governing,
+            functions,
+            operands,
+            object_theory,
+        )
+
+    survivors, dropped, unplaced = _drive(
+        objects, object_theory, relations, governing, interpret
+    )
     return Interpretations(
-        interpretations=tuple(survivors),
+        interpretations=tuple(item for kept in survivors.values() for item in kept),
         dropped=tuple(dropped),
-        placements=tuple(placements),
+        placements=tuple(
+            united
+            for object_id, kept in survivors.items()
+            for united in _union(object_id, kept)
+        ),
         unplaced=tuple(unplaced),
         object_theory_version=object_theory.object_theory_version,
+    )
+
+
+def _project_configured(
+    reading: CardReading,
+    frame: Frame,
+    objects: ObjectSet,
+    geometry: Mapping[Bank, BankGeometry],
+    object_theory: ObjectTheory,
+    quantities: tuple[Quantity, ...],
+) -> Interpretations:
+    """The configured form: configuration-cells narrowed by the concepts' restrictions, with the joint kept."""
+    statements = {item.id: item for item in reading.statements}
+    relations = {item.id: item for item in reading.relations}
+    governing = {entry.record_id: entry.functions for entry in frame}
+
+    def interpret(
+        object_id: str,
+        records: Sequence[str],
+        functions: tuple[FunctionChoice, ...],
+        operands: tuple[OperandChoice, ...],
+    ) -> Interpretation | DroppedInterpretation:
+        return _interpret_configured(
+            object_id,
+            records,
+            statements,
+            relations,
+            governing,
+            functions,
+            operands,
+            quantities,
+            geometry,
+            object_theory,
+        )
+
+    survivors, dropped, unplaced = _drive(
+        objects, object_theory, relations, governing, interpret
+    )
+    configurations: list[ObjectConfiguration] = []
+    joints: list[ObjectJoint] = []
+    for object_id, kept in survivors.items():
+        joint = _joint(object_id, kept, geometry)
+        joints.append(joint)
+        for bank in joint.banks:
+            position = joint.marginal(bank)
+            if position is not None:
+                configurations.append(ObjectConfiguration(object_id, bank, position))
+    return Interpretations(
+        interpretations=tuple(item for kept in survivors.values() for item in kept),
+        dropped=tuple(dropped),
+        placements=(),
+        unplaced=tuple(unplaced),
+        object_theory_version=object_theory.object_theory_version,
+        configurations=tuple(configurations),
+        joints=tuple(joints),
+        geometry_version="|".join(
+            sorted({g.geometry_version for g in geometry.values()})
+        ),
     )
 
 
@@ -357,8 +645,13 @@ def _slice(
     governing: dict[str, tuple[str, ...]],
     functions: dict[str, str],
     operands: tuple[OperandChoice, ...],
+    quantities: Sequence[Quantity] = (),
 ) -> tuple[ReadingSlice, dict[str, ReadingSlice]]:
-    """The object's slice under one interpretation, and each record's own one-record slice (for provenance)."""
+    """The object's slice under one interpretation, and each record's own one-record slice (for provenance).
+
+    `quantities` are the object's own (those whose evidence names one of its records); a record's one-record slice
+    holds those whose evidence names that record.
+    """
     by_relation: dict[str, dict[int, str]] = {}
     for choice in operands:
         by_relation.setdefault(choice.record, {})[choice.operand] = choice.candidate
@@ -380,20 +673,30 @@ def _slice(
         if record in statements:
             statement_list.append(statements[record])
             each[record] = ReadingSlice(
-                statements=(statements[record],), governing_functions=established
+                statements=(statements[record],),
+                governing_functions=established,
+                quantities=_named_by(quantities, record),
             )
         elif record in relations:
             resolved = _resolve_operands(relations[record], by_relation.get(record, {}))
             relation_list.append(resolved)
             each[record] = ReadingSlice(
-                relations=(resolved,), governing_functions=established
+                relations=(resolved,),
+                governing_functions=established,
+                quantities=_named_by(quantities, record),
             )
     whole = ReadingSlice(
         relations=tuple(relation_list),
         statements=tuple(statement_list),
         governing_functions=frozenset(every),
+        quantities=tuple(quantities),
     )
     return whole, each
+
+
+def _named_by(quantities: Sequence[Quantity], record: str) -> tuple[Quantity, ...]:
+    """The quantities whose evidence names this record."""
+    return tuple(item for item in quantities if record in item.evidence)
 
 
 def _asserted(
@@ -510,6 +813,123 @@ def _interpret(
 
 
 # ---------------------------------------------------------------------------------------------------
+# One interpretation, over configuration-cells
+# ---------------------------------------------------------------------------------------------------
+
+
+def _bank_geometry(geometry: Mapping[Bank, BankGeometry], bank: Bank) -> BankGeometry:
+    """The bank's geometry; a restriction on a bank the mapping lacks is a seed/geometry mismatch and raises."""
+    found = geometry.get(bank)
+    if found is None:
+        raise ProjectError("no_bank_geometry")
+    return found
+
+
+def _restriction_records(
+    concept: ConceptDef,
+    bank: Bank,
+    restriction: Restriction,
+    facts: tuple[Fact, ...],
+    each: dict[str, ReadingSlice],
+) -> tuple[str, ...]:
+    """The records behind a contraction: those satisfying a constitutive condition or a matching rule's `when`, or
+    named as evidence by a fact the concept established."""
+    conditions: list[Condition] = list(concept.constitutive)
+    for rule in concept.restrictions:
+        if (
+            rule.bank == bank
+            and rule.kind == restriction.kind
+            and rule.target == restriction.target
+            and rule.sign == restriction.sign
+            and rule.values == restriction.values
+            and rule.relation == restriction.relation
+        ):
+            conditions.extend(rule.when)
+    cited = {
+        name
+        for fact in facts
+        if fact.evidence and fact.evidence[0] == concept.id
+        for name in fact.evidence[1:]
+    }
+    return tuple(
+        record
+        for record, single in each.items()
+        if record in cited or any(holds(condition, single) for condition in conditions)
+    )
+
+
+def _interpret_configured(
+    object_id: str,
+    records: Sequence[str],
+    statements: dict[str, Statement],
+    relations: dict[str, Relation],
+    governing: dict[str, tuple[str, ...]],
+    functions: tuple[FunctionChoice, ...],
+    operands: tuple[OperandChoice, ...],
+    quantities: tuple[Quantity, ...],
+    geometry: Mapping[Bank, BankGeometry],
+    object_theory: ObjectTheory,
+) -> Interpretation | DroppedInterpretation:
+    chosen = {item.record: item.function for item in functions}
+    own = tuple(item for item in quantities if set(records) & set(item.evidence))
+    whole, each = _slice(
+        records, statements, relations, governing, chosen, operands, own
+    )
+    asserted, satisfied = _asserted(object_theory, whole)
+
+    clash = _clash(object_theory, asserted)
+    if clash:
+        return DroppedInterpretation(
+            object_id, functions, operands, MUTUAL_EXCLUSION, clash
+        )
+
+    holding = [c for c in object_theory.concepts if c.id in satisfied]
+    facts = derive_facts(
+        tuple(fact for c in holding for fact in establish_facts(c, whole)),
+        object_theory,
+    )
+    positions: dict[Bank, PositionCell] = {}
+    made: list[RestrictionProvenance] = []
+    for concept in holding:
+        established = tuple(
+            f for f in facts if f.evidence and f.evidence[0] == concept.id
+        )
+        for bank, restriction in restrictions_of(concept, whole, object_theory):
+            bank_geometry = _bank_geometry(geometry, bank)
+            opened = positions[bank] if bank in positions else cell.start(bank_geometry)
+            narrowed = cell.intersect(opened, region(bank_geometry, restriction))
+            if cell.empty(narrowed):
+                return DroppedInterpretation(
+                    object_id, functions, operands, EMPTY_CELL, bank.value
+                )
+            positions[bank] = narrowed
+            made.append(
+                RestrictionProvenance(
+                    concept.id,
+                    bank,
+                    restriction,
+                    _restriction_records(concept, bank, restriction, established, each),
+                )
+            )
+    return Interpretation(
+        object=object_id,
+        functions=functions,
+        operands=operands,
+        concepts=tuple(c.id for c in object_theory.concepts if c.id in asserted),
+        cells=(),
+        provenance=(),
+        facts=facts,
+        configurations=tuple(
+            ConfiguredBank(bank, position)
+            for bank, position in sorted(
+                positions.items(), key=lambda kv: _BANK_ORDER[kv[0]]
+            )
+        ),
+        restrictions=tuple(made),
+    )
+
+
+# ---------------------------------------------------------------------------------------------------
 # Across survivors
 # ---------------------------------------------------------------------------------------------------
 
@@ -532,17 +952,57 @@ def _union(object_id: str, kept: Sequence[Interpretation]) -> tuple[ObjectBank, 
     return tuple(united)
 
 
+def _joint(
+    object_id: str,
+    kept: Sequence[Interpretation],
+    geometry: Mapping[Bank, BankGeometry],
+) -> ObjectJoint:
+    """The joint of one object's survivors: each survivor's cell for every bank some survivor restricted.
+
+    A survivor that did not restrict a bank holds the bank's opening (`cell.start`). One row per survivor, one cell per
+    bank: the product of the banks' marginals is never formed.
+    """
+    banks = tuple(
+        sorted(
+            {item.bank for survivor in kept for item in survivor.configurations},
+            key=lambda b: _BANK_ORDER[b],
+        )
+    )
+    return ObjectJoint(
+        object_id,
+        banks,
+        tuple(
+            tuple(_held(survivor, bank, geometry) for bank in banks)
+            for survivor in kept
+        ),
+    )
+
+
+def _held(
+    survivor: Interpretation, bank: Bank, geometry: Mapping[Bank, BankGeometry]
+) -> PositionCell:
+    """The survivor's cell for the bank, or the bank's opening when it did not restrict it."""
+    held = survivor.position(bank)
+    return held if held is not None else cell.start(geometry[bank])
+
+
 __all__ = [
     "DROP_REASONS",
     "EMPTY_CELL",
     "MUTUAL_EXCLUSION",
     "BankCell",
+    "ConfiguredBank",
     "DroppedInterpretation",
     "FunctionChoice",
     "Interpretation",
     "Interpretations",
     "ObjectBank",
+    "ObjectConfiguration",
+    "ObjectJoint",
     "OperandChoice",
+    "ProjectError",
     "ProjectionProvenance",
+    "Query",
+    "RestrictionProvenance",
     "project",
 ]
