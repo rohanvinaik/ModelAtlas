@@ -106,3 +106,17 @@ Acceptance MUST verify, per dimension (subject-binding, projection, sign, transf
 #### Scenario: a thin seed passes acceptance with mostly residuals
 - **WHEN** the engine runs under the thin seed against the acceptance cards
 - **THEN** it passes if every placement is structural and every residual honest, even though most content is residual.
+
+### Requirement: Bank bipolarity makes an impossible negative unrepresentable
+Each bank MUST be opened as bipolar or unipolar per `BANK_BIPOLARITY` (bipolar: CAPABILITY, QUALITY, EFFICIENCY, COMPATIBILITY, DOMAIN; unipolar: ARCHITECTURE, LINEAGE, TRAINING). A unipolar bank's cell MUST open without NEG, so a projection asserting NEG on it narrows the cell to the empty mask. The engine MUST treat that empty mask as an inconsistent interpretation (dropped) or, when no interpretation survives, a residual — never a forced sign and never a crash.
+
+#### Scenario: a negative projection on a unipolar bank does not place
+- **WHEN** an interpretation would project NEG onto a unipolar bank (e.g. LINEAGE)
+- **THEN** that interpretation narrows the bank cell to the empty mask and is dropped; if no interpretation survives for the record, it becomes a residual, and no NEG is ever written to a unipolar bank.
+
+### Requirement: A property crosses a transformation edge only on the object-theory's warrant
+Across a construction-history edge (the reader's four lineage kinds), a projection established on the base object MUST transfer to the derived object only where the object-theory marks that projection as travelling across that edge-kind (`Projection.travels_across`). Absent that warrant, the derived object's corresponding cell MUST stay open — never inherited and never a fabricated ZERO.
+
+#### Scenario: an unwarranted base property does not reach the derived object
+- **WHEN** a base object has an established projection whose `travels_across` does not include the edge-kind linking it to a derived object
+- **THEN** the derived object's corresponding cell stays open, distinct from an explicit ZERO and from the base's sign.
