@@ -26,7 +26,7 @@ acceptance); source engine: the Story Engine Stage-2 reader (exact paths in the 
 
 ## 2. Wave 2 — topology, contexts, subject-binding (needs Wave 1)
 
-- [ ] 2.1 F2a — the card section table + topology anchors. `cards/sections.py`: the closed card section
+- [x] 2.1 F2a — the card section table + topology anchors. `cards/sections.py`: the closed card section
   table (DESCRIPTION/USAGE/TRAINING/EVALUATION/LIMITATIONS/INTENDED_USE/LICENSE/CITATION/FILES/COMPATIBILITY/
   CREDITS; UNKNOWN → UNRESOLVED kept) + the ten-function topology-anchor hypotheses (porting
   `topology_anchors`' mechanism; abstention kept, never guessed). Verify: a known heading maps to its
