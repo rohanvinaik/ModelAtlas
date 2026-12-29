@@ -22,8 +22,8 @@ The engine MUST consume the reader's recognized card type and per-region disclos
 - **WHEN** an identical phrase appears once under a capability function and once under a limitations function
 - **THEN** the engine interprets each according to its recognized function, not identically.
 
-### Requirement: Projection by constraint propagation
-For each statement or relation, the engine MUST determine the bank(s) it bears on and the sign at each projection from the relation's semantics over the object-theory, and MUST narrow the entity's bank cells by `cell.intersect` (narrowing only). Where more than one interpretation survives, each cell MUST retain the states possible under any surviving interpretation (union across alternatives), and a bank MAY resolve while another remains open. A sign MUST belong to the proposition at its own projection; a negative sign at one projection MUST NOT reverse an association at another.
+### Requirement: Projection by constraint propagation over a configuration-cell
+A bank's cell MUST be a possibility set of admissible **configurations** of that bank's geometry — not a set of named points — so that establishing a further property never contradicts an earlier one and more knowledge never reads as more uncertainty. For each satisfied concept the object-theory MUST yield a **restriction** on admissible positions (direction / exact / depth-bound / depth-interval / path-prefix / node-membership / exclusion / neutrality / silence), computed from the established facts, which the geometry compiles to a region; the engine MUST narrow the cell by `intersect(cell, region)` (narrowing only, the only mutation). Where more than one interpretation survives, the engine MUST retain the configurations possible under any survivor AND the interpretation-level joint cross-bank structure (the per-bank union alone MUST NOT admit a cross-bank combination no survivor allows); a bank MAY resolve while another stays open. The sign, depth and path are projections of the resolved cell; a negative sign at one projection MUST NOT reverse an association at another, and negative evidence about a property MUST NOT be read as the bank's negative pole.
 
 #### Scenario: a limitation does not reverse the domain association
 - **WHEN** a card states a limitation on a capability for a model it also situates in a subject domain
@@ -32,6 +32,14 @@ For each statement or relation, the engine MUST determine the bank(s) it bears o
 #### Scenario: an undecided bank stays open rather than guessing
 - **WHEN** two interpretations survive that disagree about one bank's sign but agree on another
 - **THEN** the agreed bank resolves and the disagreed bank retains both signs' states (open), with neither ZERO nor SILENT standing in for the ignorance.
+
+#### Scenario: a second membership does not contradict the first
+- **WHEN** a membership bank establishes one property (e.g. a domain) and later establishes a second
+- **THEN** the cell narrows to configurations holding both, and the second establishment neither contradicts the first nor increases the apparent uncertainty.
+
+#### Scenario: the per-bank union does not admit a forbidden cross-bank combination
+- **WHEN** two interpretations survive, one placing banks A,B at (a₁,b₁) and the other at (a₂,b₂)
+- **THEN** the engine retains the joint {(a₁,b₁),(a₂,b₂)} and MUST NOT admit (a₁,b₂) or (a₂,b₁) merely because each appears in a marginal.
 
 ### Requirement: Objects, including configurations
 The engine MUST build objects from the participant roster and construction-history graph — the disclosed model, its configurations, and artifacts under transformation — and MUST attach an observation to the object it concerns. A configuration (a subject shared by several observations, e.g. a hardware requirement reported together with a score) MUST be representable as a single object distinct from the bare union of its per-bank anchors.
@@ -72,12 +80,30 @@ The production object-theory seed MUST be a thin, general account over a represe
 - **WHEN** the seed is inspected
 - **THEN** no concept is defined by a list of literal phrases that map to a bank; each is defined by constitutive relationships the reader's structure can satisfy.
 
-### Requirement: The eight banks are closed
-The engine MUST NOT add, remove, rename, or re-scope any of the eight banks. A consequential distinction that no bank can accommodate MUST surface as a residual, never be forced into a bank.
+### Requirement: The eight banks are closed; this encode covers the seven card-readable ones
+The engine MUST NOT add, remove, rename, or re-scope any of the eight banks. This encode produces positions for the SEVEN card-readable banks (ARCHITECTURE, CAPABILITY, EFFICIENCY, COMPATIBILITY, LINEAGE, DOMAIN, TRAINING); QUALITY is computed by `derive.py` and MUST be left untouched by this change. A consequential distinction that no bank can accommodate MUST surface as a residual, never be forced into a bank.
 
 #### Scenario: a respect no bank covers becomes a residual
-- **WHEN** a card makes a distinction along a respect none of the eight banks represents
+- **WHEN** a card makes a distinction along a respect none of the banks represents
 - **THEN** the engine emits a residual for it and places nothing in any bank on its account.
+
+#### Scenario: QUALITY is not written by the card encode
+- **WHEN** the card encode runs
+- **THEN** it emits no QUALITY position; QUALITY remains produced solely by `derive.py`.
+
+### Requirement: Each bank's geometry composes the four structure kinds
+Each bank's geometry MUST be expressed as a composition of a small algebra of structure kinds — magnitude (ordered points around a reference), path (ordered, possibly branching specialisation/progression), membership (an open set of coexisting properties), and graph (entities + typed edges with instance-grounded distances) — defined content-free in `geometry.py` and composed per bank by the authored geometry seed. A membership structure MUST carry an explicit open/closed-enumeration flag, and an incomplete enumeration MUST keep a `≥ depth k` claim indeterminate while a deeper point is unnamed. The sign/depth/path row MUST be a lossy navigation view of the authoritative full cell, materialized under each bank's navigation rule.
+
+#### Scenario: a composite bank varies its parts independently
+- **WHEN** a model is at the size reference of EFFICIENCY but quantized and long-context
+- **THEN** its size coordinate reads zero while its quantization and context memberships are established, with no contradiction.
+
+### Requirement: Typed-field and quantity decoding is legitimate; only prose matching is retired
+Reading a typed configuration field or parsed quantity by its schema/numeric semantics (e.g. `model_type`, a head-count relationship, a parameter count) is legitimate deterministic decoding and MUST be retained. Only prose-synonym and regex matching over free text (the retired `claims.py` facets and `extraction/patterns.py`) is forbidden. A node's name is the identifier of a conclusion, never the means of recognizing it.
+
+#### Scenario: an architectural property is decoded from config, not matched in prose
+- **WHEN** a config establishes grouped-query attention through its query vs key/value head counts, and the card's prose never names it
+- **THEN** the engine establishes grouped-query attention from the typed fields, and would not have established it from a prose word match.
 
 ### Requirement: The residual census instrument
 A corpus-scale census MUST run the placement engine over a corpus or sample, collect the residuals, and export them grouped for hand analysis, including grouping by genealogy (families descended from a common base). The census MUST be read-only over the capture store apart from its own export, and MUST decide nothing about growth.
