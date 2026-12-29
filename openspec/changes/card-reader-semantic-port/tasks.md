@@ -69,12 +69,12 @@ acceptance); source engine: the Story Engine Stage-2 reader (exact paths in the 
 
 ## 4. Wave 4 — reconcile, cross-occurrence, closure, entry (needs Wave 3)
 
-- [ ] 4.1 F5 — reconcile + cross-occurrence reconciler. `cards/reconcile.py`: port `reconcile_reads`
+- [x] 4.1 F5 — reconcile + cross-occurrence reconciler. `cards/reconcile.py`: port `reconcile_reads`
   (occurrence-level, explicit-context wins / COMPETING_SCOPE); add the YAML↔body cross-occurrence reconciler
   (compare established participants/predicates/operands/polarity/conditions; keep both occurrences; expose
   the conflict; withhold the disputed position). Verify: the §9 front-matter-vs-body lineage-conflict
   perturbation; gate.
-- [ ] 4.2 F6 — the closure, residuals, and entry. `cards/read.py` (rebuild): the `_close_reading` fixpoint
+- [x] 4.2 F6 — the closure, residuals, and entry. `cards/read.py` (rebuild): the `_close_reading` fixpoint
   (re-read a unit when its context changes; reconstruct the dependent graph; stable ids) + typed residuals +
   the `read_card → CardReading` orchestration (structure → sections → units → channel readers → relations →
   reconcile → closure → residuals). `claims.py`'s token-matcher is no longer the semantic authority (its
