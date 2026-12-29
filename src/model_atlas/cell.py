@@ -74,7 +74,7 @@ def start(bipolar: bool | BankGeometry) -> int | PositionCell:
     """The opening cell before any evidence.
 
     Given a bool: the four-state mask. A bipolar bank starts with all four states. A unipolar
-    bank has no declared negative pole, so it starts without NEG and can never be -1 (Rohan's
+    bank has no declared negative pole, so it starts without NEG and can never be -1 (the maintainer's
     rule F040).
 
     Given a `BankGeometry`: the configuration-cell holding the whole admissible space `X_B`
