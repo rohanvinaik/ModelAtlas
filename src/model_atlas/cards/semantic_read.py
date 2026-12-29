@@ -68,8 +68,8 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 
 from ..contract import EvidenceType, Provenance
 from ..standing import Resolution, Status
@@ -120,12 +120,23 @@ class CardReading:
 
     Every statement's subject is a participant of the roster. A residual is a span the reader could not settle, with
     its verbatim source and the alternatives that survive.
+
+    The recognition scaffold (additive; both default empty, and neither takes part in equality or hashing, so a
+    reading's identity is that of the four fields above). `governing_context` maps a record's id (a statement's, a
+    relation's, a residual's) to the id of the context that governs it; a record the reader placed in no context
+    (a front-matter statement, a relation or residual that names none) is absent. `context_functions` maps a
+    context's id to `(its candidate functions in sections.FUNCTIONS order, its standing)`; it holds every context of
+    the card.
     """
 
     statements: tuple[Statement, ...]
     relations: tuple[Relation, ...]
     residuals: tuple[Residual, ...]
     reader_version: str
+    governing_context: Mapping[str, str] = field(default_factory=dict, compare=False, hash=False)
+    context_functions: Mapping[str, tuple[tuple[str, ...], str]] = field(
+        default_factory=dict, compare=False, hash=False
+    )
 
 
 @dataclass(frozen=True)
@@ -331,8 +342,11 @@ def _read_contexts(env: Environment, readers: Sequence[tuple[str, Reader]]) -> d
     }
 
 
-def _assemble(env: Environment, reads: dict[str, list[tuple[str, Read]]], units: _Units) -> Read:
-    """The graph of the reads: reconciled in the governing contexts, then across occurrences.
+def _assemble(
+    env: Environment, reads: dict[str, list[tuple[str, Read]]], units: _Units
+) -> tuple[Read, dict[str, str]]:
+    """The graph of the reads: reconciled in the governing contexts, then across occurrences; and the context that
+    governs each statement the contexts read (statement id to context id).
 
     The graph is built from `reads` alone, so a context that was read again leaves nothing of its old reading behind.
     """
@@ -372,7 +386,7 @@ def _assemble(env: Environment, reads: dict[str, list[tuple[str, Read]]], units:
                 if item.id not in seen[key]:
                     seen[key].add(item.id)
                     whole[key].append(item)
-    return reconcile_occurrences(whole, roster=env.roster, observations=observations)
+    return reconcile_occurrences(whole, roster=env.roster, observations=observations), statement_owner
 
 
 GENERAL_READER = "governed"
@@ -559,6 +573,8 @@ class ClosedReading:
     graph: Read
     roster: Roster
     rounds: tuple[Round, ...]
+    statement_owner: Mapping[str, str] = field(default_factory=dict)
+    """Statement id to the id of the context that governs it, from the final pass (empty when not threaded)."""
 
 
 def close_reading(
@@ -579,10 +595,10 @@ def close_reading(
     reads = _read_contexts(env, readers)
     rounds: list[Round] = []
     while True:
-        graph = _assemble(env, reads, units)
+        graph, owner = _assemble(env, reads, units)
         grown = extend_roster(env.roster, graph["statements"], structure.observations)
         if grown is env.roster:
-            return ClosedReading(graph, env.roster, tuple(rounds))
+            return ClosedReading(graph, env.roster, tuple(rounds), owner)
         names = tuple(item.id for item in grown.participants[len(env.roster.participants) :])
         env = Environment(structure, readings, grown)
         fresh = _read_contexts(env, readers)
@@ -643,6 +659,26 @@ def _frontmatter(text: str, roster: Roster) -> list[Statement]:
     return bound
 
 
+def _scaffold(
+    readings: ContextReading, owner: Mapping[str, str], statements: Sequence[Statement], graph: Read, residuals: Sequence[Residual]
+) -> tuple[dict[str, str], dict[str, tuple[tuple[str, ...], str]]]:
+    """The recognition scaffold: the governing context of each record, and the functions and standing of each context.
+
+    A statement's context is that the closure placed it in; a relation's and a residual's is its own `context`. A
+    record with no governing context is left out.
+    """
+    known = {context.id for context in readings.contexts}
+    governing: dict[str, str] = {}
+    for statement in statements:
+        if statement.id in owner:
+            governing[statement.id] = owner[statement.id]
+    for item in (*graph["relations"], *residuals):
+        if item.context in known:
+            governing[item.id] = item.context
+    functions = {context.id: (tuple(context.functions), context.standing) for context in readings.contexts}
+    return governing, functions
+
+
 def read_semantic_card(card_text: str, model_id: str | None = None) -> CardReading:
     """The semantic reading of `card_text`. The same card gives the same reading.
 
@@ -659,11 +695,14 @@ def read_semantic_card(card_text: str, model_id: str | None = None) -> CardReadi
     statements = sorted(graph["statements"], key=lambda item: (*_span_order(item.span), item.id))
     relations = sorted(graph["relations"], key=lambda item: (*_span_order(item.span), item.id))
     residuals = sorted([*graph["residuals"], *unread], key=lambda item: (*_span_order(item.span), item.id))
+    governing, functions = _scaffold(readings, closed.statement_owner, statements, graph, residuals)
     return CardReading(
         statements=(*_frontmatter(text, closed.roster), *statements),
         relations=tuple(relations),
         residuals=tuple(residuals),
         reader_version=READER_VERSION,
+        governing_context=governing,
+        context_functions=functions,
     )
 
 
