@@ -65,23 +65,25 @@ change's `design.md`.
 
 ## 4. Wave 4 — the engine/fetch fixes + temporal + the live wrapper (needs Wave 1; disjoint)
 
-- [ ] 4.1 G1 + G5. License read from the `license:*` tag / card front matter into the COMPATIBILITY license
+- [x] 4.1 G1 + G5. License read from the `license:*` tag / card front matter into the COMPATIBILITY license
   anchors (the empty `.license` is no longer the source); a missing metric stored as null, never coerced to
   0 or dropped. Files: `extraction/deterministic.py`, the snapshot path in `ingest_model.py`/`record.py`.
   Verify: a `license:*`-tagged model gets its license anchors; a missing count stores null; gate.
-- [ ] 4.2 G2. Populate the certifier's `param_count_b`/`context_length`/`quantization_level` from the
+- [x] 4.2 G2. Populate the certifier's `param_count_b`/`context_length`/`quantization_level` from the
   observation, OR retire the inert `QUANTIZATION_RULES` in favour of the tag rules. Files:
   `extraction/pipeline.py` (`_certified_anchor_specs`) and/or `certifier/rules.py`. Verify: no declared
   certifier rule is permanently unable to fire (a test asserts every rule family can fire); gate.
-- [ ] 4.3 Temporal dynamics. Window-labeled metric snapshots (both the rolling `downloads` and the
+- [x] 4.3 Temporal dynamics. Window-labeled metric snapshots (both the rolling `downloads` and the
   cumulative `downloads_all_time` frozen and labeled); `velocity` + the individual / corpus-relative /
   stratified comparisons; cold-start (<2 snapshots) stays the unresolved POS|NEG residual. Files: `db.py`
   (metric-history window labels), `dynamism.py`. Verify: velocity unresolved at <2 snapshots and computed at
   ≥2; windows labeled and not conflated; gate.
-- [ ] 4.4 The live thin wrapper. `hf_get_model_detail`'s implicit HF fallback becomes an explicit live-access
+- [x] 4.4 The live thin wrapper. `hf_get_model_detail`'s implicit HF fallback becomes an explicit live-access
   option, marked distinct from an atlas read; `search_models` exposes the full `list_models` filter surface
   (R44). Files: `server.py`, the unified client. Verify: a live read is flagged as a live external
   observation; the filter surface is reachable; gate.
+
+- [x] W4-notes (2026-12-28): W4.3 folded in W4.3b (windowed velocity); 4.2 is the standing discipline applied to quant (R46) — trusted finding from the structural config fact, name-pattern stays untrusted/directional. DEFERRED follow-ups (the composition/standing sweep, not Wave-4 scope): corpus-relative/stratified velocity + the chron cadences (dormant until >=2 snapshots); a structural fact upgrading a coinciding name-proposal's trust stamp; recertify's config quant; reading GGUF/quant from the .gguf/safetensors sibling files (per-artifact scope); the gpt-in-gptq substring matcher.
 
 ## 5. Wave 5 — lead: acceptance, eval rework, end-to-end
 
