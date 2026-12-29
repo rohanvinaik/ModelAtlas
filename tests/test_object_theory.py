@@ -36,6 +36,7 @@ from model_atlas.cards.object_theory import (
     load_object_theory,
     project_concept,
     projection_travels,
+    restriction_travels,
     restrictions_of,
     satisfies,
 )
@@ -964,3 +965,56 @@ def test_the_fixture_names_no_real_bank_content() -> None:
     names |= {d["id"] for d in ot._FIXTURE_DATA["derivations"]}
     assert all(n.startswith("fixture") for n in names)
     assert all(r["target"].startswith("fixture-") for r in quantified["restrictions"])
+
+
+def test_restriction_travels_exactly_for_the_listed_edge_kinds() -> None:
+    capability, domain = _quantified().restrictions
+    assert capability.travels_across == frozenset({"quantized_from"})
+    assert restriction_travels(capability, "quantized_from")
+    for kind in ("derived_from", "finetuned_from", "merged_from", "", "unknown"):
+        assert not restriction_travels(capability, kind)
+    assert domain.travels_across == frozenset()
+    assert not any(
+        restriction_travels(domain, k)
+        for k in ("derived_from", "finetuned_from", "merged_from", "quantized_from")
+    )
+
+
+def test_restriction_rule_travels_across_defaults_empty_and_changes_no_restriction() -> None:
+    rule = RestrictionRule(Bank.DOMAIN, "node_membership", "fixture-membership", values=("v",))
+    assert rule.travels_across == frozenset()
+    travelling = RestrictionRule(
+        Bank.DOMAIN,
+        "node_membership",
+        "fixture-membership",
+        values=("v",),
+        travels_across=frozenset({"derived_from"}),
+    )
+    assert travelling.restriction(None, None) == rule.restriction(None, None)
+
+
+def test_loader_reads_and_validates_restriction_travels_across() -> None:
+    data = copy.deepcopy(ot._FIXTURE_DATA)
+    data["concepts"][-1]["restrictions"][1]["travels_across"] = ["merged_from"]
+    theory = load_object_theory(data)
+    rules = _concept(theory, "fixture.quantified").restrictions
+    assert rules[1].travels_across == frozenset({"merged_from"})
+    assert rules[0].travels_across == frozenset({"quantized_from"})
+    data["concepts"][-1]["restrictions"][1]["travels_across"] = [""]
+    with pytest.raises(ObjectTheoryError, match="bad_edge_kind"):
+        load_object_theory(data)
+    data["concepts"][-1]["restrictions"][1]["travels_across"] = "merged_from"
+    with pytest.raises(ObjectTheoryError):
+        load_object_theory(data)
+
+
+def test_a_travelling_restriction_does_not_change_what_a_concept_yields() -> None:
+    concept = _quantified()
+    plain = copy.deepcopy(ot._FIXTURE_DATA)
+    for rule in plain["concepts"][-1]["restrictions"]:
+        rule.pop("travels_across", None)
+    bare = _concept(load_object_theory(plain), "fixture.quantified")
+    reading_slice = _quantified_slice()
+    assert restrictions_of(concept, reading_slice, fixture_object_theory()) == restrictions_of(
+        bare, reading_slice, load_object_theory(plain)
+    )

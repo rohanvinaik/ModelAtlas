@@ -12,7 +12,8 @@ a small, deliberately generic theory for tests, labelled as such; it is not a pr
 A concept's conditions may also test the governing disclosure function of the record that carries the
 evidence (`FunctionCondition`), supplied by the caller in the slice; and a projection names the
 construction-history edge-kinds across which it transfers to a derived object (`travels_across`,
-read through `projection_travels`).
+read through `projection_travels`); so does a restriction rule (`RestrictionRule.travels_across`, read through
+`restriction_travels`).
 
 A projection's sign is one of `SIGN_CODES` ("POS", "NEG", "ZERO"). SILENT is the absence of
 evidence, decided downstream; a projection never yields it.
@@ -292,6 +293,10 @@ class RestrictionRule:
     it yields. `lo_from` / `hi_from` name a fact property whose value becomes `lo` / `hi`, overriding
     the static field; the rule applies only when that fact is present and its value is a whole,
     non-negative number of a non-range exactness. `when` conditions must all hold in the slice.
+
+    `travels_across` is the set of construction-history edge-kinds across which this restriction,
+    held by a base object, transfers to a derived object (read through `restriction_travels`);
+    empty (the default) means it transfers across none.
     """
 
     bank: Bank
@@ -305,10 +310,13 @@ class RestrictionRule:
     lo_from: str = ""
     hi_from: str = ""
     when: tuple[Condition, ...] = ()
+    travels_across: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if not isinstance(self.bank, Bank):
             raise ObjectTheoryError("bad_bank")
+        if not all(isinstance(kind, str) and kind for kind in self.travels_across):
+            raise ObjectTheoryError("bad_edge_kind")
         if self.kind not in RESTRICTION_KINDS:
             raise ObjectTheoryError("bad_restriction_kind")
         try:
@@ -487,6 +495,11 @@ def sign_of_projection(projection: Projection, established: Established) -> str:
 def projection_travels(projection: Projection, edge_kind: str) -> bool:
     """Whether the projection transfers across a construction-history edge of this kind."""
     return edge_kind in projection.travels_across
+
+
+def restriction_travels(rule: RestrictionRule, edge_kind: str) -> bool:
+    """Whether the restriction rule transfers across a construction-history edge of this kind."""
+    return edge_kind in rule.travels_across
 
 
 def project_concept(
@@ -673,6 +686,7 @@ _RESTRICTION_KEYS = frozenset(
         "lo_from",
         "hi_from",
         "when",
+        "travels_across",
     }
 )
 _DERIVATION_KEYS = frozenset({"id", "output", "inputs", "op", "unit"})
@@ -698,7 +712,7 @@ def load_object_theory(data: Mapping[str, Any]) -> ObjectTheory:
     `"travels_across": [edge_kind, ...]`. A concept may also carry `"facts": [{"property": str,
     "quantity": str, "unit": str}]` and `"restrictions": [{"bank": str, "kind": str, "target": str,
     "sign": str, "values": [str, ...], "relation": str, "lo": int, "hi": int, "lo_from": str,
-    "hi_from": str, "when": [condition, ...]}]`; the theory may carry `"derivations": [{"id": str,
+    "hi_from": str, "when": [condition, ...], "travels_across": [edge_kind, ...]}]`; the theory may carry `"derivations": [{"id": str,
     "output": str, "inputs": [str, ...], "op": str, "unit": str}]`. Any malformed or unknown part
     raises `ObjectTheoryError` with a short code.
     """
@@ -800,6 +814,9 @@ def _restriction_rule(item: object) -> RestrictionRule:
         lo_from=_text(node.get("lo_from", ""), "bad_property"),
         hi_from=_text(node.get("hi_from", ""), "bad_property"),
         when=_conditions(node.get("when", ())),
+        travels_across=frozenset(
+            _ids(node.get("travels_across", ()), "bad_edge_kind")
+        ),
     )
 
 
@@ -971,6 +988,7 @@ _FIXTURE_DATA: dict[str, Any] = {
                     "target": "fixture-magnitude",
                     "sign": "POS",
                     "hi_from": "fixture.fact_ab",
+                    "travels_across": ["quantized_from"],
                 },
                 {
                     "bank": "DOMAIN",

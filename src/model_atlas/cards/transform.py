@@ -1,34 +1,41 @@
-"""Transformation-property-preservation (card-position-encode, design section 4, stage 4).
+"""Transformation-property-preservation over configuration-cells (card-position-encode, design section 5, stage 5).
 
-`preserve(interpretations, objects, object_theory)` carries the projections of a base object across the
+`preserve(interpretations, objects, geometry, object_theory)` carries the restrictions a base object holds across the
 construction-history edges of one reading to the objects derived from it, where the object-theory warrants it, and
-nowhere else. It is mechanism over the object-theory it is given: it writes no concept content and decides no
-transformation's meaning. Which projection travels across which edge-kind is the theory's
-(`Projection.travels_across`, read through `object_theory.projection_travels`); this module only transfers, narrows,
-prunes and unions.
+nowhere else. It is mechanism over the geometry and the object-theory it is given: it writes no concept content and
+decides no transformation's meaning. Which restriction travels across which edge-kind is the theory's
+(`RestrictionRule.travels_across`, read through `object_theory.restriction_travels`); what a restriction admits is the
+geometry's (`geometry.region`); this module only transfers, narrows, prunes and unions.
 
-It consumes stage 3's output (`project.Interpretations`). The projections a surviving interpretation already holds are
-the ones the projection stage established with the recognition frame, so a function-gated concept is included; they are
-read from each interpretation's provenance, never re-derived with `satisfies` or `project_concept`. The types
-`Interpretations`, `Interpretation`, `ProjectionProvenance`, `BankCell` and `DroppedInterpretation` are the projection
-stage's and are reused unchanged.
+It consumes the projection stage's output (`project.Interpretations`, the configured form) and does not re-derive
+anything: the restrictions a surviving interpretation holds (`Interpretation.restrictions`: concept, bank, restriction,
+records) are the ones the projection stage established with the recognition frame, so a function-gated concept is
+included. The types `Interpretations`, `Interpretation`, `ConfiguredBank`, `RestrictionProvenance`,
+`DroppedInterpretation`, `ObjectConfiguration` and `ObjectJoint` are the projection stage's and are reused unchanged.
 
 The edges. Each `Transformation` of the `ObjectSet` is a construction-history edge: its `kind` (the reader's lineage
 kind: `derived_from`, `finetuned_from`, `merged_from`, `quantized_from`) names what the edge is, `base` the object it came
 from, `derived` the object that came of it. An edge is crossed once, bases before the objects derived from them, so a
-projection that reached an object by one edge can cross the next (a chain). An edge whose base or derived is not an
-object of the set, or that joins an object to itself, carries nothing. An edge-kind that no projection lists in
+restriction that reached an object by one edge can cross the next (a chain). An edge whose base or derived is not an
+object of the set, or that joins an object to itself, carries nothing. An edge-kind that no restriction rule lists in
 `travels_across` carries nothing (including a kind that is not one of the four).
 
 One crossing. For an edge and one surviving interpretation of the derived object (`d`) paired with one surviving
-interpretation of the base (`b`), every projection `b` holds (each entry of its provenance, with its effective sign) is
-looked up in the object-theory (the concept's projection on that bank, matched by position among the concept's entries
-in provenance, which `project` writes in projection order, falling back to the concept's first projection on that
-bank). If `projection_travels(projection, edge.kind)` is False the projection is not transferred, and `d`'s cell for that
-bank is left exactly as it was: never inherited, never set to ZERO. If it is True the cell of `d` for that bank (opened
-with `cell.start(BANK_BIPOLARITY[bank])` when `d` has none) is narrowed with `cell.intersect` to the state of the sign
-(POS, NEG or ZERO, never SILENT); a mask 0 drops the pairing as `empty_cell`, exactly as the projection stage does. The
-transferred projection is appended to `d`'s provenance with the base's concept, bank, sign and records.
+interpretation of the base (`b`), every restriction `b` holds is looked up in the object-theory: the rules of its
+concept that yield it (same bank, kind, target, sign, values and relation; a bound equal to the rule's own, or any bound
+where the rule takes it from a fact). The restriction travels if `restriction_travels(rule, edge.kind)` holds for any
+such rule; a restriction no rule is found for (an unknown concept) has no warrant and does not travel.
+
+- PRESERVE: the cell of `d` for the bank (opened with `cell.start(geometry[bank])` when `d` has none) is narrowed with
+  `cell.intersect(cell, region(geometry[bank], restriction))`, and the transferred restriction is appended to `d`'s
+  restrictions (the base's concept, bank, restriction and records; a restriction `d` already holds is not listed twice).
+  A cell that narrows to empty drops the pairing (`empty_cell`, the bank's value), exactly as the projection stage does.
+- NON-PRESERVE: nothing is done. `d`'s cell for that bank stays as it was: if `d` held none it stays open (absent from
+  `configurations`, held at `cell.start` in the joint), never inherited from the base, never a fabricated neutral. An
+  open cell and an explicit neutral (ZERO) are different cells.
+
+Only restrictions travel. Facts are not transported, a derived fact is not recomputed from a transported base fact, and
+no constraint is placed between two unresolved positions across an edge; those are downstream (design section 5, R58).
 
 Pairing. The interpretations of different objects are independent, so a derived interpretation meets each surviving base
 interpretation in turn. The result for a pairing that is not dropped is one interpretation of the derived object; a
@@ -38,47 +45,57 @@ interpretations stand unchanged.
 
 A derived object with no records of its own (nothing attached to it) has no interpretation to narrow. For it, a seed
 interpretation (no choices, no concepts, no cells) is crossed in the same way, and only the pairings that transferred a
-projection to it are kept; otherwise the object stays without one and its cells stay open. An object that has
-records, none of whose interpretations survived the projection stage, places nothing and is left so; the records
-of an object whose every interpretation is dropped by a transfer join `unplaced`.
+restriction to it are kept; otherwise the object stays without one and its cells stay open. An object that has records,
+none of whose interpretations survived the projection stage, places nothing and is left so; the records of an object
+whose every interpretation is dropped by a transfer join `unplaced`.
 
-Across survivors. `placements` is rebuilt for every object that has a surviving interpretation: per bank some survivor
-holds a cell for, the union of the survivors' masks, a survivor that holds none for that bank standing at the bank's
-opening state, as in the projection stage. ZERO and SILENT are never added to stand in for openness.
+Across survivors. `configurations` is rebuilt for every object that has a surviving interpretation: per bank some
+survivor holds a cell for, the union of the survivors' cells (`cell.union`), a survivor that holds none for that bank
+standing at the bank's opening (`cell.start`). `joints` is rebuilt the same way, one row per survivor. A bank in
+`geometry` is needed for every restriction transferred and every bank some survivor holds; one the mapping lacks raises
+`ProjectError("no_bank_geometry")`, as in the projection stage. The geometry compile errors (`GeometryError`) propagate.
 
 This module is pure: no I/O, no DB, no side effects. It imports only the stdlib, `cell`, `contract` and the card modules
-`object_theory`, `objects` and `project`.
+`geometry`, `object_theory`, `objects` and `project`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 from .. import cell
-from ..contract import BANK_BIPOLARITY, Bank
-from .object_theory import ObjectTheory, Projection, projection_travels
+from ..cell import PositionCell
+from ..contract import Bank
+from .geometry import BankGeometry, region
+from .object_theory import (
+    ObjectTheory,
+    RestrictionRule,
+    restriction_travels,
+)
 from .objects import ObjectSet, Transformation
 from .project import (
     EMPTY_CELL,
-    BankCell,
+    ConfiguredBank,
     DroppedInterpretation,
     Interpretation,
     Interpretations,
-    ObjectBank,
-    ProjectionProvenance,
+    ObjectConfiguration,
+    ObjectJoint,
+    ProjectError,
+    RestrictionProvenance,
 )
 
-_SIGN_STATE: dict[str, int] = {"POS": cell.POS, "NEG": cell.NEG, "ZERO": cell.ZERO}
 _BANK_ORDER: dict[Bank, int] = {bank: index for index, bank in enumerate(Bank)}
 
 
 def preserve(
     interpretations: Interpretations,
     objects: ObjectSet,
+    geometry: Mapping[Bank, BankGeometry],
     object_theory: ObjectTheory,
 ) -> Interpretations:
-    """Transfer warranted projections across the construction-history edges. Pure; transfers nothing unwarranted."""
+    """Transfer warranted restrictions across the construction-history edges. Pure; transfers nothing unwarranted."""
     known = frozenset(objects.object_ids)
     current: dict[str, list[Interpretation]] = {
         object_id: list(interpretations.of_object(object_id))
@@ -91,10 +108,10 @@ def preserve(
     for edge in _ordered_edges(objects.transformations, known):
         if edge.derived in dead:
             continue
-        pairings = _cross(edge, current, objects, object_theory)
-        if pairings is None:
+        crossed = _cross(edge, current, objects, geometry, object_theory)
+        if crossed is None:
             continue
-        survivors, lost = pairings
+        survivors, lost = crossed
         dropped.extend(lost)
         current[edge.derived] = survivors
         if not survivors:
@@ -108,17 +125,26 @@ def preserve(
     final = tuple(
         item for object_id in objects.object_ids for item in current[object_id]
     )
-    placements = tuple(
-        united
-        for object_id in objects.object_ids
-        for united in _union(object_id, current[object_id])
-    )
+    configurations: list[ObjectConfiguration] = []
+    joints: list[ObjectJoint] = []
+    for object_id in objects.object_ids:
+        if not current[object_id]:
+            continue
+        joint = _joint(object_id, current[object_id], geometry)
+        joints.append(joint)
+        for bank in joint.banks:
+            position = joint.marginal(bank)
+            if position is not None:
+                configurations.append(ObjectConfiguration(object_id, bank, position))
     return Interpretations(
         interpretations=final,
         dropped=tuple(dropped),
-        placements=placements,
+        placements=(),
         unplaced=tuple(unplaced),
         object_theory_version=interpretations.object_theory_version,
+        configurations=tuple(configurations),
+        joints=tuple(joints),
+        geometry_version=interpretations.geometry_version,
     )
 
 
@@ -161,6 +187,7 @@ def _cross(
     edge: Transformation,
     current: dict[str, list[Interpretation]],
     objects: ObjectSet,
+    geometry: Mapping[Bank, BankGeometry],
     object_theory: ObjectTheory,
 ) -> tuple[list[Interpretation], list[DroppedInterpretation]] | None:
     """The derived object's interpretations after this edge, and those dropped by it; None when nothing changes."""
@@ -178,7 +205,9 @@ def _cross(
     lost: list[DroppedInterpretation] = []
     for heir in heirs:
         for base in bases:
-            outcome, changed = _transfer(heir, base, edge.kind, object_theory)
+            outcome, changed = _transfer(
+                heir, base, edge.kind, geometry, object_theory
+            )
             if isinstance(outcome, Interpretation):
                 if (changed or not seeding) and outcome not in kept:
                     kept.append(outcome)
@@ -189,25 +218,42 @@ def _cross(
     return kept, lost
 
 
-def _held(
-    base: Interpretation, object_theory: ObjectTheory
-) -> list[tuple[ProjectionProvenance, Projection]]:
-    """Each projection the base interpretation holds, with the object-theory's projection it is an instance of."""
-    seen: dict[str, int] = {}
-    found: list[tuple[ProjectionProvenance, Projection]] = []
-    for entry in base.provenance:
-        position = seen.get(entry.concept, 0)
-        seen[entry.concept] = position + 1
-        concept = object_theory.concept(entry.concept)
-        if concept is None:
-            continue
-        projections = concept.projections
-        if position < len(projections) and projections[position].bank == entry.bank:
-            found.append((entry, projections[position]))
-            continue
-        match = next((p for p in projections if p.bank == entry.bank), None)
-        if match is not None:
-            found.append((entry, match))
+def _rules_of(
+    held: RestrictionProvenance, object_theory: ObjectTheory
+) -> list[RestrictionRule]:
+    """The rules of the held restriction's concept that yield it (a bound taken from a fact matches any bound)."""
+    concept = object_theory.concept(held.concept)
+    if concept is None:
+        return []
+    shape = held.restriction
+    return [
+        rule
+        for rule in concept.restrictions
+        if rule.bank == held.bank
+        and rule.kind == shape.kind
+        and rule.target == shape.target
+        and rule.sign == shape.sign
+        and rule.values == shape.values
+        and rule.relation == shape.relation
+        and (bool(rule.lo_from) or rule.lo == shape.lo)
+        and (bool(rule.hi_from) or rule.hi == shape.hi)
+    ]
+
+
+def _warranted(
+    held: RestrictionProvenance, kind: str, object_theory: ObjectTheory
+) -> bool:
+    """Whether some rule yielding the held restriction lists the edge-kind in its `travels_across`."""
+    return any(
+        restriction_travels(rule, kind) for rule in _rules_of(held, object_theory)
+    )
+
+
+def _bank_geometry(geometry: Mapping[Bank, BankGeometry], bank: Bank) -> BankGeometry:
+    """The bank's geometry; a bank the mapping lacks is a seed/geometry mismatch and raises."""
+    found = geometry.get(bank)
+    if found is None:
+        raise ProjectError("no_bank_geometry")
     return found
 
 
@@ -215,40 +261,46 @@ def _transfer(
     heir: Interpretation,
     base: Interpretation,
     kind: str,
+    geometry: Mapping[Bank, BankGeometry],
     object_theory: ObjectTheory,
 ) -> tuple[Interpretation | DroppedInterpretation, bool]:
-    """The derived interpretation with the base's warranted projections applied, and whether any was transferred."""
-    cells: dict[Bank, int] = {item.bank: item.mask for item in heir.cells}
-    provenance = list(heir.provenance)
+    """The derived interpretation with the base's warranted restrictions applied, and whether any was transferred."""
+    positions: dict[Bank, PositionCell] = {
+        item.bank: item.position for item in heir.configurations
+    }
+    made = list(heir.restrictions)
     transferred = False
-    for entry, projection in _held(base, object_theory):
-        if not projection_travels(projection, kind):
+    for held in base.restrictions:
+        if not _warranted(held, kind, object_theory):
             continue
-        bank = entry.bank
-        opened = cells[bank] if bank in cells else cell.start(BANK_BIPOLARITY[bank])
-        cells[bank] = cell.intersect(opened, _SIGN_STATE[entry.sign])
-        if cell.is_conflict(cells[bank]):
+        bank_geometry = _bank_geometry(geometry, held.bank)
+        opened = positions.get(held.bank)
+        if opened is None:
+            opened = cell.start(bank_geometry)
+        narrowed = cell.intersect(opened, region(bank_geometry, held.restriction))
+        if cell.empty(narrowed):
             return (
                 DroppedInterpretation(
-                    heir.object, heir.functions, heir.operands, EMPTY_CELL, bank.value
+                    heir.object, heir.functions, heir.operands, EMPTY_CELL, held.bank.value
                 ),
                 transferred,
             )
+        positions[held.bank] = narrowed
         transferred = True
-        if entry not in provenance:
-            provenance.append(entry)
+        if held not in made:
+            made.append(held)
     if not transferred:
         return heir, False
     return (
         replace(
             heir,
-            cells=tuple(
-                BankCell(bank, mask)
-                for bank, mask in sorted(
-                    cells.items(), key=lambda kv: _BANK_ORDER[kv[0]]
+            configurations=tuple(
+                ConfiguredBank(bank, position)
+                for bank, position in sorted(
+                    positions.items(), key=lambda kv: _BANK_ORDER[kv[0]]
                 )
             ),
-            provenance=tuple(provenance),
+            restrictions=tuple(made),
         ),
         True,
     )
@@ -259,22 +311,38 @@ def _transfer(
 # ---------------------------------------------------------------------------------------------------
 
 
-def _union(object_id: str, kept: Sequence[Interpretation]) -> tuple[ObjectBank, ...]:
-    """Per bank some survivor holds a cell for, the union of the survivors' masks (one without it holds the opening)."""
-    banks = sorted(
-        {item.bank for survivor in kept for item in survivor.cells},
-        key=lambda bank: _BANK_ORDER[bank],
+def _joint(
+    object_id: str,
+    kept: Sequence[Interpretation],
+    geometry: Mapping[Bank, BankGeometry],
+) -> ObjectJoint:
+    """The joint of one object's survivors: each survivor's cell for every bank some survivor restricted.
+
+    A survivor that did not restrict a bank holds the bank's opening (`cell.start`). One row per survivor, one cell per
+    bank: the product of the banks' marginals is never formed.
+    """
+    banks = tuple(
+        sorted(
+            {item.bank for survivor in kept for item in survivor.configurations},
+            key=lambda bank: _BANK_ORDER[bank],
+        )
     )
-    united: list[ObjectBank] = []
-    for bank in banks:
-        mask = 0
-        for survivor in kept:
-            mask |= next(
-                (item.mask for item in survivor.cells if item.bank == bank),
-                cell.start(BANK_BIPOLARITY[bank]),
-            )
-        united.append(ObjectBank(object_id, bank, mask))
-    return tuple(united)
+    return ObjectJoint(
+        object_id,
+        banks,
+        tuple(
+            tuple(_held(survivor, bank, geometry) for bank in banks)
+            for survivor in kept
+        ),
+    )
+
+
+def _held(
+    survivor: Interpretation, bank: Bank, geometry: Mapping[Bank, BankGeometry]
+) -> PositionCell:
+    """The survivor's cell for the bank, or the bank's opening when it did not restrict it."""
+    held = survivor.position(bank)
+    return held if held is not None else cell.start(_bank_geometry(geometry, bank))
 
 
 __all__ = ["preserve"]
