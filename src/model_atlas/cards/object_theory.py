@@ -17,22 +17,42 @@ read through `projection_travels`).
 A projection's sign is one of `SIGN_CODES` ("POS", "NEG", "ZERO"). SILENT is the absence of
 evidence, decided downstream; a projection never yields it.
 
+Facts, derivations, restrictions. Before any positional consequence the theory establishes typed
+`Fact`s (a subject's property, with a value, units, an exactness and the evidence that established it)
+from the `Quantity`s the reader parsed, through a satisfied concept's `FactRule`s (`establish_facts`);
+it runs its `Derivation`s, pure arithmetic rules given as data, over them to a fixpoint
+(`derive_facts`); and a concept's `RestrictionRule`s compute, from those facts, geometry
+`Restriction`s on admissible positions (`restrictions_of`). `project_concept` stays the sign-only view.
+None of the rules here is content: they are data a seed supplies.
+
 This module is pure: no I/O, no DB import, no side effects. It imports only the stdlib,
-`contract`, `relations` and `statement`.
+`contract`, `geometry`, `relations` and `statement`.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeAlias
 
 from ..contract import Bank
+from .geometry import RESTRICTION_KINDS, GeometryError, Restriction
 from .relations import RELATION_KINDS, STATUSES, Relation
 from .statement import MODALITIES, POLARITIES, Literal, Statement
 
 SIGN_CODES: frozenset[str] = frozenset({"POS", "NEG", "ZERO"})
 """The signs a projection may yield. Never SILENT: silence is absence of evidence."""
+
+EXACTNESS_CODES: tuple[str, ...] = ("exact", "estimate", "bound", "range")
+"""How firmly a quantity or fact is known, strongest to weakest. A "range" carries a `high` end."""
+
+_EXACTNESS_RANK: dict[str, int] = {code: i for i, code in enumerate(EXACTNESS_CODES)}
+
+DERIVATION_OPS: frozenset[str] = frozenset(
+    {"product", "sum", "difference", "ratio", "min", "max"}
+)
+"""The arithmetic a derivation may apply to its inputs, in order. `difference` and `ratio` take exactly two."""
 
 _ANY = ""
 """A condition field left at this value does not constrain."""
@@ -100,7 +120,93 @@ class FunctionCondition:
             raise ObjectTheoryError("bad_function")
 
 
-Condition: TypeAlias = RelationCondition | StatementCondition | FunctionCondition
+@dataclass(frozen=True)
+class QuantityCondition:
+    """Holds when the slice has a parsed `Quantity` of `property` (and `unit`, and an allowed exactness).
+
+    `unit` of `""` accepts any unit; an empty `exactness` set accepts any exactness.
+    """
+
+    property: str
+    unit: str = _ANY
+    exactness: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        if not self.property:
+            raise ObjectTheoryError("missing_property")
+        if not self.exactness <= set(EXACTNESS_CODES):
+            raise ObjectTheoryError("bad_exactness")
+
+
+Condition: TypeAlias = (
+    RelationCondition | StatementCondition | FunctionCondition | QuantityCondition
+)
+
+
+def _check_measure(
+    subject: str, prop: str, value: object, exactness: str, high: object
+) -> None:
+    if not subject:
+        raise ObjectTheoryError("missing_subject")
+    if not prop:
+        raise ObjectTheoryError("missing_property")
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+    ):
+        raise ObjectTheoryError("bad_value")
+    if exactness not in _EXACTNESS_RANK:
+        raise ObjectTheoryError("bad_exactness")
+    if exactness != "range":
+        if high is not None:
+            raise ObjectTheoryError("bad_range")
+    elif (
+        isinstance(high, bool)
+        or not isinstance(high, (int, float))
+        or not math.isfinite(high)
+        or high < value
+    ):
+        raise ObjectTheoryError("bad_range")
+
+
+@dataclass(frozen=True)
+class Quantity:
+    """A typed quantity the reader parsed: `subject`'s `property` is `value` `unit` (to `high` if a range).
+
+    `evidence` names what in the reading it was parsed from (record or span ids, as the caller supplies).
+    """
+
+    subject: str
+    property: str
+    value: float
+    unit: str = ""
+    exactness: str = "exact"
+    high: float | None = None
+    evidence: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        _check_measure(self.subject, self.property, self.value, self.exactness, self.high)
+
+
+@dataclass(frozen=True)
+class Fact:
+    """A typed fact: `subject`'s `property` is `value` `unit` (to `high` if a range), known to `exactness`.
+
+    `evidence` is what established it: the concept (or derivation) id, then the evidence of the
+    quantities or the `subject:property` keys of the facts it came from.
+    """
+
+    subject: str
+    property: str
+    value: float
+    unit: str = ""
+    exactness: str = "exact"
+    high: float | None = None
+    evidence: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        _check_measure(self.subject, self.property, self.value, self.exactness, self.high)
 
 
 @dataclass(frozen=True)
@@ -108,12 +214,14 @@ class ReadingSlice:
     """A sub-reading: the relations and statements a concept is tested against.
 
     `governing_functions` are the disclosure function(s) governing the records of the slice, as
-    the caller supplies them; empty (the default) means none is supplied.
+    the caller supplies them; empty (the default) means none is supplied. `quantities` are the
+    typed quantities the reader parsed from the slice's records.
     """
 
     relations: tuple[Relation, ...] = ()
     statements: tuple[Statement, ...] = ()
     governing_functions: frozenset[str] = frozenset()
+    quantities: tuple[Quantity, ...] = ()
 
 
 Established: TypeAlias = ReadingSlice
@@ -161,12 +269,74 @@ class Projection:
 
 
 @dataclass(frozen=True)
+class FactRule:
+    """How a satisfied concept establishes a fact: each slice quantity of `quantity` becomes a fact of `property`.
+
+    `unit` of `""` accepts any unit of the quantity; the fact keeps the quantity's own unit.
+    """
+
+    property: str
+    quantity: str
+    unit: str = _ANY
+
+    def __post_init__(self) -> None:
+        if not self.property or not self.quantity:
+            raise ObjectTheoryError("missing_property")
+
+
+@dataclass(frozen=True)
+class RestrictionRule:
+    """A concept's bearing on `bank` as a geometry `Restriction`, computed from the established facts.
+
+    `kind`, `target`, `sign`, `values`, `relation`, `lo` and `hi` are the fields of the `Restriction`
+    it yields. `lo_from` / `hi_from` name a fact property whose value becomes `lo` / `hi`, overriding
+    the static field; the rule applies only when that fact is present and its value is a whole,
+    non-negative number of a non-range exactness. `when` conditions must all hold in the slice.
+    """
+
+    bank: Bank
+    kind: str
+    target: str = ""
+    sign: str = ""
+    values: tuple[str, ...] = ()
+    relation: str = ""
+    lo: int | None = None
+    hi: int | None = None
+    lo_from: str = ""
+    hi_from: str = ""
+    when: tuple[Condition, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.bank, Bank):
+            raise ObjectTheoryError("bad_bank")
+        if self.kind not in RESTRICTION_KINDS:
+            raise ObjectTheoryError("bad_restriction_kind")
+        try:
+            self.restriction(self.lo, self.hi)
+        except GeometryError as exc:
+            raise ObjectTheoryError("bad_restriction_rule") from exc
+
+    def restriction(self, lo: int | None, hi: int | None) -> Restriction:
+        """The `Restriction` of this rule's static fields with the given bounds."""
+        return Restriction(
+            self.kind,
+            self.target,
+            self.sign,
+            self.values,
+            lo,
+            hi,
+            self.relation,
+        )
+
+
+@dataclass(frozen=True)
 class ConceptDef:
     """A concept: its constitutive conditions, what it entails and excludes, and its projections.
 
     `constitutive` must be non-empty (a concept that nothing establishes would hold of every
     reading). All of its conditions must hold for the concept to be satisfied. A bank appears in
-    at most one projection.
+    at most one projection. `facts` say which facts it establishes; `restrictions` its computed
+    restrictions on positions (a bank may carry several).
     """
 
     id: str
@@ -174,6 +344,8 @@ class ConceptDef:
     entails: tuple[str, ...] = ()
     excludes: tuple[str, ...] = ()
     projections: tuple[Projection, ...] = ()
+    facts: tuple[FactRule, ...] = ()
+    restrictions: tuple[RestrictionRule, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -190,15 +362,56 @@ class ConceptDef:
 
 
 @dataclass(frozen=True)
+class Derivation:
+    """A pure rule composing facts into a new fact: `output` = `op` over the `inputs`, in order.
+
+    It fires for each subject that has a point fact (exactness other than "range") of every input
+    property. The new fact carries `unit` and the weakest exactness of its inputs (exact, estimate,
+    bound); a bound's direction is not tracked. A `ratio` by zero does not fire.
+    """
+
+    id: str
+    output: str
+    inputs: tuple[str, ...]
+    op: str
+    unit: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.id:
+            raise ObjectTheoryError("missing_id")
+        if not self.output:
+            raise ObjectTheoryError("missing_property")
+        if self.op not in DERIVATION_OPS:
+            raise ObjectTheoryError("bad_op")
+        needs_two = self.op in ("difference", "ratio")
+        if (
+            (len(self.inputs) != 2 if needs_two else len(self.inputs) < 2)
+            or not all(self.inputs)
+            or len(set(self.inputs)) != len(self.inputs)
+        ):
+            raise ObjectTheoryError("bad_inputs")
+        if self.output in self.inputs:
+            raise ObjectTheoryError("self_input")
+
+
+@dataclass(frozen=True)
 class ObjectTheory:
-    """A versioned collection of concept definitions."""
+    """A versioned collection of concept definitions and the derivations over facts.
+
+    No two derivations share an id or an output property.
+    """
 
     concepts: tuple[ConceptDef, ...]
     object_theory_version: str
+    derivations: tuple[Derivation, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.object_theory_version:
             raise ObjectTheoryError("missing_version")
+        if len({d.id for d in self.derivations}) != len(self.derivations):
+            raise ObjectTheoryError("duplicate_derivation")
+        if len({d.output for d in self.derivations}) != len(self.derivations):
+            raise ObjectTheoryError("duplicate_derivation_output")
         ids = [c.id for c in self.concepts]
         if len(ids) != len(set(ids)):
             raise ObjectTheoryError("duplicate_concept")
@@ -239,10 +452,20 @@ def _statement_holds(condition: StatementCondition, statement: Statement) -> boo
     return condition.modality == _ANY or body.modality == condition.modality
 
 
+def _quantity_holds(condition: QuantityCondition, quantity: Quantity) -> bool:
+    if quantity.property != condition.property:
+        return False
+    if condition.unit != _ANY and quantity.unit != condition.unit:
+        return False
+    return not condition.exactness or quantity.exactness in condition.exactness
+
+
 def holds(condition: Condition, reading_slice: ReadingSlice) -> bool:
-    """Whether the slice has a relation, statement or governing function that the condition describes."""
+    """Whether the slice has a relation, statement, quantity or governing function that the condition describes."""
     if isinstance(condition, FunctionCondition):
         return bool(condition.functions & reading_slice.governing_functions)
+    if isinstance(condition, QuantityCondition):
+        return any(_quantity_holds(condition, q) for q in reading_slice.quantities)
     if isinstance(condition, RelationCondition):
         return any(_relation_holds(condition, r) for r in reading_slice.relations)
     return any(_statement_holds(condition, s) for s in reading_slice.statements)
@@ -281,12 +504,179 @@ def project_concept(
     )
 
 
+def _fact_key(fact: Fact) -> tuple[str, str]:
+    return (fact.subject, fact.property)
+
+
+def establish_facts(concept: ConceptDef, established: Established) -> tuple[Fact, ...]:
+    """The facts a satisfied concept establishes from the slice's quantities, in rule then quantity order.
+
+    One fact per (rule, matching quantity), carrying the rule's property, the quantity's subject,
+    value, unit, exactness and high end, and as evidence the concept id then the quantity's
+    evidence. A concept the slice does not satisfy establishes none.
+    """
+    if not satisfies(concept, established):
+        return ()
+    facts: list[Fact] = []
+    for rule in concept.facts:
+        for quantity in established.quantities:
+            if quantity.property != rule.quantity:
+                continue
+            if rule.unit != _ANY and quantity.unit != rule.unit:
+                continue
+            facts.append(
+                Fact(
+                    quantity.subject,
+                    rule.property,
+                    quantity.value,
+                    quantity.unit,
+                    quantity.exactness,
+                    quantity.high,
+                    (concept.id, *quantity.evidence),
+                )
+            )
+    return tuple(facts)
+
+
+def _combine(op: str, values: Sequence[float]) -> float | None:
+    if op == "product":
+        out = 1.0
+        for v in values:
+            out *= v
+        return out
+    if op == "sum":
+        return sum(values)
+    if op == "difference":
+        return values[0] - values[1]
+    if op == "ratio":
+        return None if values[1] == 0 else values[0] / values[1]
+    return min(values) if op == "min" else max(values)
+
+
+def _apply(derivation: Derivation, subject: str, held: Mapping[tuple[str, str], Fact]) -> Fact | None:
+    inputs = [held.get((subject, prop)) for prop in derivation.inputs]
+    if any(f is None or f.exactness == "range" for f in inputs):
+        return None
+    facts = [f for f in inputs if f is not None]
+    value = _combine(derivation.op, [f.value for f in facts])
+    if value is None or not math.isfinite(value):
+        return None
+    exactness = max((f.exactness for f in facts), key=_EXACTNESS_RANK.__getitem__)
+    evidence = (derivation.id, *(f"{f.subject}:{f.property}" for f in facts))
+    return Fact(subject, derivation.output, value, derivation.unit, exactness, None, evidence)
+
+
+def derive_facts(facts: Sequence[Fact], theory: ObjectTheory) -> tuple[Fact, ...]:
+    """The facts closed under the theory's derivations: a fixpoint, sorted by (subject, property).
+
+    Facts are keyed by (subject, property); of several given for one key the first wins, and a
+    derivation never replaces a fact already held. Derivations are applied until none adds a fact,
+    which ends because each pass adds a new key from a finite set. Applying it to its own result
+    returns that result, and the result does not depend on the order of the derivations.
+    """
+    held: dict[tuple[str, str], Fact] = {}
+    for fact in facts:
+        held.setdefault(_fact_key(fact), fact)
+    changed = True
+    while changed:
+        changed = False
+        for subject in sorted({k[0] for k in held}):
+            for derivation in theory.derivations:
+                if (subject, derivation.output) in held:
+                    continue
+                derived = _apply(derivation, subject, held)
+                if derived is not None:
+                    held[_fact_key(derived)] = derived
+                    changed = True
+    return tuple(held[key] for key in sorted(held))
+
+
+def _bound_from(property_name: str, facts: Sequence[Fact]) -> int | None:
+    if not property_name:
+        return None
+    for fact in facts:
+        if fact.property != property_name or fact.exactness == "range":
+            continue
+        value = fact.value
+        if value >= 0 and value == int(value):
+            return int(value)
+    return None
+
+
+def restrictions_of(
+    concept: ConceptDef,
+    established: Established,
+    theory: ObjectTheory | None = None,
+    subject: str = "",
+) -> tuple[tuple[Bank, Restriction], ...]:
+    """The (bank, restriction) pairs a satisfied concept yields, computed from the established facts.
+
+    The facts are the concept's `establish_facts`, closed under `theory`'s derivations when a theory
+    is given. With `subject` set only that subject's facts are read; with `""` all are, and a
+    `lo_from` / `hi_from` property held by facts of several subjects makes its rule not apply. A rule
+    whose `when` conditions fail, or whose named fact is missing or not a whole non-negative
+    number of non-range exactness, yields nothing. Results are in rule order; a concept the slice
+    does not satisfy yields nothing.
+    """
+    if not satisfies(concept, established):
+        return ()
+    facts = establish_facts(concept, established)
+    if theory is not None:
+        facts = derive_facts(facts, theory)
+    if subject:
+        facts = tuple(f for f in facts if f.subject == subject)
+    out: list[tuple[Bank, Restriction]] = []
+    for rule in concept.restrictions:
+        if not all(holds(c, established) for c in rule.when):
+            continue
+        lo, hi = rule.lo, rule.hi
+        if rule.lo_from or rule.hi_from:
+            if _ambiguous(rule, facts):
+                continue
+            lo = _bound_from(rule.lo_from, facts) if rule.lo_from else lo
+            hi = _bound_from(rule.hi_from, facts) if rule.hi_from else hi
+            if (rule.lo_from and lo is None) or (rule.hi_from and hi is None):
+                continue
+        try:
+            out.append((rule.bank, rule.restriction(lo, hi)))
+        except GeometryError:
+            continue
+    return tuple(out)
+
+
+def _ambiguous(rule: RestrictionRule, facts: Sequence[Fact]) -> bool:
+    for name in (rule.lo_from, rule.hi_from):
+        if name and len({f.subject for f in facts if f.property == name}) > 1:
+            return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Loader: a seed given as data becomes the representation.
 # ---------------------------------------------------------------------------
 
-_CONCEPT_KEYS = frozenset({"id", "constitutive", "entails", "excludes", "projections"})
-_THEORY_KEYS = frozenset({"object_theory_version", "concepts"})
+_CONCEPT_KEYS = frozenset(
+    {"id", "constitutive", "entails", "excludes", "projections", "facts", "restrictions"}
+)
+_THEORY_KEYS = frozenset({"object_theory_version", "concepts", "derivations"})
+_FACT_RULE_KEYS = frozenset({"property", "quantity", "unit"})
+_RESTRICTION_KEYS = frozenset(
+    {
+        "bank",
+        "kind",
+        "target",
+        "sign",
+        "values",
+        "relation",
+        "lo",
+        "hi",
+        "lo_from",
+        "hi_from",
+        "when",
+    }
+)
+_DERIVATION_KEYS = frozenset({"id", "output", "inputs", "op", "unit"})
+_QUANTITY_KEYS = frozenset({"source", "property", "unit", "exactness"})
 _PROJECTION_KEYS = frozenset({"bank", "sign", "cases", "travels_across"})
 _CASE_KEYS = frozenset({"when", "sign"})
 _RELATION_KEYS = frozenset({"source", "kind", "role", "status"})
@@ -302,9 +692,15 @@ def load_object_theory(data: Mapping[str, Any]) -> ObjectTheory:
     "projections": [{"bank": str, "sign": str, "cases": [{"when": [condition, ...], "sign": str}]}]}`;
     a condition is `{"source": "relation", "kind": str, "role": str, "status": str}` or
     `{"source": "statement", "predicate": str, "polarity": str, "modality": str}` or
-    `{"source": "function", "functions": [str, ...]}`, its optional fields defaulting as the
-    condition classes do; a projection may also carry `"travels_across": [edge_kind, ...]`. Any malformed or unknown part raises
-    `ObjectTheoryError` with a short code.
+    `{"source": "function", "functions": [str, ...]}` or
+    `{"source": "quantity", "property": str, "unit": str, "exactness": [str, ...]}`, its optional
+    fields defaulting as the condition classes do; a projection may also carry
+    `"travels_across": [edge_kind, ...]`. A concept may also carry `"facts": [{"property": str,
+    "quantity": str, "unit": str}]` and `"restrictions": [{"bank": str, "kind": str, "target": str,
+    "sign": str, "values": [str, ...], "relation": str, "lo": int, "hi": int, "lo_from": str,
+    "hi_from": str, "when": [condition, ...]}]`; the theory may carry `"derivations": [{"id": str,
+    "output": str, "inputs": [str, ...], "op": str, "unit": str}]`. Any malformed or unknown part
+    raises `ObjectTheoryError` with a short code.
     """
     node = _mapping(data, "bad_theory", _THEORY_KEYS)
     version = node.get("object_theory_version")
@@ -313,7 +709,13 @@ def load_object_theory(data: Mapping[str, Any]) -> ObjectTheory:
     concepts = tuple(
         _concept(item) for item in _sequence(node.get("concepts", ()), "bad_concepts")
     )
-    return ObjectTheory(concepts=concepts, object_theory_version=version)
+    derivations = tuple(
+        _derivation(item)
+        for item in _sequence(node.get("derivations", ()), "bad_derivations")
+    )
+    return ObjectTheory(
+        concepts=concepts, object_theory_version=version, derivations=derivations
+    )
 
 
 def _mapping(value: object, code: str, allowed: frozenset[str]) -> Mapping[str, Any]:
@@ -353,6 +755,62 @@ def _concept(item: object) -> ConceptDef:
             _projection(p)
             for p in _sequence(node.get("projections", ()), "bad_projections")
         ),
+        facts=tuple(
+            _fact_rule(f) for f in _sequence(node.get("facts", ()), "bad_facts")
+        ),
+        restrictions=tuple(
+            _restriction_rule(r)
+            for r in _sequence(node.get("restrictions", ()), "bad_restrictions")
+        ),
+    )
+
+
+def _fact_rule(item: object) -> FactRule:
+    node = _mapping(item, "bad_fact_rule", _FACT_RULE_KEYS)
+    return FactRule(
+        property=_text(node.get("property", ""), "bad_property"),
+        quantity=_text(node.get("quantity", ""), "bad_property"),
+        unit=_text(node.get("unit", _ANY), "bad_unit"),
+    )
+
+
+def _opt_int(value: object, code: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ObjectTheoryError(code)
+    return value
+
+
+def _restriction_rule(item: object) -> RestrictionRule:
+    node = _mapping(item, "bad_restriction", _RESTRICTION_KEYS)
+    try:
+        bank = Bank(_text(node.get("bank", ""), "bad_bank"))
+    except ValueError as exc:
+        raise ObjectTheoryError("bad_bank") from exc
+    return RestrictionRule(
+        bank=bank,
+        kind=_text(node.get("kind", ""), "bad_restriction_kind"),
+        target=_text(node.get("target", ""), "bad_target"),
+        sign=_text(node.get("sign", ""), "bad_sign"),
+        values=_ids(node.get("values", ()), "bad_values"),
+        relation=_text(node.get("relation", ""), "bad_relation"),
+        lo=_opt_int(node.get("lo"), "bad_bounds"),
+        hi=_opt_int(node.get("hi"), "bad_bounds"),
+        lo_from=_text(node.get("lo_from", ""), "bad_property"),
+        hi_from=_text(node.get("hi_from", ""), "bad_property"),
+        when=_conditions(node.get("when", ())),
+    )
+
+
+def _derivation(item: object) -> Derivation:
+    node = _mapping(item, "bad_derivation", _DERIVATION_KEYS)
+    return Derivation(
+        id=_text(node.get("id", ""), "bad_id"),
+        output=_text(node.get("output", ""), "bad_property"),
+        inputs=_ids(node.get("inputs", ()), "bad_inputs"),
+        op=_text(node.get("op", ""), "bad_op"),
+        unit=_text(node.get("unit", ""), "bad_unit"),
     )
 
 
@@ -382,6 +840,13 @@ def _condition(item: object) -> Condition:
         node = _mapping(item, "bad_condition", _FUNCTION_KEYS)
         return FunctionCondition(
             functions=frozenset(_ids(node.get("functions", ()), "bad_function"))
+        )
+    if source == "quantity":
+        node = _mapping(item, "bad_condition", _QUANTITY_KEYS)
+        return QuantityCondition(
+            property=_text(node.get("property", ""), "missing_property"),
+            unit=_text(node.get("unit", _ANY), "bad_unit"),
+            exactness=frozenset(_ids(node.get("exactness", ()), "bad_exactness")),
         )
     raise ObjectTheoryError("bad_condition_source")
 
@@ -488,6 +953,43 @@ _FIXTURE_DATA: dict[str, Any] = {
                 {"bank": "QUALITY", "sign": "ZERO"},
             ],
         },
+        {
+            "id": "fixture.quantified",
+            "constitutive": [
+                {"source": "function", "functions": ["fixture_function_a"]},
+                {"source": "quantity", "property": "fixture_quantity_a"},
+                {"source": "quantity", "property": "fixture_quantity_b"},
+            ],
+            "facts": [
+                {"property": "fixture.fact_a", "quantity": "fixture_quantity_a"},
+                {"property": "fixture.fact_b", "quantity": "fixture_quantity_b"},
+            ],
+            "restrictions": [
+                {
+                    "bank": "CAPABILITY",
+                    "kind": "depth_bound",
+                    "target": "fixture-magnitude",
+                    "sign": "POS",
+                    "hi_from": "fixture.fact_ab",
+                },
+                {
+                    "bank": "DOMAIN",
+                    "kind": "node_membership",
+                    "target": "fixture-membership",
+                    "values": ["fixture-prop-x"],
+                    "when": [{"source": "relation", "kind": "supports"}],
+                },
+            ],
+        },
+    ],
+    "derivations": [
+        {
+            "id": "fixture.derive_ab",
+            "output": "fixture.fact_ab",
+            "inputs": ["fixture.fact_a", "fixture.fact_b"],
+            "op": "product",
+            "unit": "fixture_unit_ab",
+        }
     ],
 }
 

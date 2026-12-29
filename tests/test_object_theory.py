@@ -16,20 +16,30 @@ import pytest
 import model_atlas.cards.object_theory as ot
 from model_atlas.cards.object_theory import (
     ConceptDef,
+    Derivation,
+    Fact,
+    FactRule,
     FunctionCondition,
     ObjectTheory,
     ObjectTheoryError,
     Projection,
+    Quantity,
+    QuantityCondition,
     ReadingSlice,
     RelationCondition,
+    RestrictionRule,
     SignCase,
     StatementCondition,
+    derive_facts,
+    establish_facts,
     fixture_object_theory,
     load_object_theory,
     project_concept,
     projection_travels,
+    restrictions_of,
     satisfies,
 )
+from model_atlas.cards import geometry as geo
 from model_atlas.cards.relations import Operand, Relation
 from model_atlas.cards.statement import Literal, Opaque, Rule, Statement
 from model_atlas.contract import BANK_BIPOLARITY, Bank
@@ -379,6 +389,8 @@ def test_module_is_pure_and_references_no_production_seed() -> None:
         "dataclasses",
         "typing",
         "..contract",
+        ".geometry",
+        "math",
         ".relations",
         ".statement",
     }
@@ -533,3 +545,422 @@ def test_bank_bipolarity_maps_all_eight_banks_with_the_r55_split() -> None:
     unipolar = {Bank.ARCHITECTURE, Bank.LINEAGE, Bank.TRAINING}
     assert {b for b, v in BANK_BIPOLARITY.items() if v is True} == bipolar
     assert {b for b, v in BANK_BIPOLARITY.items() if v is False} == unipolar
+
+
+# --- OT+: facts, derivations, restrictions -------------------------------------------------------------------
+
+_FN = frozenset({"fixture_function_a"})
+
+
+def _q(prop: str, value: float, subject: str = "m", **kw: Any) -> Quantity:
+    return Quantity(subject, prop, value, **kw)
+
+
+def _quantified_slice(
+    a: float = 2, b: float = 1, *, function: bool = True, subject: str = "m"
+) -> ReadingSlice:
+    return ReadingSlice(
+        relations=(_rel("supports"),),
+        governing_functions=_FN if function else frozenset(),
+        quantities=(
+            _q("fixture_quantity_a", a, subject, unit="fixture_unit", evidence=("q1",)),
+            _q("fixture_quantity_b", b, subject, evidence=("q2",)),
+        ),
+    )
+
+
+def _quantified() -> ConceptDef:
+    return _concept(fixture_object_theory(), "fixture.quantified")
+
+
+def test_a_fact_is_established_only_when_every_constitutive_condition_holds() -> None:
+    concept = _quantified()
+    facts = establish_facts(concept, _quantified_slice())
+    assert facts == (
+        Fact("m", "fixture.fact_a", 2, "fixture_unit", "exact", None, ("fixture.quantified", "q1")),
+        Fact("m", "fixture.fact_b", 1, "", "exact", None, ("fixture.quantified", "q2")),
+    )
+    # the FunctionCondition fails
+    assert establish_facts(concept, _quantified_slice(function=False)) == ()
+    # a parsed quantity is missing
+    only_a = ReadingSlice(
+        governing_functions=_FN, quantities=(_q("fixture_quantity_a", 2),)
+    )
+    assert establish_facts(concept, only_a) == ()
+    # a wrong-function slice does not establish either
+    other = ReadingSlice(
+        governing_functions=frozenset({"fixture_function_b"}),
+        quantities=_quantified_slice().quantities,
+    )
+    assert establish_facts(concept, other) == ()
+
+
+def test_quantity_condition_matches_property_unit_and_exactness() -> None:
+    sl = ReadingSlice(quantities=(_q("p", 1, unit="u", exactness="estimate"),))
+    assert holds_(QuantityCondition("p"), sl)
+    assert holds_(QuantityCondition("p", "u"), sl)
+    assert not holds_(QuantityCondition("p", "other"), sl)
+    assert holds_(QuantityCondition("p", exactness=frozenset({"estimate", "exact"})), sl)
+    assert not holds_(QuantityCondition("p", exactness=frozenset({"exact"})), sl)
+    assert not holds_(QuantityCondition("q"), sl)
+    assert not holds_(QuantityCondition("p"), ReadingSlice())
+    with pytest.raises(ObjectTheoryError, match="missing_property"):
+        QuantityCondition("")
+    with pytest.raises(ObjectTheoryError, match="bad_exactness"):
+        QuantityCondition("p", exactness=frozenset({"nope"}))
+
+
+def holds_(condition: Any, sl: ReadingSlice) -> bool:
+    return ot.holds(condition, sl)
+
+
+def test_fact_rule_unit_filter_and_fact_keeps_the_quantity_unit_and_range() -> None:
+    concept = ConceptDef(
+        "c",
+        (QuantityCondition("p"),),
+        facts=(FactRule("fp", "p", "u"),),
+    )
+    sl = ReadingSlice(
+        quantities=(
+            _q("p", 1, unit="u", exactness="range", high=3),
+            _q("p", 9, subject="n", unit="v"),
+        )
+    )
+    assert establish_facts(concept, sl) == (
+        Fact("m", "fp", 1, "u", "range", 3, ("c",)),
+    )
+
+
+def test_measure_validation() -> None:
+    for cls in (Quantity, Fact):
+        with pytest.raises(ObjectTheoryError, match="missing_subject"):
+            cls("", "p", 1)
+        with pytest.raises(ObjectTheoryError, match="missing_property"):
+            cls("s", "", 1)
+        with pytest.raises(ObjectTheoryError, match="bad_value"):
+            cls("s", "p", float("nan"))
+        with pytest.raises(ObjectTheoryError, match="bad_value"):
+            cls("s", "p", True)
+        with pytest.raises(ObjectTheoryError, match="bad_exactness"):
+            cls("s", "p", 1, exactness="guess")
+        with pytest.raises(ObjectTheoryError, match="bad_range"):
+            cls("s", "p", 1, exactness="range")
+        with pytest.raises(ObjectTheoryError, match="bad_range"):
+            cls("s", "p", 3, exactness="range", high=1)
+        with pytest.raises(ObjectTheoryError, match="bad_range"):
+            cls("s", "p", 1, exactness="exact", high=2)
+        assert cls("s", "p", 1, exactness="range", high=2).high == 2
+        for exactness in ("exact", "estimate", "bound"):
+            assert cls("s", "p", 1, exactness=exactness).exactness == exactness
+
+
+def test_a_derivation_composes_two_facts_into_a_third() -> None:
+    theory = fixture_object_theory()
+    facts = establish_facts(_quantified(), _quantified_slice(3, 4))
+    out = derive_facts(facts, theory)
+    by_key = {(f.subject, f.property): f for f in out}
+    derived = by_key[("m", "fixture.fact_ab")]
+    assert derived.value == 12
+    assert derived.unit == "fixture_unit_ab"
+    assert derived.exactness == "exact"
+    assert derived.evidence == ("fixture.derive_ab", "m:fixture.fact_a", "m:fixture.fact_b")
+    assert len(out) == 3
+
+
+def test_derivation_is_idempotent_and_order_free_at_its_fixpoint() -> None:
+    theory = fixture_object_theory()
+    facts = establish_facts(_quantified(), _quantified_slice(3, 4))
+    once = derive_facts(facts, theory)
+    assert derive_facts(once, theory) == once
+    assert derive_facts(tuple(reversed(facts)), theory) == once
+    assert derive_facts(once + facts, theory) == once
+
+
+def _chain_theory() -> ObjectTheory:
+    return ObjectTheory(
+        (),
+        "t",
+        (
+            Derivation("d2", "c", ("b", "x"), "sum"),
+            Derivation("d1", "b", ("a", "x"), "product"),
+        ),
+    )
+
+
+def test_derivations_chain_to_a_fixpoint_regardless_of_their_listed_order() -> None:
+    base = (Fact("s", "a", 2), Fact("s", "x", 5))
+    forward = _chain_theory()
+    backward = ObjectTheory((), "t", tuple(reversed(forward.derivations)))
+    out = derive_facts(base, forward)
+    assert out == derive_facts(base, backward)
+    values = {f.property: f.value for f in out}
+    assert values == {"a": 2, "x": 5, "b": 10, "c": 15}
+    assert derive_facts(out, forward) == out
+
+
+def test_derivation_arithmetic_per_op_and_per_subject() -> None:
+    base = (Fact("s", "a", 6), Fact("s", "b", 3), Fact("t", "a", 1))
+    for op, expected in (
+        ("product", 18),
+        ("sum", 9),
+        ("difference", 3),
+        ("ratio", 2),
+        ("min", 3),
+        ("max", 6),
+    ):
+        theory = ObjectTheory((), "t", (Derivation("d", "o", ("a", "b"), op),))
+        out = {(f.subject, f.property): f.value for f in derive_facts(base, theory)}
+        assert out[("s", "o")] == expected
+        assert ("t", "o") not in out  # subject t lacks b
+
+
+def test_derivation_does_not_fire_on_ratio_by_zero_or_on_a_range_input() -> None:
+    theory = ObjectTheory((), "t", (Derivation("d", "o", ("a", "b"), "ratio"),))
+    assert not [f for f in derive_facts((Fact("s", "a", 1), Fact("s", "b", 0)), theory) if f.property == "o"]
+    ranged = (Fact("s", "a", 1, exactness="range", high=2), Fact("s", "b", 1))
+    assert not [f for f in derive_facts(ranged, theory) if f.property == "o"]
+
+
+def test_derived_exactness_is_the_weakest_input_and_existing_facts_are_never_replaced() -> None:
+    theory = ObjectTheory((), "t", (Derivation("d", "o", ("a", "b"), "sum"),))
+    out = derive_facts(
+        (Fact("s", "a", 1), Fact("s", "b", 1, exactness="bound")), theory
+    )
+    assert {f.property: f.exactness for f in out}["o"] == "bound"
+    est = derive_facts(
+        (Fact("s", "a", 1, exactness="estimate"), Fact("s", "b", 1)), theory
+    )
+    assert {f.property: f.exactness for f in est}["o"] == "estimate"
+    given = derive_facts(
+        (Fact("s", "a", 1), Fact("s", "b", 1), Fact("s", "o", 99)), theory
+    )
+    assert {f.property: f.value for f in given}["o"] == 99
+    first_wins = derive_facts((Fact("s", "a", 1), Fact("s", "a", 7)), theory)
+    assert [f.value for f in first_wins] == [1]
+
+
+def test_derivation_and_theory_validation() -> None:
+    with pytest.raises(ObjectTheoryError, match="missing_id"):
+        Derivation("", "o", ("a", "b"), "sum")
+    with pytest.raises(ObjectTheoryError, match="missing_property"):
+        Derivation("d", "", ("a", "b"), "sum")
+    with pytest.raises(ObjectTheoryError, match="bad_op"):
+        Derivation("d", "o", ("a", "b"), "pow")
+    for inputs, op in (
+        (("a",), "sum"),
+        (("a", "b", "c"), "ratio"),
+        (("a",), "difference"),
+        (("a", "a"), "sum"),
+        (("a", ""), "sum"),
+    ):
+        with pytest.raises(ObjectTheoryError, match="bad_inputs"):
+            Derivation("d", "o", inputs, op)
+    with pytest.raises(ObjectTheoryError, match="self_input"):
+        Derivation("d", "a", ("a", "b"), "sum")
+    d1 = Derivation("d1", "o", ("a", "b"), "sum")
+    with pytest.raises(ObjectTheoryError, match="duplicate_derivation$"):
+        ObjectTheory((), "t", (d1, Derivation("d1", "p", ("a", "b"), "sum")))
+    with pytest.raises(ObjectTheoryError, match="duplicate_derivation_output"):
+        ObjectTheory((), "t", (d1, Derivation("d2", "o", ("a", "c"), "sum")))
+
+
+def test_restrictions_of_yields_a_restriction_computed_from_facts() -> None:
+    theory = fixture_object_theory()
+    concept = _quantified()
+    result = restrictions_of(concept, _quantified_slice(3, 4), theory)
+    assert [bank for bank, _ in result] == [Bank.CAPABILITY, Bank.DOMAIN]
+    bound = result[0][1]
+    assert isinstance(bound, geo.Restriction)
+    assert bound == geo.Restriction(
+        geo.DEPTH_BOUND, "fixture-magnitude", "POS", hi=12
+    )
+    # computed, not constant: another quantity gives another bound
+    other = restrictions_of(concept, _quantified_slice(1, 2), theory)
+    assert other[0][1].hi == 2
+    # the static rule carries its static fields
+    assert result[1][1] == geo.Restriction(
+        geo.NODE_MEMBERSHIP, "fixture-membership", values=("fixture-prop-x",)
+    )
+
+
+def test_restrictions_compile_to_a_region_through_geometry() -> None:
+    theory = fixture_object_theory()
+    geometry = geo.fixture_geometry()
+    pairs = restrictions_of(_quantified(), _quantified_slice(1, 2), theory)
+    region = geo.region(geometry, pairs[0][1])
+    assert not geo.is_empty(region)
+    # hi=2 on the POS side admits the points one and two above the reference, not the reference
+    assert geo.contains(region, _config("fixture-mag-p2"))
+    assert geo.contains(region, _config("fixture-mag-p1"))
+    assert not geo.contains(region, _config("fixture-mag-ref"))
+    assert not geo.contains(region, _config("fixture-mag-n1"))
+    # the membership restriction compiles too
+    assert not geo.is_empty(geo.region(geometry, pairs[1][1]))
+
+
+def _config(point: str) -> dict[str, geo.Position]:
+    return {
+        "fixture-magnitude": point,
+        "fixture-path": "fixture-path-root",
+        "fixture-membership": frozenset({"fixture-prop-x"}),
+        "fixture-graph": geo.GraphPosition(0),
+    }
+
+
+def test_restrictions_without_a_theory_lack_derived_facts_so_the_computed_rule_is_absent() -> None:
+    result = restrictions_of(_quantified(), _quantified_slice(3, 4))
+    assert [bank for bank, _ in result] == [Bank.DOMAIN]
+
+
+def test_restrictions_follow_the_satisfaction_and_when_conditions() -> None:
+    theory = fixture_object_theory()
+    concept = _quantified()
+    assert restrictions_of(concept, _quantified_slice(function=False), theory) == ()
+    no_support = ReadingSlice(
+        governing_functions=_FN, quantities=_quantified_slice().quantities
+    )
+    # the `when` relation condition fails: only the computed rule remains
+    assert [b for b, _ in restrictions_of(concept, no_support, theory)] == [Bank.CAPABILITY]
+
+
+def test_computed_bound_must_be_a_whole_non_negative_non_range_number() -> None:
+    theory = fixture_object_theory()
+    concept = _quantified()
+    assert restrictions_of(concept, _quantified_slice(1.5, 1), theory)[0][0] == Bank.DOMAIN
+    assert [b for b, _ in restrictions_of(concept, _quantified_slice(-2, 1), theory)] == [
+        Bank.DOMAIN
+    ]
+    whole = restrictions_of(concept, _quantified_slice(1.5, 2), theory)
+    assert whole[0][1].hi == 3  # 1.5 * 2 = 3.0 is whole
+    ranged = ReadingSlice(
+        relations=(_rel("supports"),),
+        governing_functions=_FN,
+        quantities=(
+            _q("fixture_quantity_a", 1, exactness="range", high=2),
+            _q("fixture_quantity_b", 1),
+        ),
+    )
+    assert [b for b, _ in restrictions_of(concept, ranged, theory)] == [Bank.DOMAIN]
+
+
+def test_restriction_subject_selection_and_ambiguity() -> None:
+    concept = ConceptDef(
+        "c",
+        (QuantityCondition("p"),),
+        facts=(FactRule("fp", "p"),),
+        restrictions=(
+            RestrictionRule(
+                Bank.CAPABILITY, geo.DEPTH_BOUND, "fixture-magnitude", "POS", hi_from="fp"
+            ),
+        ),
+    )
+    sl = ReadingSlice(quantities=(_q("p", 1, "s1"), _q("p", 2, "s2")))
+    assert restrictions_of(concept, sl) == ()  # ambiguous across subjects
+    assert restrictions_of(concept, sl, subject="s2")[0][1].hi == 2
+    assert restrictions_of(concept, sl, subject="s3") == ()
+
+
+def test_lo_from_and_static_bounds_combine() -> None:
+    rule = RestrictionRule(
+        Bank.CAPABILITY,
+        geo.DEPTH_INTERVAL,
+        "fixture-magnitude",
+        "POS",
+        hi=2,
+        lo_from="fp",
+    )
+    concept = ConceptDef(
+        "c", (QuantityCondition("p"),), facts=(FactRule("fp", "p"),), restrictions=(rule,)
+    )
+    out = restrictions_of(concept, ReadingSlice(quantities=(_q("p", 1),)))
+    assert out == (
+        (Bank.CAPABILITY, geo.Restriction(geo.DEPTH_INTERVAL, "fixture-magnitude", "POS", lo=1, hi=2)),
+    )
+
+
+def test_restriction_rule_validation() -> None:
+    with pytest.raises(ObjectTheoryError, match="bad_bank"):
+        RestrictionRule("CAPABILITY", geo.SILENCE)  # type: ignore[arg-type]
+    with pytest.raises(ObjectTheoryError, match="bad_restriction_kind"):
+        RestrictionRule(Bank.CAPABILITY, "wobble")
+    with pytest.raises(ObjectTheoryError, match="bad_restriction_rule"):
+        RestrictionRule(Bank.CAPABILITY, geo.EXACT)  # no target
+    with pytest.raises(ObjectTheoryError, match="bad_restriction_rule"):
+        RestrictionRule(Bank.CAPABILITY, geo.DIRECTION, "t", "sideways")
+    with pytest.raises(ObjectTheoryError, match="missing_property"):
+        FactRule("", "q")
+
+
+def test_every_restriction_kind_is_expressible_as_a_rule() -> None:
+    for kind in geo.RESTRICTION_KINDS:
+        target = "" if kind in (geo.SILENCE, geo.NEUTRALITY) else "fixture-magnitude"
+        rule = RestrictionRule(Bank.CAPABILITY, kind, target)
+        assert rule.restriction(None, None).kind == kind
+
+
+def test_project_concept_is_unchanged_by_facts_and_restrictions() -> None:
+    concept = _quantified()
+    assert concept.projections == ()
+    assert project_concept(concept, _quantified_slice()) == ()
+    legacy = _concept(fixture_object_theory(), "fixture.casewise_sign")
+    sl = ReadingSlice(
+        relations=(_rel("evaluated_on"),), statements=(_stmt("fixture_predicate"),)
+    )
+    assert project_concept(legacy, sl) == (
+        (Bank.QUALITY, "POS"),
+        (Bank.DOMAIN, "POS"),
+    )
+    assert restrictions_of(legacy, sl) == ()
+    assert establish_facts(legacy, sl) == ()
+
+
+def test_loader_reads_quantity_conditions_facts_restrictions_and_derivations() -> None:
+    theory = fixture_object_theory()
+    concept = _quantified()
+    assert QuantityCondition("fixture_quantity_a") in concept.constitutive
+    assert concept.facts[0] == FactRule("fixture.fact_a", "fixture_quantity_a")
+    assert concept.restrictions[0].hi_from == "fixture.fact_ab"
+    assert theory.derivations == (
+        Derivation(
+            "fixture.derive_ab",
+            "fixture.fact_ab",
+            ("fixture.fact_a", "fixture.fact_b"),
+            "product",
+            "fixture_unit_ab",
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("mutate", "code"),
+    [
+        (lambda d: d["derivations"][0].update(op="pow"), "bad_op"),
+        (lambda d: d["derivations"][0].update(extra=1), "unknown_key"),
+        (lambda d: d["derivations"].append(dict(d["derivations"][0])), "duplicate_derivation"),
+        (lambda d: d.update(derivations="x"), "bad_derivations"),
+        (lambda d: d["concepts"][-1]["facts"][0].update(extra=1), "unknown_key"),
+        (lambda d: d["concepts"][-1]["facts"][0].update(property=""), "missing_property"),
+        (lambda d: d["concepts"][-1]["restrictions"][0].update(bank="NOPE"), "bad_bank"),
+        (lambda d: d["concepts"][-1]["restrictions"][0].update(kind="wobble"), "bad_restriction_kind"),
+        (lambda d: d["concepts"][-1]["restrictions"][0].update(hi="3"), "bad_bounds"),
+        (lambda d: d["concepts"][-1]["restrictions"][0].update(target=""), "bad_restriction_rule"),
+        (lambda d: d["concepts"][-1]["constitutive"][1].update(exactness=["nope"]), "bad_exactness"),
+        (lambda d: d["concepts"][-1]["constitutive"][1].update(property=""), "missing_property"),
+    ],
+)
+def test_loader_rejects_malformed_fact_and_restriction_data(mutate: Any, code: str) -> None:
+    data = copy.deepcopy(ot._FIXTURE_DATA)
+    mutate(data)
+    with pytest.raises(ObjectTheoryError, match=code):
+        load_object_theory(data)
+
+
+def test_the_fixture_names_no_real_bank_content() -> None:
+    quantified = ot._FIXTURE_DATA["concepts"][-1]
+    names = {quantified["id"]}
+    names |= {f["property"] for f in quantified["facts"]}
+    names |= {f["quantity"] for f in quantified["facts"]}
+    names |= {d["output"] for d in ot._FIXTURE_DATA["derivations"]}
+    names |= {d["id"] for d in ot._FIXTURE_DATA["derivations"]}
+    assert all(n.startswith("fixture") for n in names)
+    assert all(r["target"].startswith("fixture-") for r in quantified["restrictions"])
