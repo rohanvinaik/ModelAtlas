@@ -102,3 +102,13 @@ at dispatch and serializes any pair that shares a file into different waves.**
   thesis-correct behaviour (stored surprise ranks; significance-weighted κ_sem; knowable-only evidence).
   Update `docs/architecture.md` and `docs/DESIGN.md` to the rebuilt shape.
   Mark the absorbed `trusted-reextraction-pipeline` tasks (6.2/7/8) resolved here.
+
+- [x] legacy-retirement completion (2026-12-28, R47): the `legacy-retirement` spec was closed at task-level
+  but never verified against its own scenarios — residue remained (the retired `vibe_e/p/a` input fields on
+  `StructuredQuery`; the phase-D audit schema + `create/finish_phase_d_run` + audit-finding/correction-event
+  accessors in `db.py` with `test_db.py` still pinning them; the empty `search/` dir). Purged via three
+  disjoint `coder` tasks (`00c56f1` vibe fields; `48903b0` phase-D schema/accessors/tests + admin Mode-2
+  comment; `920bf77` dead phased-ingest scripts + `search/` cruft). The spec's scenarios now verifiably hold;
+  gate green (1831 both venvs, mypy 151, 3 contracts). `recertify_corpus.py` held until the pull supersedes
+  it; `wiki/` + Wesker kept. Remaining tail: doc-sync of now-false references (architecture.md, DESIGN.md,
+  admin.md, the data-model wiki) + the pre-existing config refs to the long-removed `phase_d_worker.py`.
