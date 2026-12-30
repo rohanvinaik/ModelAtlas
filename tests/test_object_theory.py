@@ -957,7 +957,9 @@ def test_loader_rejects_malformed_fact_and_restriction_data(mutate: Any, code: s
 
 
 def test_the_fixture_names_no_real_bank_content() -> None:
-    quantified = ot._FIXTURE_DATA["concepts"][-1]
+    quantified = next(
+        c for c in ot._FIXTURE_DATA["concepts"] if c["id"] == "fixture.quantified"
+    )
     names = {quantified["id"]}
     names |= {f["property"] for f in quantified["facts"]}
     names |= {f["quantity"] for f in quantified["facts"]}
@@ -1018,3 +1020,146 @@ def test_a_travelling_restriction_does_not_change_what_a_concept_yields() -> Non
     assert restrictions_of(concept, reading_slice, fixture_object_theory()) == restrictions_of(
         bare, reading_slice, load_object_theory(plain)
     )
+
+
+# --- G2: point_from resolves an EXACT restriction's point from a quantity fact ---------------------------------------
+
+
+def _point_concept() -> ConceptDef:
+    return _concept(fixture_object_theory(), "fixture.point_resolved")
+
+
+def _point_slice(value: float, subject: str = "m", **kw: Any) -> ReadingSlice:
+    return ReadingSlice(quantities=(_q("fixture_quantity_c", value, subject, **kw),))
+
+
+def _geometries(bipolar: bool = True) -> dict[Bank, geo.BankGeometry]:
+    return {Bank.CAPABILITY: geo.fixture_geometry(bipolar=bipolar)}
+
+
+@pytest.mark.parametrize(
+    ("value", "point", "sign", "depth"),
+    [
+        (0.5, "fixture-mag-n2", -1, 2),
+        (5, "fixture-mag-n1", -1, 1),
+        (50, "fixture-mag-ref", 0, 0),
+        (500, "fixture-mag-p1", 1, 1),
+        (5000, "fixture-mag-p2", 1, 2),
+    ],
+)
+def test_point_from_resolves_the_node_and_the_geometry_places_it_on_both_sides_of_the_reference(
+    value: float, point: str, sign: int, depth: int
+) -> None:
+    geometry = _geometries()
+    ((bank, restriction),) = restrictions_of(
+        _point_concept(), _point_slice(value), geometry=geometry
+    )
+    assert bank is Bank.CAPABILITY
+    assert restriction == geo.Restriction(geo.EXACT, "fixture-magnitude", values=(point,))
+    magnitude = geometry[Bank.CAPABILITY].constituent("fixture-magnitude")
+    assert isinstance(magnitude, geo.Magnitude)
+    assert magnitude.position(point) == (sign, depth)
+    region = geo.region(geometry[Bank.CAPABILITY], restriction)
+    assert geo.contains(region, _config(point))
+    assert not any(
+        geo.contains(region, _config(other))
+        for other in magnitude.points
+        if other != point
+    )
+
+
+def test_point_from_abstains_when_geometry_or_the_quantity_is_missing() -> None:
+    concept = _point_concept()
+    assert restrictions_of(concept, _point_slice(500)) == ()
+    assert restrictions_of(concept, _point_slice(500), geometry=None) == ()
+    # the concept is satisfied (so the fact exists) but its bank has no geometry
+    assert restrictions_of(concept, _point_slice(500), geometry={}) == ()
+    # no quantity: the concept is not satisfied at all
+    assert restrictions_of(concept, ReadingSlice(), geometry=_geometries()) == ()
+    # a quantity of another property
+    other = ReadingSlice(quantities=(_q("fixture_quantity_a", 500),))
+    assert restrictions_of(concept, other, geometry=_geometries()) == ()
+
+
+def test_point_from_abstains_for_a_range_fact_several_subjects_or_a_magnitude_without_boundaries() -> None:
+    concept = _point_concept()
+    geometry = _geometries()
+    ranged = _point_slice(100, exactness="range", high=900)
+    assert restrictions_of(concept, ranged, geometry=geometry) == ()
+    two = ReadingSlice(
+        quantities=(_q("fixture_quantity_c", 5, "m1"), _q("fixture_quantity_c", 500, "m2"))
+    )
+    assert restrictions_of(concept, two, geometry=geometry) == ()
+    assert len(restrictions_of(concept, two, subject="m2", geometry=geometry)) == 1
+    bare = geo.BankGeometry(
+        "g",
+        (geo.Magnitude("fixture-magnitude", ("p", "q"), "p"),),
+    )
+    assert restrictions_of(concept, _point_slice(5), geometry={Bank.CAPABILITY: bare}) == ()
+    not_magnitude = geo.BankGeometry("g", (geo.Membership("fixture-magnitude", ("x",)),))
+    assert (
+        restrictions_of(concept, _point_slice(5), geometry={Bank.CAPABILITY: not_magnitude})
+        == ()
+    )
+    unknown_target = geo.BankGeometry("g", (geo.Membership("elsewhere", ("x",)),))
+    assert (
+        restrictions_of(concept, _point_slice(5), geometry={Bank.CAPABILITY: unknown_target})
+        == ()
+    )
+
+
+def test_point_from_restriction_survives_a_when_condition_and_is_otherwise_unaffected() -> None:
+    gated = RestrictionRule(
+        Bank.CAPABILITY,
+        geo.EXACT,
+        target="fixture-magnitude",
+        point_from="p",
+        when=(RelationCondition("supports"),),
+    )
+    concept = ConceptDef(
+        "c",
+        (QuantityCondition("fixture_quantity_c"),),
+        facts=(FactRule("p", "fixture_quantity_c"),),
+        restrictions=(gated,),
+    )
+    plain = _point_slice(500)
+    assert restrictions_of(concept, plain, geometry=_geometries()) == ()
+    with_relation = ReadingSlice(
+        relations=(_rel("supports"),), quantities=plain.quantities
+    )
+    assert len(restrictions_of(concept, with_relation, geometry=_geometries())) == 1
+
+
+def test_rules_without_point_from_ignore_the_geometry_argument() -> None:
+    theory = fixture_object_theory()
+    concept = _quantified()
+    without = restrictions_of(concept, _quantified_slice(3, 4), theory)
+    with_geometry = restrictions_of(
+        concept, _quantified_slice(3, 4), theory, geometry=_geometries()
+    )
+    assert without == with_geometry
+
+
+def test_point_from_rule_validation_and_default() -> None:
+    assert RestrictionRule(Bank.CAPABILITY, geo.EXACT, "t", values=("v",)).point_from == ""
+    for kwargs in (
+        {"kind": geo.DIRECTION, "target": "t", "sign": "POS"},  # must be exact
+        {"kind": geo.EXACT, "target": ""},  # needs a target
+        {"kind": geo.EXACT, "target": "t", "values": ("v",)},  # no static values
+    ):
+        with pytest.raises(ObjectTheoryError, match="bad_restriction_rule"):
+            RestrictionRule(Bank.CAPABILITY, point_from="p", **kwargs)  # type: ignore[arg-type]
+
+
+def test_loader_reads_point_from() -> None:
+    theory = fixture_object_theory()
+    rule = _point_concept().restrictions[0]
+    assert rule.point_from == "fixture.fact_c"
+    data = copy.deepcopy(ot._FIXTURE_DATA)
+    for concept in data["concepts"]:
+        if concept["id"] == "fixture.point_resolved":
+            concept["restrictions"][0]["kind"] = "direction"
+            concept["restrictions"][0]["sign"] = "POS"
+    with pytest.raises(ObjectTheoryError, match="bad_restriction_rule"):
+        load_object_theory(data)
+    assert theory.concept("fixture.point_resolved") is not None

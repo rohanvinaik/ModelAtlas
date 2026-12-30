@@ -964,6 +964,44 @@ def test_a_different_derived_fact_gives_a_different_cell() -> None:
     )
 
 
+def _quantity_c(value: float) -> tuple[Quantity, ...]:
+    return (Quantity("m", "fixture_quantity_c", value, evidence=("r",)),)
+
+
+@pytest.mark.parametrize(
+    ("value", "point"),
+    [
+        (0.5, "fixture-mag-n2"),
+        (5, "fixture-mag-n1"),
+        (50, "fixture-mag-ref"),
+        (500, P1),
+        (5000, P2),
+    ],
+)
+def test_a_point_from_restriction_places_the_object_at_the_resolved_node_on_both_sides(
+    value: float, point: str
+) -> None:
+    geometry = _geometries(Bank.CAPABILITY)
+    result, _ = _configured(
+        _quantified_reading(),
+        fixture_object_theory(),
+        geometry,
+        _quantity_c(value),
+    )
+    position = result.configuration(OBJ0, Bank.CAPABILITY)
+    assert position == cell.intersect(
+        cell.start(geometry[Bank.CAPABILITY]), _wanted(EXACT, MAG, values=(point,))
+    )
+
+
+def test_a_point_from_restriction_is_absent_without_its_quantity() -> None:
+    geometry = _geometries(Bank.CAPABILITY)
+    result, _ = _configured(
+        _quantified_reading(), fixture_object_theory(), geometry, ()
+    )
+    assert not result.configurations
+
+
 def test_a_quantity_that_names_none_of_the_objects_records_is_in_no_slice() -> None:
     geometry = _geometries(Bank.CAPABILITY, Bank.DOMAIN)
     for evidence in ((), ("elsewhere",)):

@@ -785,9 +785,98 @@ def test_module_imports_only_stdlib_and_contract() -> None:
             roots.add(("." * node.level) + (node.module or ""))
     assert roots <= {
         "__future__",
+        "bisect",
         "collections.abc",
         "collections",
+        "math",
         "dataclasses",
         "typing",
         "..contract",
     }
+
+
+# --- G2: resolving a magnitude point from a quantity ----------------------------------------------------------------
+
+
+def _banded(**kw: object) -> Magnitude:
+    return Magnitude(
+        "m", ("a", "b", "c", "d"), "b", boundaries=(10.0, 20.0, 30.0), **kw  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.parametrize(
+    ("q", "point"),
+    [
+        (-1e9, "a"),
+        (0, "a"),
+        (9.999, "a"),
+        (10, "b"),  # a cutoff belongs to the band above it
+        (15, "b"),
+        (20, "c"),
+        (29.5, "c"),
+        (30, "d"),
+        (1e12, "d"),
+    ],
+)
+def test_point_for_quantity_returns_the_band_point_and_the_end_points_beyond_the_cutoffs(
+    q: float, point: str
+) -> None:
+    assert g.point_for_quantity(_banded(), q) == point
+
+
+def test_point_for_quantity_returns_the_named_end_point_whether_or_not_the_end_is_open() -> None:
+    for low, high in itertools.product((False, True), repeat=2):
+        m = _banded(open_low=low, open_high=high)
+        assert g.point_for_quantity(m, -1e9) == "a"
+        assert g.point_for_quantity(m, 1e9) == "d"
+
+
+def test_point_for_quantity_without_boundaries_or_with_a_bad_quantity_raises() -> None:
+    plain = Magnitude("m", ("a", "b"), "a")
+    with pytest.raises(GeometryError, match="no_boundaries"):
+        g.point_for_quantity(plain, 1.0)
+    for bad in (float("nan"), float("inf"), True, "3"):
+        with pytest.raises(GeometryError, match="bad_quantity"):
+            g.point_for_quantity(_banded(), bad)  # type: ignore[arg-type]
+
+
+def test_point_for_quantity_is_monotone_over_the_points() -> None:
+    m = _banded()
+    last = -1
+    for q in range(-5, 50):
+        index = m.index(g.point_for_quantity(m, q))
+        assert index >= last
+        last = index
+
+
+def test_boundaries_default_empty_and_are_validated() -> None:
+    assert Magnitude("m", ("a", "b"), "a").boundaries == ()
+    assert Magnitude("m", ("a",), "a", boundaries=()).boundaries == ()
+    assert Magnitude("m", ("a", "b"), "a", boundaries=(1,)).boundaries == (1,)
+    for points, cuts in (
+        (("a", "b"), (1.0, 2.0)),  # too many
+        (("a", "b", "c"), (1.0,)),  # too few
+        (("a", "b", "c"), (2.0, 1.0)),  # descending
+        (("a", "b", "c"), (1.0, 1.0)),  # not strictly ascending
+        (("a", "b"), (float("nan"),)),
+        (("a", "b"), (float("inf"),)),
+    ):
+        with pytest.raises(GeometryError, match="bad_boundaries"):
+            Magnitude("m", points, "a", boundaries=cuts)
+
+
+def test_the_fixture_magnitude_carries_boundaries_and_places_each_band_at_its_sign_and_depth() -> None:
+    geometry = fixture_geometry()
+    magnitude = geometry.constituent("fixture-magnitude")
+    assert isinstance(magnitude, Magnitude)
+    expected = {
+        0.5: ("fixture-mag-n2", -1, 2),
+        5: ("fixture-mag-n1", -1, 1),
+        50: ("fixture-mag-ref", 0, 0),
+        500: ("fixture-mag-p1", 1, 1),
+        5000: ("fixture-mag-p2", 1, 2),
+    }
+    for q, (point, sign, depth) in expected.items():
+        resolved = g.point_for_quantity(magnitude, q)
+        assert resolved == point
+        assert magnitude.position(resolved) == (sign, depth)

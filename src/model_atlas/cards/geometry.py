@@ -35,6 +35,8 @@ This module is pure: no I/O, no DB import, no side effects. It imports only the 
 
 from __future__ import annotations
 
+import math
+from bisect import bisect_right
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -95,13 +97,19 @@ def _names(values: Sequence[str], code: str) -> None:
 
 @dataclass(frozen=True)
 class Magnitude:
-    """Ordered points (ascending) around `reference`. Sign is the side, depth the distance."""
+    """Ordered points (ascending) around `reference`. Sign is the side, depth the distance.
+
+    `boundaries` are the authored cutoffs between consecutive points, which let a parsed quantity
+    be resolved to a point (`point_for_quantity`). Empty (the default) means the magnitude resolves
+    no quantity; otherwise they are finite, strictly ascending, and `len(points) - 1` long.
+    """
 
     id: str
     points: tuple[str, ...]
     reference: str
     open_low: bool = False
     open_high: bool = False
+    boundaries: tuple[float, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.id or not self.points:
@@ -109,6 +117,16 @@ class Magnitude:
         _names(self.points, "bad_magnitude")
         if self.reference not in self.points:
             raise GeometryError("bad_magnitude")
+        if self.boundaries:
+            if len(self.boundaries) != len(self.points) - 1 or not all(
+                isinstance(b, (int, float))
+                and not isinstance(b, bool)
+                and math.isfinite(b)
+                for b in self.boundaries
+            ):
+                raise GeometryError("bad_boundaries")
+            if any(a >= b for a, b in zip(self.boundaries, self.boundaries[1:])):
+                raise GeometryError("bad_boundaries")
 
     def index(self, point: str) -> int:
         """The index of a named point; `unknown_node` otherwise."""
@@ -120,6 +138,23 @@ class Magnitude:
         """`(sign, depth)` of a point: sign -1/0/+1 by side of the reference, depth the distance."""
         d = self.index(point) - self.points.index(self.reference)
         return ((d > 0) - (d < 0), abs(d))
+
+
+def point_for_quantity(magnitude: Magnitude, q: float) -> str:
+    """The point of `magnitude` whose band holds the quantity `q`.
+
+    Band `i` is `[boundaries[i-1], boundaries[i])`: a value equal to a cutoff belongs to the band
+    above it. A value below the lowest cutoff is the first point and a value at or above the highest
+    is the last, whether or not that end is open (`open_low` / `open_high` say only that unnamed
+    points lie beyond it, and the named end point is still the answer). A magnitude with no
+    `boundaries` raises `GeometryError("no_boundaries")`; a non-finite or non-numeric `q` raises
+    `GeometryError("bad_quantity")`.
+    """
+    if not magnitude.boundaries:
+        raise GeometryError("no_boundaries")
+    if isinstance(q, bool) or not isinstance(q, (int, float)) or not math.isfinite(q):
+        raise GeometryError("bad_quantity")
+    return magnitude.points[bisect_right(magnitude.boundaries, q)]
 
 
 @dataclass(frozen=True)
@@ -791,6 +826,7 @@ def fixture_geometry(*, bipolar: bool = True) -> BankGeometry:
                 reference="fixture-mag-ref",
                 open_low=False,
                 open_high=True,
+                boundaries=(1.0, 10.0, 100.0, 1000.0),
             ),
             Path(
                 id="fixture-path",

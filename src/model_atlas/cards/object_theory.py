@@ -38,7 +38,15 @@ from dataclasses import dataclass
 from typing import Any, TypeAlias
 
 from ..contract import Bank
-from .geometry import RESTRICTION_KINDS, GeometryError, Restriction
+from .geometry import (
+    EXACT,
+    RESTRICTION_KINDS,
+    BankGeometry,
+    GeometryError,
+    Magnitude,
+    Restriction,
+    point_for_quantity,
+)
 from .relations import RELATION_KINDS, STATUSES, Relation
 from .statement import MODALITIES, POLARITIES, Literal, Statement
 
@@ -294,6 +302,12 @@ class RestrictionRule:
     the static field; the rule applies only when that fact is present and its value is a whole,
     non-negative number of a non-range exactness. `when` conditions must all hold in the slice.
 
+    `point_from` names a fact property whose point quantity resolves, through the `target`
+    magnitude's `point_for_quantity` over the bank's geometry, to the one point of an `exact`
+    restriction (the rule's own `values` must then be empty). It applies only when that fact is
+    present, of a non-range exactness and of one subject, and the geometry is given; otherwise the
+    rule yields nothing.
+
     `travels_across` is the set of construction-history edge-kinds across which this restriction,
     held by a base object, transfers to a derived object (read through `restriction_travels`);
     empty (the default) means it transfers across none.
@@ -311,10 +325,15 @@ class RestrictionRule:
     hi_from: str = ""
     when: tuple[Condition, ...] = ()
     travels_across: frozenset[str] = frozenset()
+    point_from: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.bank, Bank):
             raise ObjectTheoryError("bad_bank")
+        if self.point_from and (
+            self.kind != EXACT or self.values or not self.target
+        ):
+            raise ObjectTheoryError("bad_restriction_rule")
         if not all(isinstance(kind, str) and kind for kind in self.travels_across):
             raise ObjectTheoryError("bad_edge_kind")
         if self.kind not in RESTRICTION_KINDS:
@@ -324,13 +343,15 @@ class RestrictionRule:
         except GeometryError as exc:
             raise ObjectTheoryError("bad_restriction_rule") from exc
 
-    def restriction(self, lo: int | None, hi: int | None) -> Restriction:
-        """The `Restriction` of this rule's static fields with the given bounds."""
+    def restriction(
+        self, lo: int | None, hi: int | None, values: tuple[str, ...] | None = None
+    ) -> Restriction:
+        """The `Restriction` of this rule's static fields with the given bounds (and values, if given)."""
         return Restriction(
             self.kind,
             self.target,
             self.sign,
-            self.values,
+            self.values if values is None else values,
             lo,
             hi,
             self.relation,
@@ -616,11 +637,39 @@ def _bound_from(property_name: str, facts: Sequence[Fact]) -> int | None:
     return None
 
 
+def _point_value(property_name: str, facts: Sequence[Fact]) -> float | None:
+    for fact in facts:
+        if fact.property == property_name and fact.exactness != "range":
+            return fact.value
+    return None
+
+
+def _resolved_point(
+    rule: RestrictionRule,
+    facts: Sequence[Fact],
+    geometry: Mapping[Bank, BankGeometry] | None,
+) -> str | None:
+    """The point `rule.point_from` resolves to, or None (abstain) when it cannot."""
+    if geometry is None or rule.bank not in geometry:
+        return None
+    value = _point_value(rule.point_from, facts)
+    if value is None:
+        return None
+    try:
+        target = geometry[rule.bank].constituent(rule.target)
+        if not isinstance(target, Magnitude):
+            return None
+        return point_for_quantity(target, value)
+    except GeometryError:
+        return None
+
+
 def restrictions_of(
     concept: ConceptDef,
     established: Established,
     theory: ObjectTheory | None = None,
     subject: str = "",
+    geometry: Mapping[Bank, BankGeometry] | None = None,
 ) -> tuple[tuple[Bank, Restriction], ...]:
     """The (bank, restriction) pairs a satisfied concept yields, computed from the established facts.
 
@@ -630,6 +679,12 @@ def restrictions_of(
     whose `when` conditions fail, or whose named fact is missing or not a whole non-negative
     number of non-range exactness, yields nothing. Results are in rule order; a concept the slice
     does not satisfy yields nothing.
+
+    A rule with `point_from` resolves its fact's value to a point of the rule's target magnitude in
+    `geometry[rule.bank]` and yields an `exact` restriction at that point; with no `geometry`, no
+    geometry for the bank, a target that is not a magnitude with `boundaries`, or the fact missing,
+    of range exactness or held by several subjects, the rule yields nothing (no guess). Units are
+    not converted: the fact's value is read against the authored cutoffs as it stands.
     """
     if not satisfies(concept, established):
         return ()
@@ -641,6 +696,11 @@ def restrictions_of(
     out: list[tuple[Bank, Restriction]] = []
     for rule in concept.restrictions:
         if not all(holds(c, established) for c in rule.when):
+            continue
+        if rule.point_from:
+            point = None if _ambiguous(rule, facts) else _resolved_point(rule, facts, geometry)
+            if point is not None:
+                out.append((rule.bank, rule.restriction(rule.lo, rule.hi, (point,))))
             continue
         lo, hi = rule.lo, rule.hi
         if rule.lo_from or rule.hi_from:
@@ -658,7 +718,7 @@ def restrictions_of(
 
 
 def _ambiguous(rule: RestrictionRule, facts: Sequence[Fact]) -> bool:
-    for name in (rule.lo_from, rule.hi_from):
+    for name in (rule.lo_from, rule.hi_from, rule.point_from):
         if name and len({f.subject for f in facts if f.property == name}) > 1:
             return True
     return False
@@ -687,6 +747,7 @@ _RESTRICTION_KEYS = frozenset(
         "hi_from",
         "when",
         "travels_across",
+        "point_from",
     }
 )
 _DERIVATION_KEYS = frozenset({"id", "output", "inputs", "op", "unit"})
@@ -712,7 +773,7 @@ def load_object_theory(data: Mapping[str, Any]) -> ObjectTheory:
     `"travels_across": [edge_kind, ...]`. A concept may also carry `"facts": [{"property": str,
     "quantity": str, "unit": str}]` and `"restrictions": [{"bank": str, "kind": str, "target": str,
     "sign": str, "values": [str, ...], "relation": str, "lo": int, "hi": int, "lo_from": str,
-    "hi_from": str, "when": [condition, ...], "travels_across": [edge_kind, ...]}]`; the theory may carry `"derivations": [{"id": str,
+    "hi_from": str, "point_from": str, "when": [condition, ...], "travels_across": [edge_kind, ...]}]`; the theory may carry `"derivations": [{"id": str,
     "output": str, "inputs": [str, ...], "op": str, "unit": str}]`. Any malformed or unknown part
     raises `ObjectTheoryError` with a short code.
     """
@@ -813,6 +874,7 @@ def _restriction_rule(item: object) -> RestrictionRule:
         hi=_opt_int(node.get("hi"), "bad_bounds"),
         lo_from=_text(node.get("lo_from", ""), "bad_property"),
         hi_from=_text(node.get("hi_from", ""), "bad_property"),
+        point_from=_text(node.get("point_from", ""), "bad_property"),
         when=_conditions(node.get("when", ())),
         travels_across=frozenset(
             _ids(node.get("travels_across", ()), "bad_edge_kind")
@@ -968,6 +1030,23 @@ _FIXTURE_DATA: dict[str, Any] = {
                     "travels_across": ["derived_from", "finetuned_from"],
                 },
                 {"bank": "QUALITY", "sign": "ZERO"},
+            ],
+        },
+        {
+            "id": "fixture.point_resolved",
+            "constitutive": [
+                {"source": "quantity", "property": "fixture_quantity_c"},
+            ],
+            "facts": [
+                {"property": "fixture.fact_c", "quantity": "fixture_quantity_c"},
+            ],
+            "restrictions": [
+                {
+                    "bank": "CAPABILITY",
+                    "kind": "exact",
+                    "target": "fixture-magnitude",
+                    "point_from": "fixture.fact_c",
+                },
             ],
         },
         {

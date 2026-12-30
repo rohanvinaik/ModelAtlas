@@ -894,7 +894,7 @@ def _interpret_configured(
         established = tuple(
             f for f in facts if f.evidence and f.evidence[0] == concept.id
         )
-        for bank, restriction in restrictions_of(concept, whole, object_theory):
+        for bank, restriction in restrictions_of(concept, whole, object_theory, geometry=geometry):
             bank_geometry = _bank_geometry(geometry, bank)
             opened = positions[bank] if bank in positions else cell.start(bank_geometry)
             narrowed = cell.intersect(opened, region(bank_geometry, restriction))
