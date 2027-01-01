@@ -15,7 +15,7 @@ class TestExtractArchitecture:
         config = {"architectures": ["BertModel"], "model_type": "bert"}
         pos = _extract_architecture(config)
         assert pos.nodes == ["encoder-only"]
-        assert pos.sign == -1
+        assert pos.sign == 1  # ARCHITECTURE is unipolar (R55): never negative
 
     def test_config_model_type_fallback(self):
         """Unknown architecture class falls back to model_type."""

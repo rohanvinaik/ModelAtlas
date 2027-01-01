@@ -724,20 +724,27 @@ def test_derivation_does_not_fire_on_ratio_by_zero_or_on_a_range_input() -> None
 
 def test_derived_exactness_is_the_weakest_input_and_existing_facts_are_never_replaced() -> None:
     theory = ObjectTheory((), "t", (Derivation("d", "o", ("a", "b"), "sum"),))
+    # A bound's direction is not tracked, so a bound input supplies no arithmetic (Repair A/B: only undisputed
+    # exact/estimate measurements participate); the bound fact itself is kept.
     out = derive_facts(
         (Fact("s", "a", 1), Fact("s", "b", 1, exactness="bound")), theory
     )
-    assert {f.property: f.exactness for f in out}["o"] == "bound"
+    assert "o" not in {f.property for f in out}
+    assert {f.property: f.exactness for f in out}["b"] == "bound"
     est = derive_facts(
         (Fact("s", "a", 1, exactness="estimate"), Fact("s", "b", 1)), theory
     )
     assert {f.property: f.exactness for f in est}["o"] == "estimate"
+    # Every witness is kept (joint closure): the stated o=99 is never replaced, and the computed o=2 sits beside it
+    # as a disagreeing witness.
     given = derive_facts(
         (Fact("s", "a", 1), Fact("s", "b", 1), Fact("s", "o", 99)), theory
     )
-    assert {f.property: f.value for f in given}["o"] == 99
-    first_wins = derive_facts((Fact("s", "a", 1), Fact("s", "a", 7)), theory)
-    assert [f.value for f in first_wins] == [1]
+    assert sorted(f.value for f in given if f.property == "o") == [2, 99]
+    # Two conflicting measurements are both kept (no first-wins), and a disputed input feeds no arithmetic.
+    disputed = derive_facts((Fact("s", "a", 1), Fact("s", "a", 7), Fact("s", "b", 1)), theory)
+    assert sorted(f.value for f in disputed if f.property == "a") == [1, 7]
+    assert "o" not in {f.property for f in disputed}
 
 
 def test_derivation_and_theory_validation() -> None:
@@ -1101,11 +1108,15 @@ def test_point_from_abstains_for_a_range_fact_several_subjects_or_a_magnitude_wi
         restrictions_of(concept, _point_slice(5), geometry={Bank.CAPABILITY: not_magnitude})
         == ()
     )
+
+
+def test_point_from_fails_loud_when_the_seeded_geometry_lacks_the_target() -> None:
+    # The target exists in neither constituent: a seed self-inconsistency, not a knowledge gap,
+    # so it raises rather than abstaining silently (R62 / #2).
+    concept = _point_concept()
     unknown_target = geo.BankGeometry("g", (geo.Membership("elsewhere", ("x",)),))
-    assert (
+    with pytest.raises(ObjectTheoryError):
         restrictions_of(concept, _point_slice(5), geometry={Bank.CAPABILITY: unknown_target})
-        == ()
-    )
 
 
 def test_point_from_restriction_survives_a_when_condition_and_is_otherwise_unaffected() -> None:
@@ -1130,14 +1141,18 @@ def test_point_from_restriction_survives_a_when_condition_and_is_otherwise_unaff
     assert len(restrictions_of(concept, with_relation, geometry=_geometries())) == 1
 
 
-def test_rules_without_point_from_ignore_the_geometry_argument() -> None:
+def test_rules_without_point_from_are_unchanged_by_the_geometry_argument_where_it_covers_their_bank() -> None:
     theory = fixture_object_theory()
-    concept = _quantified()
+    concept = _quantified()  # restricts CAPABILITY and DOMAIN
     without = restrictions_of(concept, _quantified_slice(3, 4), theory)
-    with_geometry = restrictions_of(
-        concept, _quantified_slice(3, 4), theory, geometry=_geometries()
-    )
+    covering = {**_geometries(), Bank.DOMAIN: geo.fixture_geometry()}
+    with_geometry = restrictions_of(concept, _quantified_slice(3, 4), theory, geometry=covering)
+    # The values of a rule with no point_from are the geometry's no concern: identical when every bank is covered.
     assert without == with_geometry
+    # A bank the geometry lacks is a placement residual, not an error: its rule yields nothing, the rest are unchanged.
+    partial = restrictions_of(concept, _quantified_slice(3, 4), theory, geometry=_geometries())
+    assert partial == tuple(item for item in without if item[0] is Bank.CAPABILITY)
+    assert [bank for bank, _ in partial] == [Bank.CAPABILITY]
 
 
 def test_point_from_rule_validation_and_default() -> None:

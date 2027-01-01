@@ -90,7 +90,7 @@ def lineage(conn: sqlite3.Connection, model_id: str) -> dict:
     """Traverse lineage relationships for a model.
 
     Results are ordered by signed LINEAGE position:
-    predecessors (-N) first, base (0) in middle, derivatives (+N) at end.
+    the unipolar depth counts disclosed generations.
     """
     model_data = db.get_model(conn, model_id)
     if not model_data:
@@ -102,12 +102,12 @@ def lineage(conn: sqlite3.Connection, model_id: str) -> dict:
     derived_from = [
         link
         for link in links.get("outgoing", [])
-        if link["relation"] in ("fine_tuned_from", "quantized_from", "variant_of")
+        if link["relation"] in ("derived_from", "fine_tuned_from", "quantized_from", "merged_from", "variant_of")
     ]
     derivatives = [
         link
         for link in links.get("incoming", [])
-        if link["relation"] in ("fine_tuned_from", "quantized_from", "variant_of")
+        if link["relation"] in ("derived_from", "fine_tuned_from", "quantized_from", "merged_from", "variant_of")
     ]
     family = [
         link
@@ -118,7 +118,7 @@ def lineage(conn: sqlite3.Connection, model_id: str) -> dict:
     # Enrich with LINEAGE positions and sort
     def _get_lineage_signed(mid: str) -> int:
         pos = conn.execute(
-            "SELECT path_sign, path_depth FROM model_positions WHERE model_id = ? AND bank = 'LINEAGE'",
+            "SELECT path_sign, path_depth FROM model_positions WHERE model_id = ? AND bank = 'LINEAGE' AND status IS NOT 'superseded'",
             (mid,),
         ).fetchone()
         if pos:

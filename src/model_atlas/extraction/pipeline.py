@@ -1,26 +1,41 @@
 """Helpers for the trusted ingest in ``model_atlas.ingest_model``.
 
-The functions here build one model's reconciler-shaped canonical items, its certified anchor specs and its
+The functions here build one model's reconciler-shaped canonical items, its placement and its
 hardware-requirement estimate. They write nothing. ``model_atlas.ingest_model`` assembles them into one record, and
 ``model_atlas.ingest_model.apply_record`` writes that record.
 """
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from ..standing import Status
-from .deterministic import (
-    DeterministicResult,
-    ModelInput,
-)
-from .primitives import AnchorTag, BankPosition
-from .patterns import PatternResult
+from ..cards.evidence import collect_evidence
+from ..cards.geometry_seed import SEED_GEOMETRY
+from ..cards.object_theory_seed import SEED_THEORY
+from ..cards.place import Placement, place
+from ..cards.semantic_read import read_semantic_card
+from ..sources.context import ModelContext
+from .deterministic import ModelInput
+from .primitives import _license_from_tags
 
-if TYPE_CHECKING:
-    from ..contract import Bank
+
+def build_placement(ctx: ModelContext, captured_at: str) -> Placement:
+    """The single pure reader and placement path shared with the frozen census."""
+    inp = ctx.model_input
+    reading = read_semantic_card(ctx.card_text, inp.model_id)
+    evidence = collect_evidence(
+        reading,
+        config=inp.config,
+        safetensors_info=inp.safetensors_info,
+        base_model=ctx.base_model,
+        pipeline_tag=inp.pipeline_tag,
+        library_name=inp.library_name,
+        license_id=inp.license_str or _license_from_tags(inp.tags),
+        captured_at=captured_at,
+        model_id=inp.model_id,
+    )
+    return place(reading, inp.model_id, SEED_GEOMETRY, SEED_THEORY, evidence=evidence)
 
 
 def _utc_iso_z() -> str:
@@ -29,35 +44,8 @@ def _utc_iso_z() -> str:
     )
 
 
-# Banks the trusted path does not write from extraction. QUALITY is derive-only (R35). LINEAGE comes only from the
-# card reader, so the pattern-tag lineage position is dropped (R34).
-_TRUSTED_DROPPED_BANKS: frozenset[str] = frozenset({"QUALITY", "LINEAGE"})
-
-
-def _position_reader_version(bank: str, pos: BankPosition) -> str | None:
-    """The trust stamp of an extracted position (R34, R36).
-
-    An ARCHITECTURE or EFFICIENCY position is deterministic, and it is trusted only when its basis is observed,
-    which is status KNOWN. An INTERPOLATED one (a name parse or a pipeline_tag fallback) is inferred and stays
-    unstamped. Every pattern position stays unstamped.
-    """
-    if bank in ("ARCHITECTURE", "EFFICIENCY") and pos.status is Status.KNOWN:
-        return "deterministic:1"
-    return None
-
-
-def _build_canonical_items(
-    inp: ModelInput,
-    det: DeterministicResult,
-    pat: PatternResult,
-    captured_at: str,
-) -> list[dict[str, Any]]:
-    """Build the list of reconciler-shaped items for one extraction, on the trusted path.
-
-    Each position carries its trust stamp (see `_position_reader_version`). No QUALITY position is produced: QUALITY
-    is derive-only (R35). The LINEAGE position is dropped and no pattern-tag lineage link is written: the card is the
-    only lineage source (R34).
-    """
+def _build_canonical_items(inp: ModelInput, captured_at: str) -> list[dict[str, Any]]:
+    """Only the primary entity. Every position comes through placement."""
     items: list[dict[str, Any]] = []
 
     # Primary model entity
@@ -77,179 +65,15 @@ def _build_canonical_items(
         }
     )
 
-    # 8 bank positions
-    position_specs: list[tuple[str, BankPosition, list[str] | None]] = [
-        ("ARCHITECTURE", det.architecture, det.architecture.nodes),
-        ("EFFICIENCY", det.efficiency, None),
-        ("CAPABILITY", pat.capability, None),
-        ("COMPATIBILITY", pat.compatibility, None),
-        ("LINEAGE", pat.lineage, None),
-        ("DOMAIN", pat.domain, None),
-        ("TRAINING", pat.training, None),
-    ]
-    from ..db import ZERO_STATES
-
-    for bank, pos, nodes in position_specs:
-        if bank in _TRUSTED_DROPPED_BANKS:
-            continue
-        # An unknown position is left ABSENT. Writing the zero state instead
-        # would claim "this model sits at the corpus mode", which is a very
-        # different statement from "we could not tell". See BankPosition.known.
-        if not pos.known:
-            continue
-        sign, depth = pos.sign, pos.depth
-        row: dict[str, Any] = {
-            "path_sign": sign,
-            "path_depth": depth,
-            "path_nodes": json.dumps(nodes) if nodes else None,
-            "zero_state": ZERO_STATES.get(bank, ""),
-            # The signal half — see docs/architecture-upgrade.md. Carrying
-            # these to the row is what lets a later coherence layer ask "how
-            # much do this bank's sources agree" without re-deriving where
-            # every position came from.
-            "confidence": pos.confidence,
-            "evidence": pos.evidence,
-            "status": pos.status.value,
-            "resolution": pos.resolution.value,
-        }
-        row["reader_version"] = _position_reader_version(bank, pos)
-        items.append(
-            {
-                "op": "upsert",
-                "table": "model_positions",
-                "key": {"model_id": inp.model_id, "bank": bank},
-                "row": row,
-                "host": "ingest_model",
-                "captured_at": captured_at,
-            }
-        )
-
     return items
-
-
-def _anchor_reader_version(deterministic: bool, inferred: bool) -> str | None:
-    """The trust stamp of an extracted anchor (R34, R36).
-
-    A deterministic anchor from observed config or author-stated tags is trusted ("deterministic:1"). An inferred
-    one is not. A pattern anchor (deterministic False) is never trusted.
-    """
-    return "deterministic:1" if deterministic and not inferred else None
-
-
-def _certified_anchor_specs(
-    inp: ModelInput,
-    det_anchors: list[AnchorTag],
-    pat_anchors: list[AnchorTag],
-    *,
-    live_vocab: dict[str, Bank],
-) -> list[dict[str, Any]]:
-    """Route deterministic + pattern anchors through the certifier and return the anchors it writes, as specs.
-
-    This decides and writes nothing: it takes no connection. ``live_vocab`` is the {label: bank} the live database
-    holds for anchors already registered. The trusted build side passes ``{}``, which is the static vocabulary only.
-
-    Each spec is {label, bank, source, reason, confidence, reader_version}, in verdict order. ``source`` and
-    ``reason`` are the arguments ensure_anchor takes; ``confidence`` and ``reader_version`` are link_anchor's.
-
-    Deterministic anchors carry structural evidence (CONFIG_JSON /
-    SAFETENSORS_METADATA / MODEL_TYPE etc.) — the certifier will never
-    reject those. Pattern anchors carry NAME_PATTERN evidence which the
-    certifier can reject when a Tier-1 HF-fact rule fires (e.g. Falcon-family
-    on a non-Falcon repo).
-
-    AUTO_ADDED emissions from the certifier ARE written — these are anchors
-    that structural HF facts require but neither extractor produced.
-    """
-    from ..certifier import certify, HFFacts
-    from ..contract import (
-        AnchorEmission,
-        Bank,
-        CertificationOutcome,
-        EvidenceType,
-        Provenance,
-        VOCABULARY,
-    )
-
-    # The structural config quant_method (quantization_config, CONFIG_JSON): the quantization rules' trigger.
-    _qcfg = (inp.config or {}).get("quantization_config")
-    _quant = _qcfg.get("quant_method", "") if isinstance(_qcfg, dict) else ""
-    facts = HFFacts(
-        model_id=inp.model_id,
-        pipeline_tag=inp.pipeline_tag or "",
-        library_name=inp.library_name or "",
-        license=inp.license_str or "",
-        tags=tuple(str(t) for t in (inp.tags or ())),
-        safetensors_present=bool(inp.safetensors_info),
-        model_type=str((inp.config or {}).get("model_type", "")),
-        quantization_level=str(_quant or ""),
-        config=dict(inp.config or {}),
-    )
-
-    seen: set[str] = set()
-    proposed: list[AnchorEmission] = []
-    stamp_of: dict[str, str | None] = {}
-    for anchor, ev_type, extractor, default_conf in (
-        [(a, EvidenceType.CONFIG_JSON, "extract_deterministic", 1.0) for a in det_anchors]
-        + [(a, EvidenceType.NAME_PATTERN, "extract_patterns", 0.8) for a in pat_anchors]
-    ):
-        if anchor.bank == "QUALITY":
-            continue  # QUALITY is derive-only (R35): no QUALITY anchor is written at ingest
-        if anchor.label in seen:
-            continue
-        seen.add(anchor.label)
-        stamp_of[anchor.label] = _anchor_reader_version(
-            ev_type is EvidenceType.CONFIG_JSON, anchor.inferred
-        )
-        static = VOCABULARY.get(anchor.label)
-        bank_v = static[0] if static else live_vocab.get(anchor.label)
-        if bank_v is None:
-            # Anchor label not registered anywhere — ensure_anchor may create it
-            # later, so just fall through with the extractor-declared bank.
-            try:
-                bank_v = Bank(anchor.bank)
-            except ValueError:
-                continue
-        conf = anchor.confidence if anchor.confidence is not None else default_conf
-        try:
-            proposed.append(AnchorEmission(
-                model_id=inp.model_id,
-                label=anchor.label,
-                bank=bank_v,
-                confidence=conf,
-                evidence=Provenance(ev_type, extractor, "ingest_model"),
-            ))
-        except ValueError:
-            continue
-
-    result = certify(facts, proposed, live_vocab=live_vocab)
-
-    # Every verdict except REJECTED is written. An AUTO_ADDED anchor is derived from trusted facts ("certifier:1"); any
-    # other anchor takes the stamp of its origin.
-    specs: list[dict[str, Any]] = []
-    for v in result.verdicts:
-        if v.outcome is CertificationOutcome.REJECTED:
-            continue
-        e = v.emission
-        reader_version: str | None = (
-            "certifier:1" if v.outcome is CertificationOutcome.AUTO_ADDED else stamp_of.get(e.label)
-        )
-        specs.append(
-            {
-                "label": e.label,
-                "bank": e.bank.value,
-                "source": e.evidence.extractor or "ingest_model",
-                "reason": f"{e.evidence.extractor} for {inp.model_id} ({v.outcome.value})",
-                "confidence": e.confidence,
-                "reader_version": reader_version,
-            }
-        )
-    return specs
 
 
 def _infer_hardware_requirement(param_b_str: str, quantization: str) -> str:
     """Estimate inference hardware requirement from param count and quantization."""
     param_val = float(param_b_str)
-    if quantization and any(q in quantization.upper() for q in ("Q4", "Q5", "Q3", "Q2")):
+    if quantization and any(
+        q in quantization.upper() for q in ("Q4", "Q5", "Q3", "Q2")
+    ):
         return "consumer-GPU" if param_val <= 13 else "high-end-GPU"
     if param_val <= 3:
         return "consumer-GPU"

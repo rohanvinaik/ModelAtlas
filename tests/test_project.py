@@ -30,6 +30,7 @@ from model_atlas.cards.geometry import (
 )
 from model_atlas.cards.object_theory import (
     ObjectTheory,
+    ObjectTheoryError,
     Quantity,
     fixture_object_theory,
     load_object_theory,
@@ -910,9 +911,10 @@ def _quantified_reading() -> CardReading:
 
 
 def _quantities(a: float, b: float, evidence: tuple[str, ...]) -> tuple[Quantity, ...]:
+    # The subject is the participant id (Repair C): a free-text subject such as "m" no longer binds to the model.
     return (
-        Quantity("m", "fixture_quantity_a", a, evidence=evidence),
-        Quantity("m", "fixture_quantity_b", b, evidence=evidence),
+        Quantity("artifact:0", "fixture_quantity_a", a, evidence=evidence),
+        Quantity("artifact:0", "fixture_quantity_b", b, evidence=evidence),
     )
 
 
@@ -965,7 +967,7 @@ def test_a_different_derived_fact_gives_a_different_cell() -> None:
 
 
 def _quantity_c(value: float) -> tuple[Quantity, ...]:
-    return (Quantity("m", "fixture_quantity_c", value, evidence=("r",)),)
+    return (Quantity("artifact:0", "fixture_quantity_c", value, evidence=("r",)),)
 
 
 @pytest.mark.parametrize(
@@ -1043,7 +1045,9 @@ def test_provenance_names_the_concept_restriction_and_records_behind_each_contra
     assert member.restriction == Restriction(
         NODE_MEMBERSHIP, MEM, "", (X,), None, None, ""
     )
-    assert member.records == ("r", "x")
+    # Satisfaction is record-local (Repair A): "x" is a supports relation, but outside the function context and with
+    # no quantity of its own it does not satisfy the concept, so it is not a witness of either contraction.
+    assert member.records == ("r",)
 
 
 # --- cell.intersect is the only mutation; the arguments; the geometry mismatch ----------------------------------------
@@ -1086,11 +1090,33 @@ def test_cell_intersect_is_the_only_operation_that_narrows_a_configuration_cell(
     )
 
 
-def test_a_restriction_on_a_bank_without_a_geometry_raises() -> None:
+def test_a_restriction_on_a_bank_without_a_geometry_is_a_placement_residual() -> None:
     theory = _theory(
         _restricts("t.x", [_rule(Bank.DOMAIN, NODE_MEMBERSHIP, target=MEM, values=[X])])
     )
-    with pytest.raises(ProjectError, match="no_bank_geometry"):
+    result, _ = _configured(
+        _reading(relations=(_relation("r", "supports"),)),
+        theory,
+        _geometries(Bank.CAPABILITY),
+    )
+    # A missing bank does not raise and writes no cell: the concept stays asserted and the (record, bank) pair is
+    # named as unavailable, for the residual stage.
+    (kept,) = result.interpretations
+    assert "t.x" in kept.concepts
+    assert kept.unavailable == (("r", Bank.DOMAIN),)
+    assert not kept.restrictions and not result.configurations
+
+
+def test_a_restriction_naming_a_target_the_geometry_lacks_fails_loud() -> None:
+    # A rule targeting a constituent the (seeded) bank geometry lacks is a seed self-inconsistency,
+    # not a knowledge gap — it raises rather than vanishing into a silent residual (R62 / #2).
+    theory = _theory(
+        _restricts(
+            "t.x",
+            [_rule(Bank.CAPABILITY, NODE_MEMBERSHIP, target="no-such", values=[X])],
+        )
+    )
+    with pytest.raises(ObjectTheoryError):
         _configured(
             _reading(relations=(_relation("r", "supports"),)),
             theory,
@@ -1098,14 +1124,15 @@ def test_a_restriction_on_a_bank_without_a_geometry_raises() -> None:
         )
 
 
-def test_a_restriction_the_geometry_cannot_compile_raises_the_geometry_error() -> None:
-    theory = _theory(
-        _restricts(
-            "t.x",
-            [_rule(Bank.CAPABILITY, NODE_MEMBERSHIP, target="no-such", values=[X])],
-        )
-    )
-    with pytest.raises(GeometryError, match="unknown_target"):
+@pytest.mark.parametrize(
+    ("kind", "target", "values"),
+    [(EXACT, MAG, ["no-such-point"]), (NODE_MEMBERSHIP, MAG, [X])],
+)
+def test_a_malformed_restriction_on_an_authored_target_raises_the_geometry_error(
+    kind: str, target: str, values: list[str]
+) -> None:
+    theory = _theory(_restricts("t.x", [_rule(Bank.CAPABILITY, kind, target=target, values=values)]))
+    with pytest.raises(GeometryError, match="unknown_node"):
         _configured(
             _reading(relations=(_relation("r", "supports"),)),
             theory,

@@ -172,15 +172,19 @@ def test_acquisition_gate_accounts_for_every_planned_model_and_turns_no_failure_
 
 def test_determinism_gate_offline_and_order_independent(tmp_path):
     hub = _sample(down_healthy=True)
+    # The base and the fine-tune share their one anchor (decoder-only); a name or tag size no longer yields a
+    # distinguishing anchor (the card is the only source). A third, encoder-only model makes the corpus idf
+    # non-degenerate so the stored surprise is a real, positive quantity.
+    hub.models[_DOWN].artifacts["config.json"] = ('{"architectures": ["BertModel"], "model_type": "bert"}', _PRESENT)
     store = tmp_path / "obs"
-    for mid in (_BASE, _FT):
+    for mid in (_BASE, _FT, _DOWN):
         assert acquire_one(mid, client=hub, root=store).sealed
     fetches_after_acquire = len(hub.metadata_calls) + len(hub.artifact_calls)
 
     # two rebuilds in opposite interpret order, each into a fresh DB, offline.
     a, b = _fresh_conn(), _fresh_conn()
-    _rebuild(store, a, [_BASE, _FT])
-    _rebuild(store, b, [_FT, _BASE])
+    _rebuild(store, a, [_BASE, _FT, _DOWN])
+    _rebuild(store, b, [_DOWN, _FT, _BASE])
     # offline: the rebuilds made no client calls.
     assert len(hub.metadata_calls) + len(hub.artifact_calls) == fetches_after_acquire
     for conn in (a, b):
@@ -188,9 +192,9 @@ def test_determinism_gate_offline_and_order_independent(tmp_path):
         conn.commit()
     # order-independent: same models, same stored surprise.
     assert {r.model_id for r in navigate(a, StructuredQuery())} == {r.model_id for r in navigate(b, StructuredQuery())}
-    sa = batch_get_metadata_float(a, "surprise", [_BASE, _FT])
-    sb = batch_get_metadata_float(b, "surprise", [_BASE, _FT])
-    assert sa == sb and sa.get(_BASE, 0.0) > 0.0
+    sa = batch_get_metadata_float(a, "surprise", [_BASE, _FT, _DOWN])
+    sb = batch_get_metadata_float(b, "surprise", [_BASE, _FT, _DOWN])
+    assert sa == sb and sa.get(_BASE, 0.0) > 0.0 and sa.get(_DOWN, 0.0) > 0.0
 
 
 # ─── semantic-integrity gate ─────────────────────────────────────────────────

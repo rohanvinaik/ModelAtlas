@@ -164,9 +164,11 @@ off-vocabulary or wrong-bank label.
 ## One trusted ingest
 
 `ingest_model` is the one way a model enters the network: fetch it once (`sources/` adapters → a
-`ModelContext`), **build** a connection-free `ModelRecord` (deterministic + pattern extraction → the certifier;
-the card reader, deterministic, with no model in the loop; kind recognition from the architecture class), then
-**apply** it through the audit-logged writers. Because a record carries no database connection, the fleet
+`ModelContext`), **build** a connection-free `ModelRecord` (the deterministic structural decoders → the
+certifier; the semantic card reader, deterministic, with no model in the loop — it recognizes the card's type,
+then resolves each bank's position by constraint propagation over a signed geometry, abstaining to a typed
+residual where the card is silent rather than matching tokens; kind recognition from the architecture class),
+then **apply** it through the audit-logged writers. Because a record carries no database connection, the fleet
 builds records on remote nodes and emits JSONL; only the local reconciler writes. After the writes, a
 **derive** pass computes QUALITY, cross-bank coherence, and each model's stored surprise and significance —
 reading only the knowable. [`docs/architecture.md`](docs/architecture.md) is the full map; [`docs/pipeline.md`](docs/pipeline.md) the ingest reference.

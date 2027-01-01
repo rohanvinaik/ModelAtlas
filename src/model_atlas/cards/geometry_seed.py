@@ -1,32 +1,29 @@
-"""The authored bank geometry seed (SEED-GEOM, R57/R58/R59): the seven card-readable banks'
-compositions in the `geometry` algebra.
-
-HAND-AUTHORED (not a worker artifact): this is thesis content — which distinctions each bank draws,
-their references, orderings and cutoffs (R54: thin; only the obvious, cheap, deterministic structure;
-everything finer is an honest residual grown by hand over the census). The algebra lives in
-`geometry.py`; only the authored distinctions live here. QUALITY is deferred (computed by `derive.py`).
-
-Basis: `docs/internal/bank-geometry.md`. Versioned by `GEOMETRY_VERSION`.
-
-Status: thin first seed. EFFICIENCY (the accepted worked example, R59) is authored. The other six banks
-are authored incrementally on this same template; until then they resolve nothing and every disclosure
-about them is an honest residual.
-"""
+"""Thin authored seven-bank geometry for review. QUALITY stays downstream."""
 
 from __future__ import annotations
 
 from ..contract import Bank
-from .geometry import BankGeometry, Magnitude, Membership, compose_for_bank
+from .geometry import (
+    BankGeometry,
+    Graph,
+    Magnitude,
+    Membership,
+    NavigationRule,
+    Path,
+    PathNode,
+    compose_for_bank,
+)
 
-GEOMETRY_VERSION = "seed:1"
+GEOMETRY_VERSION = "seed:2"
 
-# --- EFFICIENCY ---------------------------------------------------------------
-# A size magnitude composed with a quantization membership (bank-geometry.md §EFFICIENCY).
-# The size points are approximate parameter classes; the cutoffs (in billions) define their real
-# extents, so `sub-1B` is the smallest catch-all class [0, 0.5B) and `frontier-class` is the top
-# catch-all [100B, inf). Both extremes are closed classes (no open end), so an EXACT placement at
-# either is honest — it is that class, not a specific point with unresolved neighbours. Sign is the
-# side of the 7B reference (+ = larger); depth is the distance.
+
+def _chain(axis: str, *nodes: str) -> Path:
+    return Path(
+        axis, tuple(PathNode(n, nodes[i - 1] if i else "") for i, n in enumerate(nodes))
+    )
+
+
+# Closed terminal classes. The historical sub-1B label denotes [0, 0.5) billion.
 _SIZE = Magnitude(
     id="size",
     points=(
@@ -42,15 +39,190 @@ _SIZE = Magnitude(
     reference="7B-class",
     boundaries=(0.5, 1.5, 5.0, 10.0, 20.0, 50.0, 100.0),
 )
-# Quantization as an open membership: for now a single boolean member; the specific method
-# (AWQ/GPTQ/bnb) is a deliberate residual (R59) until a typed-operand->membership resolver is built.
-_QUANTIZATION = Membership(id="quantization", names=("quantized",), open=True)
+EFFICIENCY = compose_for_bank(
+    Bank.EFFICIENCY,
+    (
+        _SIZE,
+        Membership("quantization", ("quantized",)),
+        Magnitude(
+            "context",
+            (
+                "shorter-context",
+                "long-context-32k",
+                "long-context-128k",
+                "long-context-1m",
+            ),
+            "shorter-context",
+            boundaries=(32768, 131072, 1000000),
+        ),
+        Membership("deployment", ("consumer-GPU-viable", "edge-deployable")),
+    ),
+    GEOMETRY_VERSION,
+    NavigationRule("scale", ("size",)),
+)
 
-EFFICIENCY = compose_for_bank(Bank.EFFICIENCY, (_SIZE, _QUANTIZATION), GEOMETRY_VERSION)
+# Type distance has parallel, equally distant branches. Attention and experts
+# vary independently of the backbone.
+ARCHITECTURE = compose_for_bank(
+    Bank.ARCHITECTURE,
+    (
+        Path(
+            "backbone",
+            (
+                PathNode("decoder-only"),
+                PathNode("encoder-only", "decoder-only"),
+                PathNode("encoder-decoder", "decoder-only"),
+                PathNode("vision-transformer", "decoder-only"),
+                PathNode("non-transformer", "decoder-only"),
+                PathNode("mamba", "non-transformer"),
+                PathNode("rwkv", "non-transformer"),
+                PathNode("diffusion", "non-transformer"),
+            ),
+        ),
+        # A mixture-of-experts structure is +novel (R62: a structural config fact, not a declaration —
+        # the thesis names MoE a +novel architecture), orthogonal to the backbone, so it is its own
+        # navigable axis. Grouped-query attention is a standard efficiency variant, not novel; it and
+        # the redundant `ssm` (the novel state-space backbone already travels via the backbone path)
+        # stay a non-navigational facet.
+        Membership("expert_structure", ("mixture-of-experts",)),
+        Membership("variants", ("grouped-query-attention", "ssm")),
+        Membership(
+            "position_encoding",
+            ("rope-linear", "rope-dynamic", "rope-longrope", "rope-yarn"),
+        ),
+    ),
+    GEOMETRY_VERSION,
+    NavigationRule("paths", ("backbone", "expert_structure")),
+)
 
-# --- the seed -----------------------------------------------------------------
+CAPABILITY = compose_for_bank(
+    Bank.CAPABILITY,
+    (
+        _chain(
+            "mathematics", "general-lm", "math", "olympiad-math", "proof-level-math"
+        ),
+        _chain("programming", "general-lm", "code-completion", "code-generation"),
+        Membership(
+            "tasks",
+            (
+                "text-generation",
+                "translation",
+                "summarization",
+                "question-answering",
+                "fill-mask",
+                "text2text-generation",
+                "text-classification",
+                "token-classification",
+                "feature-extraction",
+                "sentence-similarity",
+                "image-classification",
+                "automatic-speech-recognition",
+                "text-to-image",
+                "image-to-text",
+                "image-text-to-text",
+                "text-to-speech",
+                "image-to-image",
+                "object-detection",
+            ),
+        ),
+        Membership("modalities", ("audio", "vision", "text")),
+        # `support` is a recorded facet, NOT navigational (R61): a declaration of support is an
+        # evidential qualifier on a supported capability, not a capability magnitude — making it
+        # navigational would make the geometry sensitive to documentation practices (a general LM
+        # that writes "supports English" would move off the very reference it exemplifies). The
+        # magnitude comes from specialization depth + task/modality scope. (A fuller restructuring
+        # — declared-basis as a warrant class on each supported capability, with a breadth-of-
+        # coverage geometry — is a growth-loop enrichment.)
+        Membership("support", ("declared-support",)),
+    ),
+    GEOMETRY_VERSION,
+    NavigationRule("paths", ("mathematics", "programming", "tasks"), "text-generation"),
+)
+
+COMPATIBILITY = compose_for_bank(
+    Bank.COMPATIBILITY,
+    (
+        Membership(
+            "runtimes",
+            (
+                "transformers",
+                "diffusers",
+                "llama.cpp",
+                "vllm",
+                "peft",
+                "sentence-transformers",
+                "timm",
+                "mlx",
+                "onnx",
+                "onnxruntime",
+                "transformers.js",
+                "nemo",
+            ),
+        ),
+        Membership("supplied_formats", ("safetensors", "GGUF-available")),
+        Membership("declared_formats", ("gguf", "gptq", "awq")),
+        Membership("licenses", ("apache-2.0", "mit")),
+        Membership(
+            "license_categories",
+            ("commercial-use-allowed", "research-only", "llama-license"),
+        ),
+        Membership("hardware", ("CPU-inference", "Apple-Silicon-native")),
+    ),
+    GEOMETRY_VERSION,
+    NavigationRule("membership", ("runtimes",), "transformers"),
+)
+
+DOMAIN = compose_for_bank(
+    Bank.DOMAIN,
+    (
+        # `languages` (natural languages) is a recorded, searchable FACET, NOT navigational (R62):
+        # listing `en` must not move DOMAIN — `en` is the general-knowledge default (the zero), not a
+        # specialization. DOMAIN +specialized travels on subject specialization (and code), per the
+        # thesis (zero = general knowledge → +specialized: code, medical). A genuine language
+        # specialization (a non-default-language model) would need an authored language-coverage
+        # rule with `en` as its zero — a growth-loop item, not a flat "any language → +1".
+        Membership("languages", ("en", "fr", "ja")),
+        Membership("code_languages", ("Python", "Rust", "Go", "Java")),
+        Membership("subjects", ("math", "medical", "science", "legal", "finance")),
+        Membership("training_sources", ("declared-dataset",)),
+    ),
+    GEOMETRY_VERSION,
+    NavigationRule("membership", ("code_languages", "subjects")),
+)
+
+TRAINING = compose_for_bank(
+    Bank.TRAINING,
+    (
+        _chain("stage", "pretrain", "sft", "preference-opt"),
+        Membership(
+            "methods", ("fine-tune", "adapter-tuned", "lora-adapted", "dpo", "rlhf")
+        ),
+        Membership("data", ("dataset-disclosed", "trained-on-synthetic-data")),
+    ),
+    GEOMETRY_VERSION,
+    NavigationRule("paths", ("stage",), "sft"),
+)
+
+LINEAGE = compose_for_bank(
+    Bank.LINEAGE,
+    (
+        Graph(
+            "descent",
+            ("derived_from", "finetuned_from", "quantized_from", "merged_from"),
+            "max_generational",
+        ),
+        Membership("family", ("Llama-family", "Mistral-family", "Qwen-family")),
+    ),
+    GEOMETRY_VERSION,
+    NavigationRule("graph", ("descent",)),
+)
+
 SEED_GEOMETRY: dict[Bank, BankGeometry] = {
     Bank.EFFICIENCY: EFFICIENCY,
+    Bank.ARCHITECTURE: ARCHITECTURE,
+    Bank.CAPABILITY: CAPABILITY,
+    Bank.COMPATIBILITY: COMPATIBILITY,
+    Bank.DOMAIN: DOMAIN,
+    Bank.TRAINING: TRAINING,
+    Bank.LINEAGE: LINEAGE,
 }
-"""The authored geometry per card-readable bank. A bank absent here resolves nothing yet (honest
-abstention); its disclosures become residuals the census shapes for later hand authoring."""

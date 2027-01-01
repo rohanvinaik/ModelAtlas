@@ -106,7 +106,7 @@ def _depth_constrained_ids(
     """
     rows = conn.execute(
         """SELECT model_id FROM model_positions
-            WHERE bank = ? AND path_sign = ? AND path_depth >= ?""",
+            WHERE status IS NOT 'superseded' AND bank = ? AND path_sign = ? AND path_depth >= ?""",
         (bank, direction, min_depth),
     ).fetchall()
     return {r["model_id"] for r in rows}
@@ -126,13 +126,13 @@ def _depth_bounded_ids(
     """
     if direction == 0:
         rows = conn.execute(
-            "SELECT model_id FROM model_positions WHERE bank = ? AND path_depth <= ?",
+            "SELECT model_id FROM model_positions WHERE status IS NOT 'superseded' AND bank = ? AND path_depth <= ?",
             (bank, max_depth),
         ).fetchall()
     else:
         rows = conn.execute(
             """SELECT model_id FROM model_positions
-                WHERE bank = ? AND path_sign = ? AND path_depth <= ?""",
+                WHERE status IS NOT 'superseded' AND bank = ? AND path_sign = ? AND path_depth <= ?""",
             (bank, direction, max_depth),
         ).fetchall()
     return {r["model_id"] for r in rows}
@@ -170,7 +170,7 @@ def _nav_candidates(
         placeholders = ",".join("?" for _ in anchor_ids)
         rows = conn.execute(
             f"""SELECT model_id FROM model_anchors
-                WHERE anchor_id IN ({placeholders})
+                WHERE status IS NOT 'superseded' AND anchor_id IN ({placeholders})
                 GROUP BY model_id
                 HAVING COUNT(DISTINCT anchor_id) = ?""",
             [*anchor_ids, len(anchor_ids)],
@@ -773,7 +773,7 @@ def _anchor_counts_over(
         rows = conn.execute(
             f"""SELECT a.label, COUNT(DISTINCT ma.model_id) as n
                   FROM anchors a JOIN model_anchors ma ON a.anchor_id = ma.anchor_id
-                 WHERE ma.model_id IN ({ph})
+                 WHERE ma.status IS NOT 'superseded' AND ma.model_id IN ({ph})
                  GROUP BY a.anchor_id""",
             chunk,
         ).fetchall()

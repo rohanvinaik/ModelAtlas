@@ -25,21 +25,28 @@ CARD = (
     "It is a reasoning model. It is multilingual. It is not quantized. The 7B model is fast.\n"
 )
 
-# The modules read.py may import: the stdlib, `standing`, `kinds.rules` and the card modules. Level 0 is absolute.
+# The modules read.py may import: the stdlib, `contract`, `standing`, `kinds.rules` and the card modules. Level 0 is
+# absolute. read.py is the kind hook and compatibility view over the semantic reader, so it reaches the card modules
+# `objects`, `relations`, `semantic_read` and `statement`, and nothing else.
 ALLOWED_IMPORTS = frozenset(
     {
         (0, "__future__"),
         (0, "collections"),
         (0, "dataclasses"),
-        (1, "blocks"),
-        (1, "claims"),
-        (1, "frontmatter"),
+        (1, "objects"),
+        (1, "relations"),
+        (1, "semantic_read"),
         (1, "statement"),
-        (1, "units"),
+        (2, "contract"),
         (2, "kinds.rules"),
         (2, "standing"),
     }
 )
+
+# Prose is read from a headed body with an explicit subject: the semantic reader reads "This model supports X" as a
+# `supports` statement (and a negation as a negative one). A bare "It is ..." sentence is not read and surfaces as an
+# UNREAD_LITERAL residual, never dropped.
+PROSE_CARD = "# T\n\nThis model supports reasoning. This model does not support vision.\n"
 
 
 def _statements_for(reading: CardReading, predicate: str) -> list[Statement]:
@@ -68,38 +75,46 @@ def test_front_matter_is_bound_as_known_resolved_statements() -> None:
         assert statement.standing.resolution is Resolution.RESOLVED
 
 
-def test_prose_capabilities_become_facet_statements_with_their_polarity() -> None:
-    facets = {(lit.value, lit.polarity) for lit in _literals(read_card(CARD), "facet")}
-    assert ("reasoning", "positive") in facets
-    assert ("multilingual", "positive") in facets
-    assert ("quantized", "negative") in facets
+def test_prose_capabilities_become_supports_statements_with_their_polarity() -> None:
+    supports = {(lit.value, lit.polarity) for lit in _literals(read_card(PROSE_CARD), "supports")}
+    assert supports == {("reasoning", "positive"), ("vision", "negative")}
+    assert not _residuals(read_card(PROSE_CARD), "UNREAD_LITERAL")
 
 
-def test_a_body_size_atom_is_an_unbound_residual_not_a_parameter_size_statement() -> None:
+def test_a_bare_prose_sentence_is_an_unread_literal_residual_not_a_statement() -> None:
+    # The old prose-claim reader turned "It is a reasoning model." into a facet statement. The semantic reader does not
+    # read an unanchored "It is ..." sentence; it is named, with its span, not dropped and not invented into a fact.
+    reading = read_card(CARD)
+    assert _literals(reading, "facet") == []
+    unread = {CARD[r.span[0] : r.span[1]] for r in _residuals(reading, "UNREAD_LITERAL") if r.span is not None}
+    assert {"It is a reasoning model.", "It is multilingual.", "It is not quantized."} <= unread
+
+
+def test_a_body_size_atom_is_an_unread_literal_residual_not_a_parameter_size_statement() -> None:
     reading = read_card(CARD)
     assert _literals(reading, "parameter_size") == []
     assert any(
-        r.detail == "7B" and r.span is not None and CARD[r.span[0] : r.span[1]] == "7B"
-        for r in _residuals(reading, "unbound_atom")
+        "7B" in r.detail and r.span is not None and CARD[r.span[0] : r.span[1]] == r.detail
+        for r in _residuals(reading, "UNREAD_LITERAL")
     )
 
 
-def test_a_non_facet_capability_construction_is_an_unmodelled_facet_residual() -> None:
-    reading = read_card("---\nlicense: mit\n---\n\nIt supports flux-dev.\n")
-    assert any(r.detail == "flux-dev" for r in _residuals(reading, "unmodelled_facet"))
+def test_a_capability_no_vocabulary_knows_is_read_with_its_exact_operand() -> None:
+    reading = read_card("---\nlicense: mit\n---\n\n## Model Description\n\nThis model supports flux-dev.\n")
+    assert [(lit.value, lit.polarity) for lit in _literals(reading, "supports")] == [("flux-dev", "positive")]
+    assert not _residuals(reading, "unmodelled_facet")
 
 
-def test_an_unknown_heading_section_is_an_unresolved_section_residual() -> None:
+def test_an_unknown_heading_section_body_is_an_unread_literal_residual_at_its_span() -> None:
     text = "---\nlicense: mit\n---\n\n## Totally Bespoke\n\nSome text here.\n"
     reading = read_card(text)
-    start = text.index("## Totally Bespoke")
-    assert any(r.span is not None and r.span[0] == start for r in _residuals(reading, "unresolved_section"))
+    start = text.index("Some text here.")
+    assert any(r.span is not None and r.span[0] == start for r in _residuals(reading, "UNREAD_LITERAL"))
 
 
-def test_a_described_section_is_not_an_unresolved_section_but_its_atoms_still_surface() -> None:
+def test_a_described_section_atoms_still_surface() -> None:
     reading = read_card("---\nlicense: mit\n---\n\n## Model Description\n\nA 7B model.\n")
-    assert not _residuals(reading, "unresolved_section")
-    assert any(r.detail == "7B" for r in _residuals(reading, "unbound_atom"))
+    assert any("7B" in r.detail for r in _residuals(reading, "UNREAD_LITERAL"))
 
 
 def test_residuals_are_body_only_so_front_matter_is_never_a_residual() -> None:
@@ -117,22 +132,19 @@ def test_residuals_are_body_only_so_front_matter_is_never_a_residual() -> None:
     body_start = text.index("## Totally Bespoke")
     assert not any(r.detail in {"meta-llama/Llama-3.1-8B", "apache-2.0"} for r in reading.residuals)
     for r in reading.residuals:
-        if r.reason in {"unbound_atom", "unresolved_section"}:
-            assert r.span is not None
-            assert r.span[0] >= body_start
-    assert any(r.detail == "7B" for r in _residuals(reading, "unbound_atom"))
-    assert any(r.span is not None and r.span[0] == body_start for r in _residuals(reading, "unresolved_section"))
+        assert r.span is not None
+        assert r.span[0] >= body_start
+    assert any("7B" in r.detail for r in _residuals(reading, "UNREAD_LITERAL"))
 
 
-def test_a_headingless_body_under_front_matter_gets_no_section_residual_but_its_atoms_surface() -> None:
+def test_a_headingless_body_under_front_matter_surfaces_its_atoms() -> None:
     reading = read_card("---\nlicense: mit\n---\n\nThe 7B model is fast.\n")
-    assert not _residuals(reading, "unresolved_section")
-    assert any(r.detail == "7B" for r in _residuals(reading, "unbound_atom"))
+    assert any("7B" in r.detail for r in _residuals(reading, "UNREAD_LITERAL"))
 
 
-def test_headingless_prose_without_front_matter_is_one_unresolved_section_at_the_start() -> None:
+def test_headingless_prose_without_front_matter_surfaces_from_the_start() -> None:
     reading = read_card("The 7B model is fast.\n")
-    assert any(r.span is not None and r.span[0] == 0 for r in _residuals(reading, "unresolved_section"))
+    assert any(r.span is not None and r.span[0] == 0 for r in _residuals(reading, "UNREAD_LITERAL"))
 
 
 def test_read_card_is_idempotent() -> None:
@@ -150,16 +162,16 @@ def test_every_leading_byte_order_mark_is_dropped_so_all_spans_share_one_frame()
 def test_spans_index_the_text_after_the_byte_order_marks() -> None:
     reading = read_card("\ufeff\ufeff" + CARD)
     assert any(
-        r.span is not None and CARD[r.span[0] : r.span[1]] == "7B" for r in _residuals(reading, "unbound_atom")
+        r.span is not None and CARD[r.span[0] : r.span[1]] == "The 7B model is fast."
+        for r in _residuals(reading, "UNREAD_LITERAL")
     )
-    spans = [
-        s.span for s in reading.statements if isinstance(s.body, Literal) and s.body.value == "multilingual"
-    ]
-    assert any(span is not None and CARD[span[0] : span[1]] == "multilingual" for span in spans)
+    prose = read_card("\ufeff\ufeff" + PROSE_CARD)
+    spans = [s.span for s in prose.statements if isinstance(s.body, Literal) and s.body.value == "reasoning"]
+    assert any(span is not None and PROSE_CARD[span[0] : span[1]] == "reasoning" for span in spans)
 
 
 def test_an_empty_card_gives_an_empty_reading_named_by_its_version() -> None:
-    assert read_card("") == CardReading((), (), "card_reader:1")
+    assert read_card("") == CardReading((), (), "card_reader:2")
 
 
 def test_with_no_presumptions_the_kind_hook_appends_nothing() -> None:
@@ -196,16 +208,19 @@ def test_a_multi_valued_stated_predicate_still_blocks_its_presumption() -> None:
 
 
 def test_a_prose_negation_does_not_fill_the_quant_format_the_presumption_names() -> None:
-    reading = read_card(CARD, presumptions=(Presumption("quant_format", "gguf", "kindX"),))
-    assert any(lit.value == "quantized" and lit.polarity == "negative" for lit in _literals(reading, "facet"))
+    text = "# T\n\nThis model does not support gguf.\n"
+    reading = read_card(text, presumptions=(Presumption("quant_format", "gguf", "kindX"),))
+    assert any(lit.value == "gguf" and lit.polarity == "negative" for lit in _literals(reading, "supports"))
     assert len(_presumed(reading, "quant_format")) == 1
 
 
-def test_a_facet_kind_presumption_waits_for_e4_and_adds_no_statement() -> None:
-    plain = read_card(CARD)
+def test_a_facet_presumption_is_a_plain_presumption_like_any_other_predicate() -> None:
+    # The facet predicate is no longer special-cased (the prose-claim reader that stated facets is retired): a presumption
+    # with no stated value becomes one interpolated statement, as for every predicate.
     reading = read_card(CARD, presumptions=(Presumption("facet", "reasoning", "kindX"),))
-    assert not _presumed(reading, "facet")
-    assert _literals(reading, "facet") == _literals(plain, "facet")
+    (presumed,) = _presumed(reading, "facet")
+    assert isinstance(presumed.body, Literal) and presumed.body.value == "reasoning"
+    assert presumed.standing.status is Status.INTERPOLATED
 
 
 def test_with_no_censors_there_are_no_conflict_residuals() -> None:
@@ -268,19 +283,18 @@ def test_a_conflict_reached_by_a_presumption_and_by_a_stated_value_is_surfaced_o
     assert not _presumed(reading, "license")
 
 
-def test_a_facet_censor_surfaces_no_conflict_until_e4() -> None:
+def test_a_censor_on_a_value_nothing_states_surfaces_no_conflict() -> None:
     reading = read_card(CARD, censors=(Censor("facet", "reasoning", "kindX"),))
     assert not _residuals(reading, "conflict")
-    assert _literals(reading, "facet") == _literals(read_card(CARD), "facet")
 
 
-def test_a_censored_facet_presumption_surfaces_no_conflict_until_e4() -> None:
+def test_a_censored_facet_presumption_surfaces_a_conflict_and_presumes_nothing() -> None:
     reading = read_card(
         CARD,
         presumptions=(Presumption("facet", "reasoning", "kindX"),),
         censors=(Censor("facet", "reasoning", "kindX"),),
     )
-    assert not _residuals(reading, "conflict")
+    assert [r.detail for r in _residuals(reading, "conflict")] == ["facet=reasoning (censor: kindX)"]
     assert not _presumed(reading, "facet")
 
 

@@ -47,7 +47,9 @@ class _Stub(SourceAdapter):
 
 
 _BASE = "acme/base-7b"
-_FT = "acme/base-7b-instruct"
+# The fine-tune's name states no size: a size in the name would add an interpolated 7B-class anchor, which (standing-blind
+# document frequency) would dilute the base's distinctive trusted 7B-class anchor and zero its surprise.
+_FT = "acme/base-instruct"
 
 _BASE_INPUT = ModelInput(
     model_id=_BASE, author="acme", pipeline_tag="text-generation",
@@ -75,7 +77,7 @@ base_model_relation: finetune
 license: apache-2.0
 pipeline_tag: text-generation
 ---
-# base-7b-instruct
+# base-instruct
 A fine-tune for agentic workflows.
 """
 

@@ -385,9 +385,10 @@ def test_compute_anchor_idf(conn):
     )
     rare = admin.ensure_anchor(conn, "rare-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
     common = admin.ensure_anchor(conn, "common-anchor", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
-    db.link_anchor(conn, "test/A", rare)
-    db.link_anchor(conn, "test/A", common)
-    db.link_anchor(conn, "test/B", common)
+    # Trusted holdings (stamped + known): IDF counts only the knowable (the fence, thesis §5).
+    db.link_anchor(conn, "test/A", rare, reader_version="test:1")
+    db.link_anchor(conn, "test/A", common, reader_version="test:1")
+    db.link_anchor(conn, "test/B", common, reader_version="test:1")
     conn.commit()
 
     idf = db.compute_anchor_idf(conn)

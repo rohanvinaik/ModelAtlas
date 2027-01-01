@@ -157,3 +157,15 @@ BOOTSTRAP_ANCHORS: list[tuple[str, str, str]] = [
     ("curriculum-trained", "TRAINING", "process"),
     ("continual-pretrained", "TRAINING", "process"),
 ]
+
+# Zero states for each bank (the semantic origin)
+ZERO_STATES = {
+    "ARCHITECTURE": "standard transformer decoder",
+    "CAPABILITY": "general language model",
+    "EFFICIENCY": "~7B mainstream",
+    "COMPATIBILITY": "standard transformers + PyTorch",
+    "LINEAGE": "base/foundational model",
+    "DOMAIN": "general knowledge",
+    "QUALITY": "established, mainstream adoption",
+    "TRAINING": "standard supervised fine-tuning",
+}

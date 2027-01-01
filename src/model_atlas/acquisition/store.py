@@ -247,7 +247,25 @@ def read_observation(
     if not candidates:
         raise LookupError(f"no observation stored for {model_id!r} at revision {revision!r}")
     chosen = max(candidates, key=_recency)
+    return read_entry(chosen, root=root)
+
+
+def latest_entries(root: Path = OBSERVATION_STORE_DIR) -> list[ManifestEntry]:
+    """One manifest scan, with the same tie break as read_observation."""
+    latest: dict[str, ManifestEntry] = {}
+    for entry in iter_manifest(root):
+        if entry.model_id not in latest or _recency(entry) > _recency(latest[entry.model_id]):
+            latest[entry.model_id] = entry
+    return [latest[mid] for mid in sorted(latest)]
+
+
+def read_entry(chosen: ManifestEntry, *, root: Path = OBSERVATION_STORE_DIR) -> Observation:
+    """Resolve a previously selected observation without rescanning the manifest."""
     stored = from_jsonl(_read_record(root, chosen.record_path))
+    if _key_of(stored.model_id, stored.sha, stored.captured_at.isoformat()) != _key(chosen):
+        raise StoreIntegrityError("observation does not match its manifest entry")
+    if {k: v.text for k, v in stored.artifacts.files.items()} != chosen.artifact_digests:
+        raise StoreIntegrityError("artifact references changed since selection")
     files = {name: _resolve(root, artifact) for name, artifact in stored.artifacts.files.items()}
     return dataclasses.replace(stored, artifacts=ArtifactBlock(files=files))
 

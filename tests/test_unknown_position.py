@@ -69,15 +69,26 @@ def test_bank_position_defaults_to_known():
 
 
 def test_unknown_positions_are_skipped_by_the_write_path():
-    """The pipeline builds one spec per bank and skips the unknown ones, so no
-    `model_positions` row is emitted for a bank we could not place."""
-    import inspect
+    """Placement emits one position per bank it could place, so no `model_positions`
+    row is written for a bank we could not place (a model whose name, card, config and safetensors state no size)."""
+    from model_atlas.extraction.pipeline import build_placement
+    from model_atlas.sources.context import ModelContext
 
-    from model_atlas.extraction import pipeline
-
-    src = inspect.getsource(pipeline)
-    assert "if not pos.known:" in src
-    assert "continue" in src
+    # No card, config or safetensors count states anything, and the name states no size.
+    inp = ModelInput(model_id="org/Model", author="org", pipeline_tag=None, tags=["7B"])
+    ctx = ModelContext(model_input=inp, card_text="", base_model=None, last_modified=None)
+    items = build_placement(ctx, "2026-12-24T00:00:00Z").items
+    banks = {i["key"]["bank"] for i in items if i["table"] == "model_positions"}
+    assert "EFFICIENCY" not in banks  # unknown is absent, never the zero state
+    assert "ARCHITECTURE" not in banks
+    # And a model that DOES state a size is positioned on that bank.
+    sized = ModelInput(
+        model_id="org/Model-7B", author="org", tags=["7B"],
+        safetensors_info={"parameters": {"BF16": 7_000_000_000}},
+    )
+    ctx = ModelContext(model_input=sized, card_text="", base_model=None, last_modified=None)
+    items = build_placement(ctx, "2026-12-24T00:00:00Z").items
+    assert "EFFICIENCY" in {i["key"]["bank"] for i in items if i["table"] == "model_positions"}
 
 
 # --- A2b: an estimate is INTERPOLATED; a no-basis architecture is ABSENT ---

@@ -135,12 +135,14 @@ def sign_of(mask: int | PositionCell, constituent: str = "") -> int | None:
     (no single sign).
 
     Given a configuration-cell: the sign of its navigation magnitude (`constituent`, else the
-    geometry's first magnitude), decided only when the cell cannot be SILENT and every
+    geometry's authored rule with first-magnitude fallback), decided only when the cell cannot be SILENT and every
     admitted point, and every unnamed position past an open end, lies on one side of the
     reference (+1, -1, or 0 for the reference alone). On a pure-magnitude cell this agrees
     with the mask form.
     """
     if isinstance(mask, PositionCell):
+        if not constituent and mask.geometry.navigation is not None:
+            return navigation(mask).sign
         return _cell_sign(mask, constituent)
     if mask == POS:
         return 1
@@ -360,6 +362,8 @@ def depth_of(cell: PositionCell, constituent: str = "") -> int | None:
     Decided only when the cell cannot be SILENT, no open end is reached, and every admitted
     point has the one depth; None otherwise.
     """
+    if not constituent and cell.geometry.navigation is not None:
+        return navigation(cell).depth
     c = _target(cell, constituent, (Magnitude, Path))
     if c is None:
         return None
@@ -383,6 +387,8 @@ def path_of(cell: PositionCell, constituent: str = "") -> tuple[str, ...] | None
     common to all admitted nodes, including the leaves an open end reaches past. None when no
     path exists, or the cell is empty or can be SILENT.
     """
+    if not constituent and cell.geometry.navigation is not None:
+        return navigation(cell).path
     c = _target(cell, constituent, (Path,))
     if not isinstance(c, Path):
         return None
@@ -404,13 +410,85 @@ class Navigation(NamedTuple):
     path: tuple[str, ...] | None
 
 
-def navigation(cell: PositionCell) -> Navigation:
-    """The stored navigation triple read off the full cell under the default navigation rule.
+def _box_navigation(cell: PositionCell, box: Box) -> Navigation:
+    rule = cell.geometry.navigation
+    if box.silent:
+        return Navigation(None, None, None)
+    one = PositionCell(cell.geometry, Region(cell.geometry.geometry_version, frozenset({box})))
+    if rule is None:
+        return Navigation(_cell_sign(one, ""), depth_of(one), path_of(one))
+    parts = dict(box.parts)
+    if rule.kind == "scale":
+        key = rule.targets[0]
+        part = parts[key]
+        assert isinstance(part, Mask)
+        path = tuple(part.points) if len(part.points) == 1 and not part.beyond else None
+        return Navigation(_cell_sign(one, key), depth_of(one, key), path)
+    if rule.kind == "graph":
+        graph = parts[rule.targets[0]]
+        assert isinstance(graph, GraphPart)
+        if graph.witnesses:
+            # Depth counts witnessed generations. The true upper bound remains open.
+            return Navigation(1, max(1, graph.lo), tuple(sorted({k for k, _ in graph.witnesses})))
+        if graph.hi == 0:
+            return Navigation(0, 0, ())
+        return Navigation(None, None, None)
+    candidates: list[Navigation] = []
+    required: set[str] = set()
+    for target in rule.targets:
+        axis, p = cell.geometry.constituent(target), parts[target]
+        if isinstance(p, SetPart):
+            required.update(p.required)
+        elif isinstance(axis, Path) and isinstance(p, Mask) and not p.beyond and len(p.points) == 1:
+            node = next(iter(p.points))
+            ref = rule.reference if rule.reference in {n.name for n in axis.nodes} else axis.root
+            depth = abs(axis.depth(node) - axis.depth(ref))
+            candidates.append(Navigation(int(depth > 0), depth, axis.ancestors(node)))
+    if required:
+        different = required - {rule.reference}
+        candidates.append(Navigation(int(bool(different)), int(bool(different)), tuple(sorted(required))))
+    # Ties use the authored component order. Multiple confirmed paths still coexist.
+    return max(candidates, key=lambda n: n.depth or 0, default=Navigation(None, None, None))
 
-    Sign from the first magnitude, depth from the first magnitude (else first path), path from
-    the first path. The full cell stays authoritative; this view drops what the triple cannot hold.
-    """
-    return Navigation(_cell_sign(cell, ""), depth_of(cell), path_of(cell))
+
+def navigation(cell: PositionCell) -> Navigation:
+    """Materialize only coordinates on which all surviving alternatives agree."""
+    if cell.geometry.navigation is None:
+        return Navigation(_cell_sign(cell, ""), depth_of(cell), path_of(cell))
+    choices = [_box_navigation(cell, box) for box in cell.region.boxes]
+    signs, depths, paths = ({v.sign for v in choices}, {v.depth for v in choices}, {v.path for v in choices})
+    return Navigation(
+        next(iter(signs)) if len(signs) == 1 else None,
+        next(iter(depths)) if len(depths) == 1 else None,
+        next(iter(paths)) if len(paths) == 1 else None,
+    )
+
+
+def compatibility_mask(cell: PositionCell) -> int:
+    """The union of possible navigation signs, retaining silence only where admissible."""
+    mask = 0
+    rule = cell.geometry.navigation
+    for box in cell.region.boxes:
+        if box.silent:
+            mask |= SILENT
+            continue
+        sign = _box_navigation(cell, box).sign
+        if sign is not None:
+            mask |= {1: POS, -1: NEG, 0: ZERO}[sign]
+            continue
+        axis = _target(cell, rule.targets[0] if rule and rule.kind == "scale" else "", (Magnitude,))
+        if isinstance(axis, Magnitude) and (rule is None or rule.kind == "scale"):
+            p = dict(box.parts)[axis.id]
+            assert isinstance(p, Mask)
+            for point in p.points:
+                mask |= {1: POS, -1: NEG, 0: ZERO}[axis.position(point)[0]]
+            if BEYOND_HIGH in p.beyond:
+                mask |= POS
+            if BEYOND_LOW in p.beyond:
+                mask |= NEG
+        else:
+            mask |= start(cell.geometry.bipolar) & ~SILENT
+    return mask
 
 
 # ------------------------------------------------------------------------- bits

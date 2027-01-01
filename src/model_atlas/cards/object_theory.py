@@ -44,6 +44,8 @@ from .geometry import (
     BankGeometry,
     GeometryError,
     Magnitude,
+    Path,
+    Membership,
     Restriction,
     point_for_quantity,
 )
@@ -139,10 +141,16 @@ class QuantityCondition:
     property: str
     unit: str = _ANY
     exactness: frozenset[str] = frozenset()
+    role: str = _ANY
+    positive: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.positive, bool):
+            raise ObjectTheoryError("bad_positive")
         if not self.property:
             raise ObjectTheoryError("missing_property")
+        if self.role not in ("", "total", "active", "trainable"):
+            raise ObjectTheoryError("bad_measurement_role")
         if not self.exactness <= set(EXACTNESS_CODES):
             raise ObjectTheoryError("bad_exactness")
 
@@ -193,8 +201,11 @@ class Quantity:
     exactness: str = "exact"
     high: float | None = None
     evidence: tuple[str, ...] = ()
+    role: str = ""
 
     def __post_init__(self) -> None:
+        if self.role not in ("", "total", "active", "trainable"):
+            raise ObjectTheoryError("bad_measurement_role")
         _check_measure(self.subject, self.property, self.value, self.exactness, self.high)
 
 
@@ -213,8 +224,11 @@ class Fact:
     exactness: str = "exact"
     high: float | None = None
     evidence: tuple[str, ...] = ()
+    role: str = ""
 
     def __post_init__(self) -> None:
+        if self.role not in ("", "total", "active", "trainable"):
+            raise ObjectTheoryError("bad_measurement_role")
         _check_measure(self.subject, self.property, self.value, self.exactness, self.high)
 
 
@@ -231,6 +245,8 @@ class ReadingSlice:
     statements: tuple[Statement, ...] = ()
     governing_functions: frozenset[str] = frozenset()
     quantities: tuple[Quantity, ...] = ()
+    # A standalone slice is one witness. Consolidation must keep its record boundaries.
+    records: tuple[ReadingSlice, ...] = ()
 
 
 Established: TypeAlias = ReadingSlice
@@ -300,12 +316,12 @@ class RestrictionRule:
     `kind`, `target`, `sign`, `values`, `relation`, `lo` and `hi` are the fields of the `Restriction`
     it yields. `lo_from` / `hi_from` name a fact property whose value becomes `lo` / `hi`, overriding
     the static field; the rule applies only when that fact is present and its value is a whole,
-    non-negative number of a non-range exactness. `when` conditions must all hold in the slice.
+    non-negative exact number. `when` conditions must all hold in the slice.
 
     `point_from` names a fact property whose point quantity resolves, through the `target`
     magnitude's `point_for_quantity` over the bank's geometry, to the one point of an `exact`
     restriction (the rule's own `values` must then be empty). It applies only when that fact is
-    present, of a non-range exactness and of one subject, and the geometry is given; otherwise the
+    present, exact and of one subject, and the geometry is given; otherwise the
     rule yields nothing.
 
     `travels_across` is the set of construction-history edge-kinds across which this restriction,
@@ -326,10 +342,17 @@ class RestrictionRule:
     when: tuple[Condition, ...] = ()
     travels_across: frozenset[str] = frozenset()
     point_from: str = ""
+    # Read the identity of a typed operand (e.g. the parent of a lineage edge).
+    value_from: str = ""
+    named_only: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.bank, Bank):
             raise ObjectTheoryError("bad_bank")
+        if not isinstance(self.named_only, bool) or (self.named_only and not self.value_from):
+            raise ObjectTheoryError("bad_named_only")
+        if self.value_from and (self.values or self.point_from or not self.target):
+            raise ObjectTheoryError("bad_restriction_rule")
         if self.point_from and (
             self.kind != EXACT or self.values or not self.target
         ):
@@ -375,6 +398,8 @@ class ConceptDef:
     projections: tuple[Projection, ...] = ()
     facts: tuple[FactRule, ...] = ()
     restrictions: tuple[RestrictionRule, ...] = ()
+    # A generic relation can place while its more specific operand remains unnamed.
+    retain_operand: bool = False
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -394,9 +419,9 @@ class ConceptDef:
 class Derivation:
     """A pure rule composing facts into a new fact: `output` = `op` over the `inputs`, in order.
 
-    It fires for each subject that has a point fact (exactness other than "range") of every input
-    property. The new fact carries `unit` and the weakest exactness of its inputs (exact, estimate,
-    bound); a bound's direction is not tracked. A `ratio` by zero does not fire.
+    It fires for each subject that has an unambiguous point fact (exact or estimated) of every input
+    property. The new fact carries `unit` and the weakest exactness of its inputs.
+    Bounds and ranges stay unresolved. A `ratio` by zero does not fire.
     """
 
     id: str
@@ -482,6 +507,10 @@ def _statement_holds(condition: StatementCondition, statement: Statement) -> boo
 
 
 def _quantity_holds(condition: QuantityCondition, quantity: Quantity) -> bool:
+    if condition.positive and quantity.value <= 0:
+        return False
+    if condition.role and quantity.role != condition.role:
+        return False
     if quantity.property != condition.property:
         return False
     if condition.unit != _ANY and quantity.unit != condition.unit:
@@ -500,15 +529,34 @@ def holds(condition: Condition, reading_slice: ReadingSlice) -> bool:
     return any(_statement_holds(condition, s) for s in reading_slice.statements)
 
 
+def witnesses(conditions: Sequence[Condition], reading: ReadingSlice) -> tuple[ReadingSlice, ...]:
+    """A function qualifies the witnesses of the predicates, never the object at large.
+
+    Distinct predicate requirements explicitly allow composition within this object.
+    A record bearing only a matching function contributes no predicate evidence.
+    """
+    functions = [c for c in conditions if isinstance(c, FunctionCondition)]
+    terms = [c for c in conditions if not isinstance(c, FunctionCondition)]
+    eligible = tuple(
+        r for r in reading.records or (reading,) if all(holds(f, r) for f in functions)
+    )
+    if not terms:
+        return eligible
+    if not all(any(holds(c, r) for r in eligible) for c in terms):
+        return ()
+    return tuple(r for r in eligible if any(holds(c, r) for c in terms))
+
+
 def satisfies(concept: ConceptDef, reading_slice: ReadingSlice) -> bool:
-    """Whether the slice establishes the concept: every constitutive condition holds in it."""
-    return all(holds(condition, reading_slice) for condition in concept.constitutive)
+    return bool(witnesses(concept.constitutive, reading_slice))
 
 
-def sign_of_projection(projection: Projection, established: Established) -> str:
+def sign_of_projection(
+    projection: Projection, established: Established, constitutive: Sequence[Condition] = (),
+) -> str:
     """The sign of one projection: the first case that holds, else the projection's own sign."""
     for case in projection.cases:
-        if all(holds(condition, established) for condition in case.when):
+        if witnesses((*constitutive, *case.when), established):
             return case.sign
     return projection.sign
 
@@ -533,7 +581,7 @@ def project_concept(
     if not satisfies(concept, established):
         return ()
     return tuple(
-        (projection.bank, sign_of_projection(projection, established))
+        (projection.bank, sign_of_projection(projection, established, concept.constitutive))
         for projection in concept.projections
     )
 
@@ -549,11 +597,16 @@ def establish_facts(concept: ConceptDef, established: Established) -> tuple[Fact
     value, unit, exactness and high end, and as evidence the concept id then the quantity's
     evidence. A concept the slice does not satisfy establishes none.
     """
-    if not satisfies(concept, established):
+    sources = witnesses(concept.constitutive, established)
+    if not sources:
         return ()
     facts: list[Fact] = []
     for rule in concept.facts:
-        for quantity in established.quantities:
+        constraints = [c for c in concept.constitutive
+                       if isinstance(c, QuantityCondition) and c.property == rule.quantity]
+        for quantity in dict.fromkeys(q for source in sources for q in source.quantities):
+            if constraints and not any(_quantity_holds(c, quantity) for c in constraints):
+                continue
             if quantity.property != rule.quantity:
                 continue
             if rule.unit != _ANY and quantity.unit != rule.unit:
@@ -567,6 +620,7 @@ def establish_facts(concept: ConceptDef, established: Established) -> tuple[Fact
                     quantity.exactness,
                     quantity.high,
                     (concept.id, *quantity.evidence),
+                    quantity.role,
                 )
             )
     return tuple(facts)
@@ -589,9 +643,11 @@ def _combine(op: str, values: Sequence[float]) -> float | None:
 
 def _apply(derivation: Derivation, subject: str, held: Mapping[tuple[str, str], Fact]) -> Fact | None:
     inputs = [held.get((subject, prop)) for prop in derivation.inputs]
-    if any(f is None or f.exactness == "range" for f in inputs):
+    if any(f is None or f.exactness in ("range", "bound") for f in inputs):
         return None
     facts = [f for f in inputs if f is not None]
+    if derivation.op in {"sum", "difference", "min", "max"} and len({f.unit for f in facts}) > 1:
+        return None
     value = _combine(derivation.op, [f.value for f in facts])
     if value is None or not math.isfinite(value):
         return None
@@ -600,36 +656,40 @@ def _apply(derivation: Derivation, subject: str, held: Mapping[tuple[str, str], 
     return Fact(subject, derivation.output, value, derivation.unit, exactness, None, evidence)
 
 
-def derive_facts(facts: Sequence[Fact], theory: ObjectTheory) -> tuple[Fact, ...]:
-    """The facts closed under the theory's derivations: a fixpoint, sorted by (subject, property).
+def _distinct(facts: Sequence[Fact]) -> int:
+    return len({(f.subject, f.unit, f.role, f.value, f.high, f.exactness) for f in facts})
 
-    Facts are keyed by (subject, property); of several given for one key the first wins, and a
-    derivation never replaces a fact already held. Derivations are applied until none adds a fact,
-    which ends because each pass adds a new key from a finite set. Applying it to its own result
-    returns that result, and the result does not depend on the order of the derivations.
+
+def derive_facts(facts: Sequence[Fact], theory: ObjectTheory) -> tuple[Fact, ...]:
+    """Keep all witnesses. Only undisputed measurements participate in arithmetic.
+
+    Resolve dependencies before their consumers. A cyclic definition supplies no
+    further evidence. A measured and a computed value may themselves disagree.
     """
-    held: dict[tuple[str, str], Fact] = {}
+    groups: dict[tuple[str, str], set[Fact]] = {}
     for fact in facts:
-        held.setdefault(_fact_key(fact), fact)
-    changed = True
-    while changed:
-        changed = False
-        for subject in sorted({k[0] for k in held}):
-            for derivation in theory.derivations:
-                if (subject, derivation.output) in held:
-                    continue
+        groups.setdefault(_fact_key(fact), set()).add(fact)
+    pending = {d.output: d for d in theory.derivations}
+    subjects = sorted({f.subject for f in facts})
+    while pending:
+        ready = [d for d in pending.values() if not pending.keys() & set(d.inputs)]
+        if not ready:
+            break
+        held = {k: next(iter(fs)) for k, fs in groups.items() if _distinct(tuple(fs)) == 1}
+        for derivation in ready:
+            del pending[derivation.output]
+            for subject in subjects:
                 derived = _apply(derivation, subject, held)
                 if derived is not None:
-                    held[_fact_key(derived)] = derived
-                    changed = True
-    return tuple(held[key] for key in sorted(held))
+                    groups.setdefault(_fact_key(derived), set()).add(derived)
+    return tuple(f for key in sorted(groups) for f in sorted(groups[key], key=repr))
 
 
 def _bound_from(property_name: str, facts: Sequence[Fact]) -> int | None:
     if not property_name:
         return None
     for fact in facts:
-        if fact.property != property_name or fact.exactness == "range":
+        if fact.property != property_name or fact.exactness != "exact":
             continue
         value = fact.value
         if value >= 0 and value == int(value):
@@ -639,7 +699,7 @@ def _bound_from(property_name: str, facts: Sequence[Fact]) -> int | None:
 
 def _point_value(property_name: str, facts: Sequence[Fact]) -> float | None:
     for fact in facts:
-        if fact.property == property_name and fact.exactness != "range":
+        if fact.property == property_name and fact.exactness == "exact":
             return fact.value
     return None
 
@@ -664,64 +724,93 @@ def _resolved_point(
         return None
 
 
+def has_geometry(rule: RestrictionRule, geometry: Mapping[Bank, BankGeometry]) -> bool:
+    return rule.bank in geometry and (
+        not rule.target or any(c.id == rule.target for c in geometry[rule.bank].constituents)
+    )
+
+
+def resolved_rules(
+    concept: ConceptDef,
+    established: Established,
+    facts: Sequence[Fact],
+    geometry: Mapping[Bank, BankGeometry] | None,
+) -> tuple[tuple[RestrictionRule, Restriction, tuple[ReadingSlice, ...]], ...]:
+    """Keep rule identity and just the supporting records through computation."""
+    out: list[tuple[RestrictionRule, Restriction, tuple[ReadingSlice, ...]]] = []
+    for rule in concept.restrictions:
+        if geometry is not None:
+            if rule.bank not in geometry:
+                continue  # the bank is unseeded — an honest residual, not an error (R62)
+            if rule.target and not any(
+                c.id == rule.target for c in geometry[rule.bank].constituents
+            ):
+                # the bank IS seeded but has no such constituent: a seed self-inconsistency
+                # (object-theory and geometry disagree), an authoring bug, not a knowledge gap —
+                # fail loud rather than vanish into a silent residual (R62 / judgment call #2).
+                raise ObjectTheoryError(
+                    f"unknown_target:{rule.bank.name}.{rule.target}"
+                )
+        sources = witnesses((*concept.constitutive, *rule.when), established)
+        if not sources or _ambiguous(rule, facts):
+            continue
+        if rule.value_from:
+            for source in sources:
+                for st in source.statements:
+                    if isinstance(st.body, Literal) and st.body.predicate == rule.value_from and st.body.value:
+                        if not geometry or rule.bank not in geometry:
+                            continue
+                        axis = geometry[rule.bank].constituent(rule.target)
+                        if isinstance(axis, Path) and st.body.value not in {n.name for n in axis.nodes}:
+                            continue
+                        if isinstance(axis, Membership) and (rule.named_only or not axis.open):
+                            if st.body.value not in axis.names:
+                                continue
+                        out.append((rule, rule.restriction(rule.lo, rule.hi, (st.body.value,)), (source,)))
+            continue
+        if rule.point_from:
+            point = _resolved_point(rule, facts, geometry)
+            if point is not None:
+                out.append((rule, rule.restriction(rule.lo, rule.hi, (point,)), sources))
+            continue
+        lo = _bound_from(rule.lo_from, facts) if rule.lo_from else rule.lo
+        hi = _bound_from(rule.hi_from, facts) if rule.hi_from else rule.hi
+        if (rule.lo_from and lo is None) or (rule.hi_from and hi is None):
+            continue
+        try:
+            out.append((rule, rule.restriction(lo, hi), sources))
+        except GeometryError:
+            continue
+    return tuple(out)
+
+
 def restrictions_of(
     concept: ConceptDef,
     established: Established,
     theory: ObjectTheory | None = None,
     subject: str = "",
     geometry: Mapping[Bank, BankGeometry] | None = None,
+    *,
+    facts: Sequence[Fact] | None = None,
 ) -> tuple[tuple[Bank, Restriction], ...]:
-    """The (bank, restriction) pairs a satisfied concept yields, computed from the established facts.
-
-    The facts are the concept's `establish_facts`, closed under `theory`'s derivations when a theory
-    is given. With `subject` set only that subject's facts are read; with `""` all are, and a
-    `lo_from` / `hi_from` property held by facts of several subjects makes its rule not apply. A rule
-    whose `when` conditions fail, or whose named fact is missing or not a whole non-negative
-    number of non-range exactness, yields nothing. Results are in rule order; a concept the slice
-    does not satisfy yields nothing.
-
-    A rule with `point_from` resolves its fact's value to a point of the rule's target magnitude in
-    `geometry[rule.bank]` and yields an `exact` restriction at that point; with no `geometry`, no
-    geometry for the bank, a target that is not a magnitude with `boundaries`, or the fact missing,
-    of range exactness or held by several subjects, the rule yields nothing (no guess). Units are
-    not converted: the fact's value is read against the authored cutoffs as it stands.
-    """
-    if not satisfies(concept, established):
-        return ()
-    facts = establish_facts(concept, established)
-    if theory is not None:
-        facts = derive_facts(facts, theory)
+    """Standalone view of the same resolver used by projection, with optional joint closure."""
+    if facts is None:
+        if theory is None:
+            facts = establish_facts(concept, established)
+        else:
+            facts = derive_facts(
+                tuple(f for c in theory.concepts for f in establish_facts(c, established)), theory
+            )
     if subject:
         facts = tuple(f for f in facts if f.subject == subject)
-    out: list[tuple[Bank, Restriction]] = []
-    for rule in concept.restrictions:
-        if not all(holds(c, established) for c in rule.when):
-            continue
-        if rule.point_from:
-            point = None if _ambiguous(rule, facts) else _resolved_point(rule, facts, geometry)
-            if point is not None:
-                out.append((rule.bank, rule.restriction(rule.lo, rule.hi, (point,))))
-            continue
-        lo, hi = rule.lo, rule.hi
-        if rule.lo_from or rule.hi_from:
-            if _ambiguous(rule, facts):
-                continue
-            lo = _bound_from(rule.lo_from, facts) if rule.lo_from else lo
-            hi = _bound_from(rule.hi_from, facts) if rule.hi_from else hi
-            if (rule.lo_from and lo is None) or (rule.hi_from and hi is None):
-                continue
-        try:
-            out.append((rule.bank, rule.restriction(lo, hi)))
-        except GeometryError:
-            continue
-    return tuple(out)
+    return tuple((r.bank, shape) for r, shape, _ in resolved_rules(concept, established, facts, geometry))
 
 
 def _ambiguous(rule: RestrictionRule, facts: Sequence[Fact]) -> bool:
-    for name in (rule.lo_from, rule.hi_from, rule.point_from):
-        if name and len({f.subject for f in facts if f.property == name}) > 1:
-            return True
-    return False
+    return any(
+        _distinct([f for f in facts if f.property == name]) != 1
+        for name in (rule.lo_from, rule.hi_from, rule.point_from) if name
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -729,7 +818,7 @@ def _ambiguous(rule: RestrictionRule, facts: Sequence[Fact]) -> bool:
 # ---------------------------------------------------------------------------
 
 _CONCEPT_KEYS = frozenset(
-    {"id", "constitutive", "entails", "excludes", "projections", "facts", "restrictions"}
+    {"id", "constitutive", "entails", "excludes", "projections", "facts", "restrictions", "retain_operand"}
 )
 _THEORY_KEYS = frozenset({"object_theory_version", "concepts", "derivations"})
 _FACT_RULE_KEYS = frozenset({"property", "quantity", "unit"})
@@ -748,10 +837,12 @@ _RESTRICTION_KEYS = frozenset(
         "when",
         "travels_across",
         "point_from",
+        "value_from",
+        "named_only",
     }
 )
 _DERIVATION_KEYS = frozenset({"id", "output", "inputs", "op", "unit"})
-_QUANTITY_KEYS = frozenset({"source", "property", "unit", "exactness"})
+_QUANTITY_KEYS = frozenset({"source", "property", "unit", "exactness", "role", "positive"})
 _PROJECTION_KEYS = frozenset({"bank", "sign", "cases", "travels_across"})
 _CASE_KEYS = frozenset({"when", "sign"})
 _RELATION_KEYS = frozenset({"source", "kind", "role", "status"})
@@ -821,7 +912,10 @@ def _ids(value: object, code: str) -> tuple[str, ...]:
 
 def _concept(item: object) -> ConceptDef:
     node = _mapping(item, "bad_concept", _CONCEPT_KEYS)
+    if not isinstance(node.get("retain_operand", False), bool):
+        raise ObjectTheoryError("bad_retain_operand")
     return ConceptDef(
+        retain_operand=node.get("retain_operand", False),
         id=_text(node.get("id", ""), "bad_id"),
         constitutive=_conditions(node.get("constitutive", ())),
         entails=_ids(node.get("entails", ()), "bad_entails"),
@@ -874,6 +968,8 @@ def _restriction_rule(item: object) -> RestrictionRule:
         hi=_opt_int(node.get("hi"), "bad_bounds"),
         lo_from=_text(node.get("lo_from", ""), "bad_property"),
         hi_from=_text(node.get("hi_from", ""), "bad_property"),
+        named_only=node.get("named_only", False),
+        value_from=_text(node.get("value_from", ""), "bad_predicate"),
         point_from=_text(node.get("point_from", ""), "bad_property"),
         when=_conditions(node.get("when", ())),
         travels_across=frozenset(
@@ -925,6 +1021,8 @@ def _condition(item: object) -> Condition:
         return QuantityCondition(
             property=_text(node.get("property", ""), "missing_property"),
             unit=_text(node.get("unit", _ANY), "bad_unit"),
+            role=_text(node.get("role", ""), "bad_measurement_role"),
+            positive=node.get("positive", False),
             exactness=frozenset(_ids(node.get("exactness", ()), "bad_exactness")),
         )
     raise ObjectTheoryError("bad_condition_source")

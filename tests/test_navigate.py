@@ -309,12 +309,23 @@ class TestIDFWeighting:
     def setup_method(self):
         invalidate_idf_cache()
 
-    def test_idf_computed(self, populated_conn):
-        """IDF values should be computed for all anchors."""
-        idf = db.compute_anchor_idf(populated_conn)
-        assert len(idf) > 0
-        # "decoder-only" is on 4 models, should have lower IDF than rarer anchors
-        # "code-generation" is on 1 model, should have higher IDF
+    def test_idf_computed(self, conn):
+        """IDF weighting over TRUSTED holdings only (the fence, thesis §5): a rare trusted anchor
+        outweighs a common one. An interpolated holding would not count toward rarity at all."""
+        models = ("org/a", "org/b", "org/c", "org/d")
+        for mid in models:
+            admin.insert_canonical(
+                "models",
+                {"model_id": mid, "author": "org", "source": "huggingface", "display_name": mid},
+                reason="test fixture", apply=True, conn=conn,
+            )
+        common = admin.ensure_anchor(conn, "decoder-only", "ARCHITECTURE", source="bootstrap", reason="test fixture", category="")
+        rare = admin.ensure_anchor(conn, "code-generation", "CAPABILITY", source="bootstrap", reason="test fixture", category="")
+        for mid in models:  # decoder-only on 4 of 4 -> low IDF
+            db.link_anchor(conn, mid, common, reader_version="card_reader:1")
+        db.link_anchor(conn, "org/a", rare, reader_version="card_reader:1")  # code-generation on 1 -> high IDF
+        conn.commit()
+        idf = db.compute_anchor_idf(conn)
         assert idf.get("decoder-only", 0) < idf.get("code-generation", 0)
 
     def test_rare_anchor_worth_more_in_prefer(self, populated_conn):

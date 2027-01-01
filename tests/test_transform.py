@@ -578,9 +578,11 @@ def test_preserve_runs_over_what_project_leaves_and_reuses_its_provenance() -> N
     assert projected.configuration(BASE, Bank.DOMAIN) == _region_cell(Bank.DOMAIN, Y)
     result = preserve(projected, objects, GEOMETRY, THEORY)
     (derived,) = result.of_object(DERIVED)
-    assert derived.restrictions == (
-        RestrictionProvenance("t.c", Bank.CAPABILITY, X, ("rb",)),
-    )
+    # `project` now stamps the authored rule on each contraction's provenance (the A/B resolved-rules work), and
+    # `preserve` reuses it unchanged: the concept, bank, restriction and records are what project left.
+    (held,) = derived.restrictions
+    assert (held.concept, held.bank, held.restriction, held.records) == ("t.c", Bank.CAPABILITY, X, ("rb",))
+    assert held.rule is not None and held.rule.travels_across == frozenset({"quantized_from", "derived_from"})
     assert derived.position(Bank.DOMAIN) is None
     assert result.of_object(BASE) == projected.of_object(BASE)
     assert result.geometry_version == projected.geometry_version

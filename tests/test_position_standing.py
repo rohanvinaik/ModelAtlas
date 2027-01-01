@@ -13,10 +13,9 @@ import pytest
 
 from model_atlas import db
 from model_atlas.extraction.deterministic import ModelInput
+from model_atlas.extraction.pipeline import _build_canonical_items, build_placement
 from model_atlas.extraction.primitives import BankPosition
-from model_atlas.extraction.deterministic import extract as extract_deterministic
-from model_atlas.extraction.patterns import extract as extract_patterns
-from model_atlas.extraction.pipeline import _build_canonical_items
+from model_atlas.sources.context import ModelContext
 from model_atlas.standing import Resolution, Status
 
 
@@ -88,30 +87,7 @@ def test_bank_position_defaults_to_known_and_resolved():
     assert pos.resolution is Resolution.RESOLVED
 
 
-# One case per return site of patterns._detect_lineage: quantized, merge,
-# lora/dpo/rlhf/sft, instruct/chat, fine-tune, base-model, and the name-only
-# fallback. Every position the extractor returns must be PROPOSED on each.
-_LINEAGE_BRANCH_CASES = [
-    ("org/model-gguf", ["base_model:quantized:org/base"]),
-    ("org/model-merge", ["base_model:merge:org/base"]),
-    ("org/model-lora", ["base_model:adapter:org/base"]),
-    ("org/model-instruct", ["base_model:finetune:org/base"]),
-    ("org/model-x", ["base_model:finetune:org/base"]),
-    ("org/model-base", []),
-    ("org/model-chat", []),
-]
-
-
-@pytest.mark.parametrize(("model_id", "tags"), _LINEAGE_BRANCH_CASES)
-def test_every_pattern_position_is_proposed(model_id, tags):
-    pat = extract_patterns(model_id=model_id, tags=tags)
-    for bank in ("capability", "compatibility", "lineage", "domain", "training"):
-        pos = getattr(pat, bank)
-        assert pos.status is Status.PROPOSED, bank
-        assert pos.resolution is Resolution.RESOLVED, bank
-
-
-def test_pipeline_writes_known_and_proposed_statuses():
+def test_pipeline_writes_known_statuses_through_placement():
     inp = ModelInput(
         model_id="org/Model-7B-Instruct",
         author="org",
@@ -120,28 +96,20 @@ def test_pipeline_writes_known_and_proposed_statuses():
         safetensors_info={"parameters": {"BF16": 7_000_000_000}},
         config={"architectures": ["LlamaForCausalLM"]},
     )
-    det = extract_deterministic(inp)
-    pat = extract_patterns(
-        model_id=inp.model_id,
-        author=inp.author,
-        tags=inp.tags,
-        library_name=inp.library_name,
-        pipeline_tag=inp.pipeline_tag,
-    )
-    items = _build_canonical_items(inp, det, pat, "2026-12-24T00:00:00Z")
+    captured_at = "2026-12-24T00:00:00Z"
+    # Every position comes through placement; the canonical-items helper writes only the model entity.
+    assert [item["table"] for item in _build_canonical_items(inp, captured_at)] == ["models"]
+    ctx = ModelContext(model_input=inp, card_text="", base_model=None, last_modified=None)
+    items = build_placement(ctx, captured_at).items
     rows = {
         item["key"]["bank"]: item["row"]
         for item in items
         if item["table"] == "model_positions"
     }
-    # The trusted path writes no QUALITY position (derive-only, R35) and no LINEAGE position (the card is the only
-    # lineage source, R34), so the statuses of the positions it does write are what this pins.
+    # No QUALITY position (derive-only, R35) and no LINEAGE position (the card is the only lineage source, R34).
     assert {bank: row["status"] for bank, row in rows.items()} == {
         "ARCHITECTURE": "known",
+        "CAPABILITY": "known",
         "EFFICIENCY": "known",
-        "CAPABILITY": "proposed",
-        "COMPATIBILITY": "proposed",
-        "DOMAIN": "proposed",
-        "TRAINING": "proposed",
     }
     assert {row["resolution"] for row in rows.values()} == {"resolved"}

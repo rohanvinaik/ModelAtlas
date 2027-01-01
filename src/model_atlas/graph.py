@@ -115,7 +115,7 @@ def load_graph(conn: sqlite3.Connection) -> ModelGraph:
         (source_id, target_id, relation)
         for source_id, target_id, relation, reader_version, status in conn.execute(
             "SELECT source_id, target_id, relation, reader_version, status FROM model_links "
-            "WHERE relation IN ('fine_tuned_from', 'quantized_from', 'merged_from')"
+            "WHERE relation IN ('derived_from', 'fine_tuned_from', 'quantized_from', 'merged_from')"
         )
         if is_trusted(reader_version, status)
     ]

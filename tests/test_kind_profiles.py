@@ -145,7 +145,9 @@ def test_ingest_presumes_the_kind_task_into_the_capability_bank(fixed_clock: Non
     row = items[0]["row"]
     assert row["evidence"] == "card:task"
     assert row["status"] == "interpolated"
-    assert json.loads(row["path_nodes"]) == ["general-lm"]
+    # R61: a text-generation model lands at CAPABILITY (0, 0, text-generation).
+    assert json.loads(row["path_nodes"]) == ["text-generation"]
+    assert (row["path_sign"], row["path_depth"]) == (0, 0)
 
 
 def test_ingest_keeps_a_stated_fill_mask_task_from_a_causal_lm_card(fixed_clock: None) -> None:
@@ -153,9 +155,11 @@ def test_ingest_keeps_a_stated_fill_mask_task_from_a_causal_lm_card(fixed_clock:
     items = _capability_items(record.card_encode_output)
     assert len(items) == 1
     row = items[0]["row"]
-    assert row["evidence"] == "card:task"
+    # The stated fill-mask task is kept, not overridden by the causal-lm presumption; declared-support (a facet) is
+    # among the evidence now (R61).
+    assert "task" in row["evidence"].removeprefix("card:").split(",")
     assert row["status"] == "known"
-    assert json.loads(row["path_nodes"]) == ["general-lm"]
+    assert json.loads(row["path_nodes"]) == ["fill-mask"]
 
 
 def test_ingest_with_an_unrecognized_class_writes_no_presumed_task(fixed_clock: None) -> None:
@@ -163,10 +167,19 @@ def test_ingest_with_an_unrecognized_class_writes_no_presumed_task(fixed_clock: 
     assert not [item for item in record.card_encode_output if item["row"].get("evidence") == "card:task"]
 
 
+def _bank_items(items: tuple[dict[str, Any], ...], bank: str) -> list[dict[str, Any]]:
+    return [item for item in items if item["key"].get("bank") == bank]
+
+
 def test_an_unrecognized_class_gives_the_same_card_output_as_a_model_with_no_config(fixed_clock: None) -> None:
     unrecognized = build_model_record(_ctx(UNRECOGNIZED_CONFIG, CAUSAL_CARD_CLAIMING_FILL_MASK))
     no_config = build_model_record(_ctx(None, CAUSAL_CARD_CLAIMING_FILL_MASK))
-    assert unrecognized.card_encode_output == no_config.card_encode_output
+    # An unrecognized class presumes no task, so the CAPABILITY bank reads exactly as with no config. (The config
+    # itself is now evidence for ARCHITECTURE, so the whole output legitimately differs there and in the snapshot.)
+    assert _bank_items(unrecognized.card_encode_output, "CAPABILITY") == _bank_items(
+        no_config.card_encode_output, "CAPABILITY"
+    )
+    assert _bank_items(unrecognized.card_encode_output, "CAPABILITY")
 
 
 @pytest.mark.parametrize("architecture", ["GPT2LMHeadModel", "OpenAIGPTLMHeadModel"])

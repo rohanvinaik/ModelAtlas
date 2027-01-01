@@ -15,14 +15,16 @@ from model_atlas.contract import Bank
 
 
 def test_seed_loads_and_versions_agree() -> None:
-    assert Bank.EFFICIENCY in SEED_GEOMETRY
-    assert SEED_GEOMETRY[Bank.EFFICIENCY].geometry_version == SEED_THEORY.object_theory_version
-    assert {c.id for c in SEED_THEORY.concepts} == {"parameter-scale", "quantized"}
+    # seed:2 covers all seven banks; QUALITY is derive-only (R35) and has no authored geometry.
+    assert set(SEED_GEOMETRY) == set(Bank) - {Bank.QUALITY}
+    assert {g.geometry_version for g in SEED_GEOMETRY.values()} == {SEED_THEORY.object_theory_version} == {"seed:2"}
+    assert {"parameter-scale", "quantized"} <= {c.id for c in SEED_THEORY.concepts}
 
 
 def test_efficiency_size_is_a_composite_of_size_and_quantization() -> None:
     eff = SEED_GEOMETRY[Bank.EFFICIENCY]
-    assert [c.id for c in eff.constituents] == ["size", "quantization"]
+    # size and quantization lead the composite; seed:2 adds the context and deployment constituents.
+    assert [c.id for c in eff.constituents] == ["size", "quantization", "context", "deployment"]
 
 
 @pytest.mark.parametrize(

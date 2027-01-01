@@ -125,12 +125,28 @@ source_dir = "src/model_atlas"
 root_package = "model_atlas"
 
 [[tool.importlinter.contracts]]
-name = "Sibling extractors and cards are independent of one another"
+name = "Structural extraction and cards share only lower-level decoders"
 type = "independence"
 modules = [
     "model_atlas.extraction.deterministic",
-    "model_atlas.extraction.patterns",
     "model_atlas.cards",
+]
+
+[[tool.importlinter.contracts]]
+name = "Geometry, object theory and placement stay in compute"
+type = "forbidden"
+source_modules = [
+    "model_atlas.cell",
+    "model_atlas.cards",
+]
+forbidden_modules = [
+    "model_atlas.extraction.pipeline",
+    "model_atlas.ingest_model",
+    "model_atlas.reconciler",
+    "model_atlas.db",
+    "model_atlas.db_queries",
+    "model_atlas.reread",
+    "model_atlas.census",
 ]
 
 [[tool.importlinter.contracts]]

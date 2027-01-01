@@ -17,7 +17,7 @@ from typing import Any, Iterator
 from .admin import PatchError, _audit_log_path_for, _utc_iso_z
 from .aliases import _ALIAS_SCHEMA, seed_anchor_aliases
 from .config import NETWORK_DB_PATH
-from .db_bootstrap import BOOTSTRAP_ANCHORS
+from .db_bootstrap import BOOTSTRAP_ANCHORS, ZERO_STATES
 
 # The eight semantic banks
 BANKS = (
@@ -30,18 +30,6 @@ BANKS = (
     "QUALITY",
     "TRAINING",
 )
-
-# Zero states for each bank (the semantic origin)
-ZERO_STATES = {
-    "ARCHITECTURE": "standard transformer decoder",
-    "CAPABILITY": "general language model",
-    "EFFICIENCY": "~7B mainstream",
-    "COMPATIBILITY": "standard transformers + PyTorch",
-    "LINEAGE": "base/foundational model",
-    "DOMAIN": "general knowledge",
-    "QUALITY": "established, mainstream adoption",
-    "TRAINING": "standard supervised fine-tuning",
-}
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS models (
@@ -386,6 +374,22 @@ def set_metadata(
         """INSERT OR REPLACE INTO model_metadata (model_id, key, value, value_type)
            VALUES (?, ?, ?, ?)""",
         (model_id, key, value, value_type),
+    )
+
+
+def clear_size_metadata(conn: sqlite3.Connection, model_id: str) -> None:
+    """A replacement without a settled total also retires both cached size projections."""
+    conn.execute(
+        "DELETE FROM model_metadata WHERE model_id = ? AND key IN ('parameter_count_b', 'inference_hardware_req')",
+        (model_id,),
+    )
+
+
+def clear_active_metadata(conn: sqlite3.Connection, model_id: str) -> None:
+    """A replacement that states no active parameter count retires the cached one."""
+    conn.execute(
+        "DELETE FROM model_metadata WHERE model_id = ? AND key = 'active_parameters_b'",
+        (model_id,),
     )
 
 

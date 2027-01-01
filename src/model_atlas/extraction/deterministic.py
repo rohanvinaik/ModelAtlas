@@ -7,7 +7,6 @@ likes, license, etc.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -15,6 +14,13 @@ from functools import lru_cache
 from ..standing import Status
 from .primitives import (
     AnchorTag,
+    ConfigSignals as ConfigSignals,
+    _ARCH_MAP,
+    _compute_structural_fingerprint as _compute_structural_fingerprint,
+    _extract_from_config as _extract_from_config,
+    _license_anchors as _license_anchors,
+    _license_from_tags as _license_from_tags,
+    parameter_totals,
     BankPosition,
     _MODEL_TYPE_MAP,
     _PARAM_RANGES,
@@ -50,64 +56,6 @@ class DeterministicResult:
     anchors: list[AnchorTag] = field(default_factory=list)
 
 
-# Architecture type -> (sign, depth, nodes)
-_ARCH_MAP: dict[str, tuple[int, int, list[str]]] = {
-    # Negative: simpler/older
-    "BertModel": (-1, 1, ["encoder-only"]),
-    "RobertaModel": (-1, 1, ["encoder-only"]),
-    "AlbertModel": (-1, 1, ["encoder-only"]),
-    "DistilBertModel": (-1, 1, ["encoder-only"]),
-    "XLNetModel": (-1, 1, ["encoder-only"]),
-    "ElectraModel": (-1, 1, ["encoder-only"]),
-    "T5ForConditionalGeneration": (-1, 1, ["encoder-decoder"]),
-    "BartForConditionalGeneration": (-1, 1, ["encoder-decoder"]),
-    "MarianMTModel": (-1, 1, ["encoder-decoder"]),
-    # Zero: standard transformer decoder (most common)
-    "LlamaForCausalLM": (0, 0, ["decoder-only"]),
-    "MistralForCausalLM": (0, 0, ["decoder-only"]),
-    "GPT2LMHeadModel": (0, 0, ["decoder-only"]),
-    "GPTNeoForCausalLM": (0, 0, ["decoder-only"]),
-    "GPTNeoXForCausalLM": (0, 0, ["decoder-only"]),
-    "GPTJForCausalLM": (0, 0, ["decoder-only"]),
-    "Qwen2ForCausalLM": (0, 0, ["decoder-only"]),
-    "PhiForCausalLM": (0, 0, ["decoder-only"]),
-    "Phi3ForCausalLM": (0, 0, ["decoder-only"]),
-    "GemmaForCausalLM": (0, 0, ["decoder-only"]),
-    "Gemma2ForCausalLM": (0, 0, ["decoder-only"]),
-    "FalconForCausalLM": (0, 0, ["decoder-only"]),
-    "StableLmForCausalLM": (0, 0, ["decoder-only"]),
-    "OPTForCausalLM": (0, 0, ["decoder-only"]),
-    "BloomForCausalLM": (0, 0, ["decoder-only"]),
-    # Positive: novel/specialized
-    "MambaForCausalLM": (1, 2, ["mamba", "ssm"]),
-    "RwkvForCausalLM": (1, 2, ["rwkv"]),
-    "MixtralForCausalLM": (1, 1, ["mixture-of-experts"]),
-    "DbrxForCausalLM": (1, 1, ["mixture-of-experts"]),
-    "StableDiffusionPipeline": (1, 2, ["diffusion"]),
-    "CLIPModel": (1, 1, ["vision-transformer"]),
-    "ViTModel": (1, 1, ["vision-transformer"]),
-}
-
-
-@dataclass
-class ConfigSignals:
-    """All signals extracted from config.json."""
-
-    context_length: int | None = None
-    vocab_size: int | None = None
-    hidden_size: int | None = None
-    num_layers: int | None = None
-    num_heads: int | None = None
-    num_kv_heads: int | None = None
-    intermediate_size: int | None = None
-    model_type: str | None = None
-    uses_gqa: bool = False
-    rope_scaling_type: str | None = None
-    quantization_config: str | None = None
-    torch_dtype: str | None = None
-    structural_fingerprint: str | None = None
-
-
 def _estimate_params_billions(
     model_id: str,
     tags: list[str],
@@ -121,14 +69,11 @@ def _estimate_params_billions(
     """
     # 1. Safetensors metadata (most accurate)
     if safetensors_info:
-        params = safetensors_info.get("parameters")
-        if isinstance(params, dict):
-            return sum(params.values()) / 1e9, "safetensors"
-        if isinstance(params, (int, float)):
-            return params / 1e9, "safetensors"
-        total = safetensors_info.get("total")
-        if isinstance(total, (int, float)):
-            return total / 2 / 1e9, "safetensors"  # ~2 bytes per param (float16)
+        totals = parameter_totals(safetensors_info)
+        if totals:
+            if len(set(totals.values())) != 1:
+                return None
+            return next(iter(totals.values())) / 1e9, "safetensors"
 
     # 2. Parse from model name (7B, 1.5B, 70b, 0.5b)
     for text in [model_id, *tags]:
@@ -144,16 +89,16 @@ _PIPELINE_TAG_ARCH_MAP: dict[str, tuple[int, int, list[str]]] = {
     # zero-state per docs/DESIGN.md (sign=0, depth=0). The "informative
     # pipeline_tag" carve-out in the DESIGN doc applies here.
     "text-generation": (0, 0, ["decoder-only"]),
-    "text2text-generation": (-1, 1, ["encoder-decoder"]),
+    "text2text-generation": (1, 1, ["encoder-decoder"]),
     "object-detection": (1, 1, ["vision-transformer"]),
     "image-classification": (1, 1, ["vision-transformer"]),
     "text-to-image": (1, 2, ["diffusion"]),
-    "fill-mask": (-1, 1, ["encoder-only"]),
-    "token-classification": (-1, 1, ["encoder-only"]),
-    "sentence-similarity": (-1, 1, ["encoder-only"]),
-    "translation": (-1, 1, ["encoder-decoder"]),
-    "summarization": (-1, 1, ["encoder-decoder"]),
-    "automatic-speech-recognition": (-1, 1, ["encoder-decoder"]),
+    "fill-mask": (1, 1, ["encoder-only"]),
+    "token-classification": (1, 1, ["encoder-only"]),
+    "sentence-similarity": (1, 1, ["encoder-only"]),
+    "translation": (1, 1, ["encoder-decoder"]),
+    "summarization": (1, 1, ["encoder-decoder"]),
+    "automatic-speech-recognition": (1, 1, ["encoder-decoder"]),
 }
 
 
@@ -170,7 +115,7 @@ def _extract_architecture(
     arch_type = None
     if config and "architectures" in config:
         arch_list = config["architectures"]
-        if arch_list:
+        if isinstance(arch_list, list) and arch_list and isinstance(arch_list[0], str):
             arch_type = arch_list[0]
 
     if arch_type and arch_type in _ARCH_MAP:
@@ -180,7 +125,7 @@ def _extract_architecture(
     # Fallback: model_type string
     if config:
         model_type = config.get("model_type")
-        if model_type and model_type in _MODEL_TYPE_MAP:
+        if isinstance(model_type, str) and model_type in _MODEL_TYPE_MAP:
             sign, depth, nodes = _MODEL_TYPE_MAP[model_type]
             return BankPosition(sign=sign, depth=depth, nodes=list(nodes))
 
@@ -231,100 +176,6 @@ def _extract_efficiency(
     ), anchors
 
 
-def _compute_structural_fingerprint(cfg: ConfigSignals) -> str | None:
-    """Hash key architectural dimensions into a stable fingerprint.
-
-    Models with the same fingerprint likely share architecture (e.g. same
-    base model with different fine-tunes). Returns None when insufficient
-    dimensions are available.
-    """
-    parts = [cfg.hidden_size, cfg.num_layers, cfg.num_heads, cfg.vocab_size]
-    if any(p is None for p in parts):
-        return None
-    raw = f"{cfg.hidden_size}:{cfg.num_layers}:{cfg.num_heads}:{cfg.vocab_size}"
-    return hashlib.sha256(raw.encode()).hexdigest()[:16]
-
-
-def _extract_from_config(config: dict | None) -> ConfigSignals:
-    """Extract all structured signals from config.json."""
-    if not config:
-        return ConfigSignals()
-
-    # Context length: try multiple keys in priority order
-    context_length = None
-    for key in (
-        "max_position_embeddings",
-        "max_seq_len",
-        "n_positions",
-        "max_sequence_length",
-        "sliding_window",
-    ):
-        val = config.get(key)
-        if isinstance(val, int) and val > 0:
-            context_length = val
-            break
-
-    vocab_size = config.get("vocab_size")
-    if not isinstance(vocab_size, int) or vocab_size <= 0:
-        vocab_size = None
-
-    def _int_or_none(key: str) -> int | None:
-        v = config.get(key)
-        return v if isinstance(v, int) and v > 0 else None
-
-    hidden_size = _int_or_none("hidden_size")
-    num_layers = _int_or_none("num_hidden_layers")
-    num_heads = _int_or_none("num_attention_heads")
-    num_kv_heads = _int_or_none("num_key_value_heads")
-    intermediate_size = _int_or_none("intermediate_size")
-
-    model_type = config.get("model_type")
-    if not isinstance(model_type, str):
-        model_type = None
-
-    # GQA detection: fewer KV heads than attention heads
-    uses_gqa = (
-        num_heads is not None and num_kv_heads is not None and num_kv_heads < num_heads
-    )
-
-    # RoPE scaling
-    rope_scaling_type = None
-    rope_cfg = config.get("rope_scaling")
-    if isinstance(rope_cfg, dict):
-        rt = rope_cfg.get("type") or rope_cfg.get("rope_type")
-        if isinstance(rt, str):
-            rope_scaling_type = rt.lower()
-
-    # Quantization config
-    quantization_config = None
-    qcfg = config.get("quantization_config")
-    if isinstance(qcfg, dict):
-        quantization_config = qcfg.get("quant_method")
-        if not isinstance(quantization_config, str):
-            quantization_config = None
-
-    torch_dtype = config.get("torch_dtype")
-    if not isinstance(torch_dtype, str):
-        torch_dtype = None
-
-    cfg = ConfigSignals(
-        context_length=context_length,
-        vocab_size=vocab_size,
-        hidden_size=hidden_size,
-        num_layers=num_layers,
-        num_heads=num_heads,
-        num_kv_heads=num_kv_heads,
-        intermediate_size=intermediate_size,
-        model_type=model_type,
-        uses_gqa=uses_gqa,
-        rope_scaling_type=rope_scaling_type,
-        quantization_config=quantization_config,
-        torch_dtype=torch_dtype,
-    )
-    cfg.structural_fingerprint = _compute_structural_fingerprint(cfg)
-    return cfg
-
-
 def _config_anchors(cfg: ConfigSignals) -> list[AnchorTag]:
     """Generate anchors from config signals."""
     anchors: list[AnchorTag] = []
@@ -337,38 +188,6 @@ def _config_anchors(cfg: ConfigSignals) -> list[AnchorTag]:
         label = f"{cfg.quantization_config}-quantized"
         anchors.append(AnchorTag(label, "EFFICIENCY"))
     return anchors
-
-
-# License string -> anchor label (COMPATIBILITY/license)
-_LICENSE_ANCHOR_MAP: dict[str, str] = {
-    "apache-2.0": "commercial-use-allowed",
-    "mit": "commercial-use-allowed",
-    "bsd-2-clause": "commercial-use-allowed",
-    "bsd-3-clause": "commercial-use-allowed",
-    "openrail": "commercial-use-allowed",
-    "openrail++": "commercial-use-allowed",
-    "cc-by-4.0": "commercial-use-allowed",
-    "cc-by-nc-4.0": "research-only",
-    "cc-by-nc-sa-4.0": "research-only",
-    "cc-by-nc-nd-4.0": "research-only",
-    "cc-by-nc-3.0": "research-only",
-    "cc-by-nc-sa-3.0": "research-only",
-    "llama3.1": "llama-license",
-    "llama3": "llama-license",
-    "llama3.2": "llama-license",
-    "llama2": "llama-license",
-}
-
-
-def _license_anchors(license_str: str) -> list[AnchorTag]:
-    """Map license string to COMPATIBILITY anchors."""
-    if not license_str:
-        return []
-    key = license_str.lower().strip()
-    label = _LICENSE_ANCHOR_MAP.get(key)
-    if label:
-        return [AnchorTag(label, "COMPATIBILITY")]
-    return []
 
 
 @lru_cache(maxsize=256)
@@ -416,18 +235,6 @@ def _add_if_not_none(
 
 
 
-def _license_from_tags(tags: list[str]) -> str:
-    """HF encodes the license as a `license:xxx` tag, not a top-level field.
-
-    `ModelInfo` has no `.license` attribute, so every `getattr(info, "license",
-    "")` in the ingest paths returns "" — which is why the corpus holds zero
-    license rows. Read it where it actually is.
-    """
-    for tag in tags or ():
-        if tag.startswith("license:"):
-            return tag.split(":", 1)[1]
-    return ""
-
 def _collect_metadata(
     inp: ModelInput,
     param_b: float | None,
@@ -457,7 +264,7 @@ def _collect_metadata(
         meta["tags"] = (json.dumps(sorted(inp.tags)), "json")
     if inp.safetensors_info:
         total = inp.safetensors_info.get("total")
-        if total:
+        if isinstance(total, int) and not isinstance(total, bool) and total > 0:
             meta["safetensors_total"] = (str(int(total)), "int")
         params = inp.safetensors_info.get("parameters")
         if isinstance(params, dict) and params:
@@ -492,6 +299,11 @@ def _collect_metadata(
         )
 
     return meta
+
+
+def structural_metadata(inp: ModelInput) -> dict[str, tuple[str, str]]:
+    """Retain raw fields without running legacy position or model-name inference."""
+    return _collect_metadata(inp, None, _extract_from_config(inp.config or {}))
 
 
 def extract(inp: ModelInput) -> DeterministicResult:

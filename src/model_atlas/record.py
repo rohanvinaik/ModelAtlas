@@ -16,13 +16,13 @@ from typing import Any
 class ModelRecord:
     """One model's ingest, as data.
 
-    canonical_items: reconciler items for positions, links, cells and stub models, trust-stamped. Deterministic and
-        pattern items come first, then the card's.
+    canonical_items: reconciler items for positions, links, cells and stub models, trust-stamped. The primary model precedes placement.
     certified_anchors: certifier specs {label, bank, source, reason, confidence, reader_version}, in verdict order.
     card_facet_anchors: card facet specs {label, bank, source, reason, weight, status, resolution, warrant,
         reader_version}.
     metadata: set_metadata rows {key, value, value_type}, in write order. A held row has value_type "held_content".
-    card_encode_output: encode's full raw output for the card. It is the input to the retraction (T-Enc2).
+    residuals: structural placement residuals in JSON form, including verbatim source.
+    card_encode_output: the full raw placement output, including its symbolic snapshot. It is the input to the retraction (T-Enc2).
     metric_snapshot: {captured_at, metrics: {name: {value, window}}}. Each metric carries the window its value covers, and
         null is preserved: a None value means the source did not supply the metric, never 0. The live build carries the
         non-zero counts it has (likes cumulative, downloads rolling-30d), so a zero is not written there; the observation
@@ -38,6 +38,7 @@ class ModelRecord:
     metadata: tuple[dict[str, Any], ...]
     card_encode_output: tuple[dict[str, Any], ...]
     metric_snapshot: dict[str, Any]
+    residuals: tuple[dict[str, Any], ...] = ()
 
 
 def to_jsonl(record: ModelRecord) -> str:
@@ -50,6 +51,7 @@ def to_jsonl(record: ModelRecord) -> str:
         "metadata": list(record.metadata),
         "card_encode_output": list(record.card_encode_output),
         "metric_snapshot": record.metric_snapshot,
+        "residuals": list(record.residuals),
     }
     return json.dumps(payload, sort_keys=True)
 
@@ -65,4 +67,5 @@ def from_jsonl(line: str) -> ModelRecord:
         metadata=tuple(payload["metadata"]),
         card_encode_output=tuple(payload["card_encode_output"]),
         metric_snapshot=payload["metric_snapshot"],
+        residuals=tuple(payload.get("residuals", ())),
     )

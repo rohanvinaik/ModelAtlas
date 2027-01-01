@@ -40,7 +40,7 @@ def get_model(conn: sqlite3.Connection, model_id: str) -> dict | None:
 def _fetch_positions(conn: sqlite3.Connection, model_id: str) -> dict:
     rows = conn.execute(
         "SELECT bank, path_sign, path_depth, path_nodes, zero_state "
-        "FROM model_positions WHERE model_id = ?",
+        "FROM model_positions WHERE model_id = ? AND status IS NOT 'superseded'",
         (model_id,),
     ).fetchall()
     return {
@@ -58,7 +58,7 @@ def _fetch_anchors(conn: sqlite3.Connection, model_id: str) -> list[dict]:
     rows = conn.execute(
         "SELECT a.label, a.bank, a.category, ma.weight, ma.confidence "
         "FROM model_anchors ma JOIN anchors a ON ma.anchor_id = a.anchor_id "
-        "WHERE ma.model_id = ?",
+        "WHERE ma.model_id = ? AND ma.status IS NOT 'superseded'",
         (model_id,),
     ).fetchall()
     return [
@@ -75,11 +75,11 @@ def _fetch_anchors(conn: sqlite3.Connection, model_id: str) -> list[dict]:
 
 def _fetch_links(conn: sqlite3.Connection, model_id: str) -> dict:
     outgoing = conn.execute(
-        "SELECT target_id, relation, weight FROM model_links WHERE source_id = ?",
+        "SELECT target_id, relation, weight FROM model_links WHERE source_id = ? AND status IS NOT 'superseded'",
         (model_id,),
     ).fetchall()
     incoming = conn.execute(
-        "SELECT source_id, relation, weight FROM model_links WHERE target_id = ?",
+        "SELECT source_id, relation, weight FROM model_links WHERE target_id = ? AND status IS NOT 'superseded'",
         (model_id,),
     ).fetchall()
     return {
@@ -101,7 +101,7 @@ def get_anchor_set(conn: sqlite3.Connection, model_id: str) -> set[str]:
     rows = conn.execute(
         "SELECT a.label FROM model_anchors ma "
         "JOIN anchors a ON ma.anchor_id = a.anchor_id "
-        "WHERE ma.model_id = ?",
+        "WHERE ma.model_id = ? AND ma.status IS NOT 'superseded'",
         (model_id,),
     ).fetchall()
     return {r["label"] for r in rows}
@@ -112,7 +112,7 @@ def find_models_by_anchor(conn: sqlite3.Connection, anchor_label: str) -> list[s
     rows = conn.execute(
         "SELECT ma.model_id FROM model_anchors ma "
         "JOIN anchors a ON ma.anchor_id = a.anchor_id "
-        "WHERE a.label = ?",
+        "WHERE a.label = ? AND ma.status IS NOT 'superseded'",
         (anchor_label,),
     ).fetchall()
     return [r["model_id"] for r in rows]
@@ -130,7 +130,7 @@ def find_models_by_bank_range(
     """
     query = (
         "SELECT model_id, path_sign, path_depth, (path_sign * path_depth) as signed_pos "
-        "FROM model_positions WHERE bank = ?"
+        "FROM model_positions WHERE bank = ? AND status IS NOT 'superseded'"
     )
     params: list = [bank]
     if min_signed is not None:
@@ -144,10 +144,16 @@ def find_models_by_bank_range(
 
 
 def compute_anchor_idf(conn: sqlite3.Connection) -> dict[str, float]:
-    """Compute IDF for all anchors: log(N / count_models_with_anchor).
+    """Compute IDF for all anchors: log(N / count_models_with_anchor_as_evidence).
 
-    Returns {anchor_label: idf_value}. Rare anchors get high IDF,
-    ubiquitous anchors get low IDF.
+    Returns {anchor_label: idf_value}. Rare anchors get high IDF, ubiquitous anchors get low IDF.
+
+    The document frequency counts only TRUSTED holdings — a row that is stamped (`reader_version`
+    non-NULL) AND `status = 'known'`, i.e. `is_trusted`. IDF feeds surprise, and surprise reads
+    warranted anchors only (thesis §5: "an inferred label cannot make a model look rare that is
+    not"), so an interpolated holding must not change a trusted anchor's rarity. This keeps the
+    evidence layer's rarity on the knowable side of the fence; it is dormant on a legacy corpus
+    (NULL `reader_version` is not trusted) until a trusted reader re-reads the models.
     """
     total = conn.execute("SELECT COUNT(*) FROM models").fetchone()[0]
     if total == 0:
@@ -155,6 +161,7 @@ def compute_anchor_idf(conn: sqlite3.Connection) -> dict[str, float]:
     rows = conn.execute(
         "SELECT a.label, COUNT(ma.model_id) as cnt "
         "FROM anchors a LEFT JOIN model_anchors ma ON a.anchor_id = ma.anchor_id "
+        "AND ma.reader_version IS NOT NULL AND ma.status = 'known' "
         "GROUP BY a.anchor_id, a.label"
     ).fetchall()
     return {r["label"]: log(total / max(r["cnt"], 1)) for r in rows}
@@ -189,7 +196,7 @@ def batch_get_positions(
     for chunk in chunked(model_ids):
         sql = (
             "SELECT model_id, bank, path_sign, path_depth "
-            "FROM model_positions WHERE model_id IN (%s)" % _in_clause(len(chunk))
+            "FROM model_positions WHERE status IS NOT 'superseded' AND model_id IN (%s)" % _in_clause(len(chunk))
         )
         for r in conn.execute(sql, chunk).fetchall():
             result.setdefault(r["model_id"], {})[r["bank"]] = (
@@ -209,7 +216,7 @@ def batch_get_position_signals(
     for chunk in chunked(model_ids):
         sql = (
             "SELECT model_id, bank, path_sign, path_depth, confidence, status, reader_version "
-            "FROM model_positions WHERE model_id IN (%s)" % _in_clause(len(chunk))
+            "FROM model_positions WHERE status IS NOT 'superseded' AND model_id IN (%s)" % _in_clause(len(chunk))
         )
         for r in conn.execute(sql, chunk).fetchall():
             result.setdefault(r["model_id"], {})[r["bank"]] = (
@@ -229,7 +236,7 @@ def batch_get_position_cells(
     for chunk in chunked(model_ids):
         sql = (
             "SELECT model_id, bank, layer, mask, warrant FROM model_position_cells "
-            "WHERE model_id IN (%s)" % _in_clause(len(chunk))
+            "WHERE mask IS NOT NULL AND model_id IN (%s)" % _in_clause(len(chunk))
         )
         for r in conn.execute(sql, chunk).fetchall():
             banks = result.setdefault(r["model_id"], {})
@@ -254,7 +261,7 @@ def batch_get_anchor_sets(
         sql = (
             "SELECT ma.model_id, a.label "
             "FROM model_anchors ma JOIN anchors a ON ma.anchor_id = a.anchor_id "
-            "WHERE ma.model_id IN (%s)" % _in_clause(len(chunk))
+            "WHERE ma.status IS NOT 'superseded' AND ma.model_id IN (%s)" % _in_clause(len(chunk))
         )
         rows.extend(conn.execute(sql, chunk).fetchall())
     result: dict[str, set[str]] = {}
@@ -332,13 +339,13 @@ def network_stats(conn: sqlite3.Connection) -> dict:
     """Get summary statistics about the network."""
     model_count = conn.execute("SELECT COUNT(*) FROM models").fetchone()[0]
     anchor_count = conn.execute("SELECT COUNT(*) FROM anchors").fetchone()[0]
-    link_count = conn.execute("SELECT COUNT(*) FROM model_links").fetchone()[0]
-    position_count = conn.execute("SELECT COUNT(*) FROM model_positions").fetchone()[0]
+    link_count = conn.execute("SELECT COUNT(*) FROM model_links WHERE status IS NOT 'superseded'").fetchone()[0]
+    position_count = conn.execute("SELECT COUNT(*) FROM model_positions WHERE status IS NOT 'superseded'").fetchone()[0]
 
     bank_counts = {
         row["bank"]: row["cnt"]
         for row in conn.execute(
-            "SELECT bank, COUNT(*) as cnt FROM model_positions GROUP BY bank"
+            "SELECT bank, COUNT(*) as cnt FROM model_positions WHERE status IS NOT 'superseded' GROUP BY bank"
         ).fetchall()
     }
     source_counts = {

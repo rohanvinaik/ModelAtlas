@@ -336,9 +336,9 @@ def test_interpret_one_reads_the_frozen_observation_to_the_live_record(
     built: list[ModelContext] = []
     build = driver.build_model_record
 
-    def spy(ctx: ModelContext) -> ModelRecord:
+    def spy(ctx: ModelContext, **kwargs: Any) -> ModelRecord:
         built.append(ctx)
-        return build(ctx)
+        return build(ctx, **kwargs)
 
     monkeypatch.setattr(driver, "build_model_record", spy)
     live = ModelContext(
@@ -362,7 +362,9 @@ def test_interpret_one_reads_the_frozen_observation_to_the_live_record(
     )
     record = interpret_one(_observation())
     assert built == [live]
-    assert _without_snapshot(record) == _without_snapshot(build_model_record(live))
+    # The record is stamped with the observation's own captured_at, not the interpretation clock (D9).
+    frozen_live = build_model_record(live, captured_at=OBS_CAPTURED_STAMP)
+    assert _without_snapshot(record) == _without_snapshot(frozen_live)
     assert record.metric_snapshot == {
         "captured_at": OBS_CAPTURED_STAMP,
         "metrics": {
@@ -421,7 +423,8 @@ def test_interpret_one_reads_an_absent_card_and_config_as_get_detail_did(
         last_modified=None,
     )
     record = interpret_one(replace(base, metadata=empty))
-    assert _without_snapshot(record) == _without_snapshot(build_model_record(live))
+    frozen_live = build_model_record(live, captured_at=OBS_CAPTURED_STAMP)
+    assert _without_snapshot(record) == _without_snapshot(frozen_live)
     assert record.metric_snapshot == {
         "captured_at": OBS_CAPTURED_STAMP,
         "metrics": {

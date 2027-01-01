@@ -767,7 +767,14 @@ def test_a_retracted_card_fact_stops_counting_as_evidence_in_every_reader(retrac
         retract_conn, MODEL, [_position("ARCHITECTURE")], audit_log_path=log
     )
 
-    assert stats == RetractStats(positions=1, links=1, anchors=1)
+    # The dropped EFFICIENCY fact's symbolic cell is retracted with it (the cell is part of the fact).
+    assert stats == RetractStats(positions=1, links=1, anchors=1, cells=1)
+    cell_row = retract_conn.execute(
+        "SELECT mask, reader_version FROM model_position_cells WHERE model_id = ? AND bank = 'EFFICIENCY'",
+        (MODEL,),
+    ).fetchone()
+    assert cell_row["mask"] is None and cell_row["reader_version"] == "superseded:card"
+    assert not is_card_sourced(cell_row["reader_version"])
     status, reader = _position_status(retract_conn, "EFFICIENCY")
     assert is_trusted(reader, status) is False
     assert decompose(retract_conn, MODEL).cells["EFFICIENCY"].presence == "absent"

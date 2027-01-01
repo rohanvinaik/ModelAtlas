@@ -1,14 +1,15 @@
 """Hand tests for the factored trusted ingest: build_model_record, apply_record and the ModelRecord JSON line (P3a, R38).
 
 The build side holds no connection, so the build test makes every write call raise. The apply side runs against an
-in-memory database. The card reader, encode, the extractors, the certifier and the reconciler run for real, except
-where a test stubs `encode` to a crafted card output, as the existing suite does.
+in-memory database. The semantic card reader, `place`, the extractors and the reconciler run for real, except
+where a test stubs `build_placement` to a crafted card output, as the existing suite does.
 """
 
 from __future__ import annotations
 
 import re
 import sqlite3
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -203,41 +204,52 @@ def test_build_model_record_states_the_record_and_writes_nothing(monkeypatch: py
 
     assert record.model_id == TINY
 
-    # Canonical items are trust-stamped: the card's LINEAGE is stated and known; the name-parsed ARCHITECTURE is
-    # interpolated and carries no stamp.
+    # Canonical items are trust-stamped by the one placement path: the card's LINEAGE is stated and known. No position
+    # comes from the tags (no ARCHITECTURE: config and safetensors are absent). The only size is the name's `7B`: an
+    # INTERPOLATED EFFICIENCY (find-only, not evidence; R60), never a known one.
     positions = {
         item["key"]["bank"]: item["row"] for item in record.canonical_items if item["table"] == "model_positions"
     }
-    assert positions["LINEAGE"]["reader_version"] == "frontmatter:1"
+    assert positions["LINEAGE"]["reader_version"] == "card_place:1"
     assert positions["LINEAGE"]["status"] == "known"
-    assert positions["ARCHITECTURE"]["status"] == "interpolated"
-    assert positions["ARCHITECTURE"]["reader_version"] is None
+    assert "ARCHITECTURE" not in positions
+    assert positions["EFFICIENCY"]["status"] == "interpolated"
+    assert positions["EFFICIENCY"]["path_nodes"] == '["7B-class"]'
+    assert "QUALITY" not in positions
     assert any(
         item["table"] == "models" and item["key"]["model_id"] == "org/card-base"
         for item in record.canonical_items
     )
 
-    # Certified specs keep the source and reason the writer gives them. A deterministic anchor's source is
-    # "ingest_model" (the Provenance.extractor the ingest sets), and an AUTO_ADDED one's is "certifier".
-    specs = {spec["label"]: spec for spec in record.certified_anchors}
-    assert specs["commercial-use-allowed"]["source"] == "ingest_model"
-    assert specs["commercial-use-allowed"]["reader_version"] == "deterministic:1"
-    assert specs["commercial-use-allowed"]["reason"].startswith(f"ingest_model for {TINY} (")
-    auto = specs["llama-cpp-compatible"]
-    assert (auto["source"], auto["reader_version"], auto["confidence"]) == ("certifier", "certifier:1", 1.0)
-    assert auto["reason"] == f"certifier for {TINY} (auto_added)"
+    # The certifier is retired: the record carries no certified specs; the card's license-derived anchor is a
+    # placement output, stamped card_place:1, in the card's own output.
+    assert record.certified_anchors == ()
+    anchor_items = {
+        item["key"]["anchor_label"]: item["row"]
+        for item in record.card_encode_output
+        if item["table"] == "model_anchors"
+    }
+    assert anchor_items["commercial-use-allowed"]["reader_version"] == "card_place:1"
+    assert "llama-cpp-compatible" not in anchor_items  # no name-pattern/certifier anchor from "GGUF" in the name
 
-    # Metadata is in write order: the deterministic license, then the card's stated license, then last_modified.
+    # Metadata is in write order: the structural license, then the card's stated license, then the snapshot and
+    # last_modified.
     licenses = [row for row in record.metadata if row["key"] == "license"]
     assert [row["value_type"] for row in licenses] == ["str", "held_content"]
     assert licenses[1]["value"] == "apache-2.0"
     assert record.metadata[-1] == {"key": "last_modified", "value": LAST_MODIFIED, "value_type": "str"}
 
-    # encode's full output is kept for the retraction, including the link to the card's base model.
+    # placement's full output is kept for the retraction, including the link to the card's base model: a bare
+    # base_model states descent without saying how, so the relation is derived_from.
     assert any(
-        item["table"] == "model_links" and item["key"]["target_id"] == "org/card-base"
+        item["table"] == "model_links"
+        and item["key"]["target_id"] == "org/card-base"
+        and item["key"]["relation"] == "derived_from"
         for item in record.card_encode_output
     )
+    # Every call emits the symbolic cell snapshot.
+    assert any(item["table"] == "model_metadata" and item["key"]["key"] == "card_position_cell"
+               for item in record.card_encode_output)
 
 
 # The quantization rules are triggered by the structural config quant_method. The model name is never a trusted source.
@@ -246,42 +258,43 @@ QUANT_ID = "acme/tiny-llm"
 QUANT_LABELS = {"quantized", "GPTQ-available", "AWQ-available", "gptq-quantized", "awq-quantized"}
 
 
-def test_config_gptq_fires_the_gptq_rule_and_its_anchors_are_trusted() -> None:
-    record = build_model_record(
-        _ctx(ModelInput(model_id=QUANT_ID, config={"quantization_config": {"quant_method": "gptq"}}))
-    )
-    specs = {spec["label"]: spec for spec in record.certified_anchors}
-    # gptq-quantized is the deterministic config anchor, already proposed, so it keeps its deterministic stamp. The
-    # rule adds GPTQ-available and quantized, stamped certifier:1.
-    assert specs["gptq-quantized"]["reader_version"] == "deterministic:1"
-    for label in ("GPTQ-available", "quantized"):
-        assert specs[label]["reader_version"] == "certifier:1"
-        assert specs[label]["reason"] == f"certifier for {QUANT_ID} (auto_added)"
+def _facet_labels(record: Any) -> dict[str, dict[str, Any]]:
+    """label -> row for every anchor the card placement emitted."""
+    return {
+        item["key"]["anchor_label"]: item["row"]
+        for item in record.card_encode_output
+        if item["table"] == "model_anchors"
+    }
 
 
-def test_config_awq_fires_the_awq_rule_and_its_anchors_are_trusted() -> None:
+@pytest.mark.parametrize("method", ["gptq", "awq"])
+def test_config_quant_method_places_a_known_quantized_anchor_and_leaves_the_method_a_residual(method: str) -> None:
     record = build_model_record(
-        _ctx(ModelInput(model_id=QUANT_ID, config={"quantization_config": {"quant_method": "awq"}}))
+        _ctx(ModelInput(model_id=QUANT_ID, config={"quantization_config": {"quant_method": method}}))
     )
-    specs = {spec["label"]: spec for spec in record.certified_anchors}
-    assert specs["awq-quantized"]["reader_version"] == "deterministic:1"
-    for label in ("AWQ-available", "quantized"):
-        assert specs[label]["reader_version"] == "certifier:1"
-        assert specs[label]["reason"] == f"certifier for {QUANT_ID} (auto_added)"
+    # The certifier rules (GPTQ-available, gptq-quantized, ...) are retired. The config's quant_method is structural
+    # evidence for the EFFICIENCY quantization axis, so `quantized` is a known, card_place-stamped anchor, and
+    # the specific method the seed does not project is kept as a named residual (not silently dropped).
+    assert record.certified_anchors == ()
+    labels = _facet_labels(record)
+    assert set(labels) & QUANT_LABELS == {"quantized"}
+    assert (labels["quantized"]["status"], labels["quantized"]["reader_version"]) == ("known", "card_place:1")
+    assert [r for r in record.residuals if r["reason"] == "established_fact_unprojected"
+            and r["record"] == "field:config/quantization_config/quant_method:quant_method"]
 
 
 def test_no_quantization_config_means_no_quant_anchor() -> None:
     record = build_model_record(_ctx(ModelInput(model_id=QUANT_ID)))
     assert not {spec["label"] for spec in record.certified_anchors} & QUANT_LABELS
+    assert not set(_facet_labels(record)) & QUANT_LABELS
 
 
 def test_a_gguf_name_does_not_testify_to_quantization() -> None:
     record = build_model_record(_ctx(ModelInput(model_id="acme/tiny-llm-GGUF")))
-    specs = {spec["label"]: spec for spec in record.certified_anchors}
-    # The name pattern proposes GGUF-available as an untrusted pattern anchor. No rule trusts quantized from the name.
-    assert specs["GGUF-available"]["reader_version"] is None
-    assert "quantized" not in specs
-    assert not [spec for spec in record.certified_anchors if spec["label"] in QUANT_LABELS and spec["reader_version"]]
+    # No name pattern proposes anything (GGUF-available is gone) and nothing trusts quantized from the name.
+    assert record.certified_anchors == ()
+    assert _facet_labels(record) == {}
+    assert not [item for item in record.canonical_items if item["table"] in {"model_positions", "model_anchors"}]
 
 
 # --- The apply side: the local write --------------------------------------------------------------------------
@@ -291,19 +304,23 @@ def test_apply_record_writes_the_trusted_rows_the_record_states() -> None:
     conn = _fresh_conn()
     report = apply_record(conn, build_model_record(_ctx(OBSERVED_INPUT)))
 
-    # The LlamaForCausalLM kind presumes text-generation on this empty card: one interpolated CAPABILITY position and
-    # its cell are the designed addition over the pre-kind counts (positions 6, cells 0).
+    # Placement writes the positions the evidence states (ARCHITECTURE from the config, EFFICIENCY from the
+    # safetensors count, CAPABILITY from the pipeline_tag), the cells for those and for COMPATIBILITY, and the
+    # card_position_cell snapshot among the metadata.
     assert report == IngestReport(
-        model_id=OBSERVED, positions=7, links=0, anchors=4, cells=1, metadata=5, held=0
+        model_id=OBSERVED, positions=3, links=0, anchors=3, cells=4, metadata=6, held=0
     )
-    assert _positions(conn, OBSERVED)["ARCHITECTURE"][2:] == ("known", "deterministic:1")
-    assert _positions(conn, OBSERVED)["EFFICIENCY"][2:] == ("known", "deterministic:1")
+    assert _positions(conn, OBSERVED)["ARCHITECTURE"][2:] == ("known", "card_place:1")
+    assert _positions(conn, OBSERVED)["EFFICIENCY"][2:] == ("known", "card_place:1")
     anchors = _anchors(conn, OBSERVED)
-    assert anchors["decoder-only"][3:] == ("known", "deterministic:1")
-    assert anchors["safetensors"][3:] == ("known", "certifier:1")
-    assert anchors["safetensors"][2] == 1.0  # the certifier's confidence, written as confidence
+    assert anchors["decoder-only"][3:] == ("known", "card_place:1")
+    assert anchors["7B-class"][:1] == ("EFFICIENCY",)
+    assert anchors["safetensors"][3:] == ("known", "card_place:1")
+    assert anchors["safetensors"][2] == 1.0  # written as confidence
     assert len(anchors) == report.anchors
     assert len(_metadata(conn, OBSERVED)) == report.metadata
+    assert "card_position_cell" in _metadata(conn, OBSERVED)
+    assert "QUALITY" not in _positions(conn, OBSERVED)
 
 
 # --- The metric snapshot: the dynamism input, written at every ingest (R40) -----------------------------------------
@@ -379,15 +396,19 @@ def test_a_re_read_card_that_drops_its_lineage_retracts_the_stale_link_and_posit
     conn = _fresh_conn()
     first = _ingest(conn, TINY_INPUT, CARD)
     assert first.retractions == 0
-    assert _links(conn, TINY) == [("org/card-base", "fine_tuned_from", "frontmatter:1", "known")]
-    assert _positions(conn, TINY)["LINEAGE"][2:] == ("known", "frontmatter:1")
+    assert _links(conn, TINY) == [("org/card-base", "derived_from", "card_place:1", "known")]
+    assert _positions(conn, TINY)["LINEAGE"][2:] == ("known", "card_place:1")
 
     second = _ingest(conn, TINY_INPUT, CARD_WITHOUT_BASE)
 
-    # The LINEAGE position and the link are retracted: each is card-sourced and no longer stated. Only status changes.
-    assert second.retractions == 2
-    assert _links(conn, TINY) == [("org/card-base", "fine_tuned_from", "frontmatter:1", "superseded")]
-    assert _positions(conn, TINY)["LINEAGE"][2:] == ("superseded", "frontmatter:1")
+    # The LINEAGE position, its symbolic cell and the link are retracted: each is card-sourced and no longer stated.
+    assert second.retractions == 3
+    cell = conn.execute(
+        "SELECT mask, reader_version FROM model_position_cells WHERE model_id = ? AND bank = 'LINEAGE'", (TINY,)
+    ).fetchone()
+    assert (cell["mask"], cell["reader_version"]) == (None, "superseded:card")
+    assert _links(conn, TINY) == [("org/card-base", "derived_from", "card_place:1", "superseded")]
+    assert _positions(conn, TINY)["LINEAGE"][2:] == ("superseded", "card_place:1")
     # The license is still stated by the re-read card, so it is not retracted and it is still the card's.
     assert _metadata(conn, TINY)["license"] == ("apache-2.0", "held_content")
 
@@ -399,7 +420,13 @@ def test_a_restated_facet_survives_a_re_read_that_drops_another(monkeypatch: pyt
         [_card_facet("multilingual", "DOMAIN"), _card_facet("long-context", "CAPABILITY")],
         [_card_facet("multilingual", "DOMAIN")],
     ]
-    monkeypatch.setattr(im, "encode", lambda model_id, statements, captured_at="": reads.pop(0))
+    real_placement = im.build_placement
+
+    def crafted(ctx: ModelContext, captured_at: str) -> Any:
+        # The real placement path, with its item output replaced by the crafted card output for this read.
+        return replace(real_placement(ctx, captured_at), items=tuple(reads.pop(0)))
+
+    monkeypatch.setattr(im, "build_placement", crafted)
     conn = _fresh_conn()
 
     first = _ingest(conn, FACET_INPUT, "stubbed card")
@@ -419,4 +446,4 @@ def test_re_reading_the_same_card_retracts_nothing() -> None:
     again = _ingest(conn, TINY_INPUT, CARD)
 
     assert again.retractions == 0
-    assert _links(conn, TINY) == [("org/card-base", "fine_tuned_from", "frontmatter:1", "known")]
+    assert _links(conn, TINY) == [("org/card-base", "derived_from", "card_place:1", "known")]

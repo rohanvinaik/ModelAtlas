@@ -311,6 +311,15 @@ def _longest(
 
 
 @dataclass(frozen=True)
+class NavigationRule:
+    """Authored reading of one or more coordinates as a legacy navigation triple."""
+
+    kind: str
+    targets: tuple[str, ...]
+    reference: str = ""
+
+
+@dataclass(frozen=True)
 class BankGeometry:
     """A composition of constituents into a bank's space of admissible configurations `X_B`."""
 
@@ -318,6 +327,7 @@ class BankGeometry:
     constituents: tuple[Constituent, ...]
     bipolar: bool = True
     bank: Bank | None = None
+    navigation: NavigationRule | None = None
 
     def __post_init__(self) -> None:
         if not self.geometry_version or not self.constituents:
@@ -325,6 +335,20 @@ class BankGeometry:
         _names([c.id for c in self.constituents], "duplicate_constituent")
         if self.bank is not None and BANK_BIPOLARITY[self.bank] != self.bipolar:
             raise GeometryError("bipolarity_mismatch")
+        if self.navigation:
+            if not self.navigation.targets or self.navigation.kind not in {
+                "scale", "paths", "membership", "graph",
+            }:
+                raise GeometryError("bad_navigation")
+            expected = {
+                "scale": (Magnitude,), "paths": (Path, Membership),
+                "membership": (Membership,), "graph": (Graph,),
+            }
+            if self.navigation.kind in {"scale", "graph"} and len(self.navigation.targets) != 1:
+                raise GeometryError("bad_navigation")
+            for target in self.navigation.targets:
+                if not isinstance(self.constituent(target), expected[self.navigation.kind]):
+                    raise GeometryError("bad_navigation")
 
     def constituent(self, cid: str) -> Constituent:
         for c in self.constituents:
@@ -333,12 +357,25 @@ class BankGeometry:
         raise GeometryError("unknown_target")
 
 
+def bank_geometries(geometry: Mapping[Bank, BankGeometry]) -> dict[Bank, BankGeometry]:
+    """Bind anonymous fixtures to the bank's polarity at the compute boundary."""
+    result = {}
+    for bank, g in geometry.items():
+        if g.bank is not None and g.bank != bank:
+            raise GeometryError("bank_mismatch")
+        if not BANK_BIPOLARITY[bank] and g.bipolar:
+            g = BankGeometry(g.geometry_version, g.constituents, False, bank, g.navigation)
+        result[bank] = g
+    return result
+
+
 def compose_for_bank(
-    bank: Bank, constituents: Sequence[Constituent], geometry_version: str
+    bank: Bank, constituents: Sequence[Constituent], geometry_version: str,
+    navigation: NavigationRule | None = None,
 ) -> BankGeometry:
     """A bank's geometry, its polarity taken from `BANK_BIPOLARITY`."""
     return BankGeometry(
-        geometry_version, tuple(constituents), BANK_BIPOLARITY[bank], bank
+        geometry_version, tuple(constituents), BANK_BIPOLARITY[bank], bank, navigation
     )
 
 
@@ -669,7 +706,12 @@ def _magnitude_part(c: Magnitude, full: Mask, r: Restriction) -> Mask:
         vals = _need_values(r, exactly_one=r.kind == EXACT)
         for v in vals:
             c.index(v)
-        return Mask(vals, frozenset())
+        extension: set[str] = set()
+        if c.open_high and c.points[-1] in vals:
+            extension.add(BEYOND_HIGH)
+        if c.open_low and c.points[0] in vals:
+            extension.add(BEYOND_LOW)
+        return Mask(vals, frozenset(extension))
     if r.kind == EXCLUSION:
         vals = _need_values(r)
         for v in vals:
@@ -786,6 +828,9 @@ def region(geometry: BankGeometry, restriction: Restriction) -> Region:
     v = geometry.geometry_version
     if restriction.kind == SILENCE:
         return Region(v, frozenset({Box((), True)}))
+    if not geometry.bipolar and restriction.sign == NEG:
+        # The polarity contradiction is decided even on a non-magnitude axis.
+        return Region(v, frozenset())
     parts = _full_parts(geometry)
     if restriction.kind == NEUTRALITY and restriction.target == "":
         targets = list(geometry.constituents)

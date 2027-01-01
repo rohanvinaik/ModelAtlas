@@ -209,7 +209,7 @@ _LEAD_IN = re.compile(r"^(?P<label>[^:\n]{2,40}?)\s*:\s*(?P<value>\S.*)$", re.DO
 
 _SIZE_TOKEN = re.compile(r"^\d+(?:\.\d+)?[bm](?:-a\d+(?:\.\d+)?[bm])?$", re.IGNORECASE)
 _SIZE_PARAMS = re.compile(
-    r"(?<![\w.])(?P<v>\d+(?:\.\d+)?\s?(?:[BM]|billion|million))\s+(?:total\s+|active\s+|trainable\s+)?param(?:eter)?s?\b"
+    r"(?<![\w.])(?P<v>\d+(?:\.\d+)?\s?(?:[BM]|billion|million))\s+(?:(?P<role>total|active|trainable)\s+)?param(?:eter)?s?\b"
 )
 _KIND_TOKEN = r"[\w./+#-]+"
 _KIND_HEAD = r"(?:model|llm|checkpoint|adapter|lora|encoder|decoder|merge|moe|transformer|quant|quantization|upload|finetune|conversion)"
@@ -1032,8 +1032,13 @@ class _Reader:
                         ("modality", lambda t: t.casefold() in _MODALITIES),
                     ):
                         if test(token):
+                            # A qualified number inside an arbitrary noun phrase cannot
+                            # supply a bare magnitude. Keep the full kind operand.
+                            if name == "size" and word.start() != 0:
+                                continue
                             sized.add(span[0])
                             self.prop(o, subject, mention, name, token, span, dims)
+        previous_end: int | None = None
         for hit in _SIZE_PARAMS.finditer(text):
             span = (a + hit.start("v"), a + hit.end("v"))
             if span[0] in sized:
@@ -1041,7 +1046,28 @@ class _Reader:
             subject, mention = self.subject_of(text, hit.start("v"))
             if self.unresolved_subject(o, a, b, subject):
                 continue
-            self.prop(o, subject, mention, "size", hit.group("v"), span, _dimensions(text, hit.start("v")))
+            # Only a complete numeric slot establishes an exact measurement. An
+            # intervening qualifier or the tail of a range is not a bare count.
+            prefix = text[:hit.start("v")]
+            verb = _VERBISH.search(prefix)
+            modifier = prefix[verb.end() if verb else 0:].strip()
+            if previous_end is not None and prefix[previous_end:].strip() in {",", "and", ", and"}:
+                modifier = ""
+            previous_end = hit.end()
+            role = hit.group("role")
+            extras = (
+                [self.term(o, role, (a + hit.start("role"), a + hit.end("role")), "measurement_role")]
+                if role else []
+            )
+            if modifier:
+                precision = {"~": "estimate", "≈": "estimate", "≥": "bound", "≤": "bound",
+                             ">": "bound", "<": "bound", ">=": "bound", "<=": "bound"}.get(modifier)
+                if precision is None:
+                    self.residual(o, a, b, "UNREAD_LITERAL")
+                    continue
+                extras.append(Operand("TERM", text=precision, role="measurement_exactness"))
+            self.prop(o, subject, mention, "size", hit.group("v"), span,
+                      _dimensions(text, hit.start("v")), extras=extras)
 
     def prop_is_a(
         self, o: Observation, subject: Binding, mention: str, value: str, span: tuple[int, int], dims: _Dims

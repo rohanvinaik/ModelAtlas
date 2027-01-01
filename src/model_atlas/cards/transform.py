@@ -21,10 +21,9 @@ object of the set, or that joins an object to itself, carries nothing. An edge-k
 `travels_across` carries nothing (including a kind that is not one of the four).
 
 One crossing. For an edge and one surviving interpretation of the derived object (`d`) paired with one surviving
-interpretation of the base (`b`), every restriction `b` holds is looked up in the object-theory: the rules of its
-concept that yield it (same bank, kind, target, sign, values and relation; a bound equal to the rule's own, or any bound
-where the rule takes it from a fact). The restriction travels if `restriction_travels(rule, edge.kind)` holds for any
-such rule; a restriction no rule is found for (an unknown concept) has no warrant and does not travel.
+interpretation of the base (`b`), each restriction carries its originating rule. That rule must belong to its
+concept and explicitly name the edge kind in `travels_across`. A computed value keeps this warrant. Older
+provenance without a rule must match exactly one rule in that concept or it stays on the base.
 
 - PRESERVE: the cell of `d` for the bank (opened with `cell.start(geometry[bank])` when `d` has none) is narrowed with
   `cell.intersect(cell, region(geometry[bank], restriction))`, and the transferred restriction is appended to `d`'s
@@ -67,7 +66,7 @@ from dataclasses import replace
 from .. import cell
 from ..cell import PositionCell
 from ..contract import Bank
-from .geometry import BankGeometry, region
+from .geometry import BankGeometry, bank_geometries, region
 from .object_theory import (
     ObjectTheory,
     RestrictionRule,
@@ -96,6 +95,7 @@ def preserve(
     object_theory: ObjectTheory,
 ) -> Interpretations:
     """Transfer warranted restrictions across the construction-history edges. Pure; transfers nothing unwarranted."""
+    geometry = bank_geometries(geometry)
     known = frozenset(objects.object_ids)
     current: dict[str, list[Interpretation]] = {
         object_id: list(interpretations.of_object(object_id))
@@ -206,7 +206,7 @@ def _cross(
     for heir in heirs:
         for base in bases:
             outcome, changed = _transfer(
-                heir, base, edge.kind, geometry, object_theory
+                heir, base, edge.kind, geometry, object_theory, edge.relations
             )
             if isinstance(outcome, Interpretation):
                 if (changed or not seeding) and outcome not in kept:
@@ -225,19 +225,23 @@ def _rules_of(
     concept = object_theory.concept(held.concept)
     if concept is None:
         return []
+    if held.rule is not None:
+        return [held.rule] if held.rule in concept.restrictions else []
+    # Old hand-built provenance has no rule identity. Never borrow an ambiguous warrant.
     shape = held.restriction
-    return [
+    matches = [
         rule
         for rule in concept.restrictions
         if rule.bank == held.bank
         and rule.kind == shape.kind
         and rule.target == shape.target
         and rule.sign == shape.sign
-        and rule.values == shape.values
+        and (bool(rule.point_from or rule.value_from) or rule.values == shape.values)
         and rule.relation == shape.relation
         and (bool(rule.lo_from) or rule.lo == shape.lo)
         and (bool(rule.hi_from) or rule.hi == shape.hi)
     ]
+    return matches if len(matches) == 1 else []
 
 
 def _warranted(
@@ -263,6 +267,7 @@ def _transfer(
     kind: str,
     geometry: Mapping[Bank, BankGeometry],
     object_theory: ObjectTheory,
+    edge_records: tuple[str, ...] = (),
 ) -> tuple[Interpretation | DroppedInterpretation, bool]:
     """The derived interpretation with the base's warranted restrictions applied, and whether any was transferred."""
     positions: dict[Bank, PositionCell] = {
@@ -287,8 +292,9 @@ def _transfer(
             )
         positions[held.bank] = narrowed
         transferred = True
-        if held not in made:
-            made.append(held)
+        transported = replace(held, records=tuple(dict.fromkeys((*held.records, *edge_records))))
+        if transported not in made:
+            made.append(transported)
     if not transferred:
         return heir, False
     return (

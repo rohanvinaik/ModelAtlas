@@ -56,9 +56,6 @@ Order and identity. A statement's, relation's or residual's id is a function of 
 participants. The front-matter statements come first in their key order; the others follow in card order (span, then
 id); relations and residuals are in card order too. The same card gives the same reading, value for value.
 
-Migration. This module is additive. `read.read_card` and `claims` remain the live claims-based path until the encode
-change swaps it (design.md, Migration); nothing here calls them and they do not call this.
-
 This module is pure: no I/O, no DB import, no side effects. It imports only the stdlib, `contract` and `standing`, and
 the card modules `binding`, `capability`, `derivation`, `frontmatter`, `governed`, `limitations`, `observations`,
 `operating`, `participants`, `reconcile`, `relations`, `reported`, `statement`, `structure`, `training` and `units`.
@@ -126,7 +123,8 @@ class CardReading:
     relation's, a residual's) to the id of the context that governs it; a record the reader placed in no context
     (a front-matter statement, a relation or residual that names none) is absent. `context_functions` maps a
     context's id to `(its candidate functions in sections.FUNCTIONS order, its standing)`; it holds every context of
-    the card.
+    the card. `source_text` holds the BOM-stripped input addressed by the records' absolute spans.
+    It also stays out of comparison and hashing.
     """
 
     statements: tuple[Statement, ...]
@@ -137,6 +135,7 @@ class CardReading:
     context_functions: Mapping[str, tuple[tuple[str, ...], str]] = field(
         default_factory=dict, compare=False, hash=False
     )
+    source_text: str = field(default="", compare=False, hash=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -703,6 +702,7 @@ def read_semantic_card(card_text: str, model_id: str | None = None) -> CardReadi
         reader_version=READER_VERSION,
         governing_context=governing,
         context_functions=functions,
+        source_text=text,
     )
 
 

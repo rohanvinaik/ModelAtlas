@@ -72,6 +72,52 @@
     "refusal": "",
     "standing": "complete"
   },
+  "src/model_atlas/cards/geometry.py::point_for_quantity": {
+    "cut_reasons": [],
+    "function_digest": "e8ad24c25e8f1b46",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": [
+        "EXCEPTION_a9c83704",
+        "EXCEPTION_94bdf89b",
+        "LOGICAL_c5cab20e",
+        "SWAP_103187e4",
+        "SWAP_864ce302",
+        "SWAP_da970d1b",
+        "SWAP_249ddb7e",
+        "SWAP_9a74df37",
+        "SWAP_4546de94",
+        "SWAP_251dada7",
+        "SWAP_4f627f86",
+        "TYPE_416e9593",
+        "TYPE_d72aa2f6"
+      ]
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
+  "src/model_atlas/cards/object_theory.py::derive_facts": {
+    "cut_reasons": [],
+    "function_digest": "3fbce7a6563fd3ef",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": []
+    },
+    "refusal": "",
+    "standing": "incomplete"
+  },
+  "src/model_atlas/cards/object_theory.py::satisfies": {
+    "cut_reasons": [],
+    "function_digest": "52a4efee50cbebf2",
+    "modulo": {
+      "candidate_equivalent": [],
+      "crash_class": [
+        "SWAP_9cc7ae71"
+      ]
+    },
+    "refusal": "",
+    "standing": "complete"
+  },
   "src/model_atlas/cards/sections.py::section_admission": {
     "cut_reasons": [],
     "function_digest": "3a9f1dee425fbc10",
@@ -166,6 +212,53 @@
     },
     "refusal": "",
     "standing": "complete"
+  },
+  "src/model_atlas/cell.py::navigation": {
+    "cut_reasons": [],
+    "function_digest": "f1285389668b8d17",
+    "modulo": {
+      "candidate_equivalent": [
+        "BOUNDARY_a1555852",
+        "BOUNDARY_aa32e782",
+        "BOUNDARY_fd0eced9",
+        "BOUNDARY_604ef29c",
+        "BOUNDARY_f79c2354",
+        "BOUNDARY_457625dc",
+        "BOUNDARY_72efc62b",
+        "BOUNDARY_5c228130",
+        "BOUNDARY_6c98567d",
+        "BOUNDARY_bd6bdb0e",
+        "BOUNDARY_2d5accba",
+        "STATE_2de39dd4",
+        "SWAP_6094a8ff",
+        "SWAP_e3b6654d",
+        "SWAP_5d8b42d5",
+        "SWAP_f1e4d295",
+        "SWAP_0e87cffe",
+        "SWAP_dc286548",
+        "SWAP_1d4ea9b1",
+        "SWAP_61277b95",
+        "SWAP_bb4ce421",
+        "SWAP_5426998e",
+        "SWAP_88063a6e",
+        "SWAP_5a2b43b8",
+        "SWAP_4c4b961d",
+        "SWAP_72127e92",
+        "SWAP_3f409e78",
+        "VALUE_74e35df1",
+        "VALUE_c7176ba1",
+        "VALUE_510f376b",
+        "VALUE_348cd52f",
+        "VALUE_ac2cafbc",
+        "VALUE_f7f182e7"
+      ],
+      "crash_class": [
+        "SWAP_e4f1e042",
+        "VALUE_c3805e40"
+      ]
+    },
+    "refusal": "",
+    "standing": "incomplete"
   },
   "src/model_atlas/cell.py::sign_of": {
     "cut_reasons": [],

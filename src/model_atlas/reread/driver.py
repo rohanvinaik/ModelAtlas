@@ -8,19 +8,16 @@ not a DAG node, so it lives here and not in `nodes`.
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from dataclasses import replace
-from datetime import datetime, timezone
 from typing import Any
 
 from hamilton import driver as hamilton_driver  # type: ignore[import-untyped]
 
 from ..acquisition.observation import Observation
-from ..extraction.deterministic import ModelInput
 from ..ingest_model import build_model_record
 from ..record import ModelRecord
-from ..sources.context import ModelContext
+from ..sources.context import observation_context, observation_stamp
 from . import RereadReport, nodes
 from .ledger import Ledger
 
@@ -34,48 +31,13 @@ def interpret_one(observation: Observation) -> ModelRecord:
     own: its captured_at, so a re-interpreted observation keeps its time and not the interpretation clock, and every
     metric the observation holds with its window, null preserved (not ModelInput, which collapses null to 0).
     """
-    fields = observation.metadata.fields
-    metrics = observation.metadata.metrics
-    config_file = observation.artifacts.files.get("config.json")
-    readme_file = observation.artifacts.files.get("README.md")
-    config: dict | None = None
-    if config_file is not None:
-        try:
-            config = json.loads(config_file.text)
-        except Exception:
-            # fetch_config reads an unparseable config.json as absent, so it is None here too.
-            config = None
-    likes = metrics["likes"].value if "likes" in metrics else None
-    downloads = metrics["downloads"].value if "downloads" in metrics else None
-    created_at = fields.get("created_at")
-    last_modified = fields.get("last_modified")
-    card_data = fields.get("card_data")
-    model_input = ModelInput(
-        model_id=fields.get("id") or observation.model_id,
-        author=fields.get("author") or "",
-        pipeline_tag=fields.get("pipeline_tag") or "",
-        tags=list(fields.get("tags") or []),
-        library_name=fields.get("library_name") or "",
-        likes=int(likes or 0),
-        downloads=int(downloads or 0),
-        created_at=str(datetime.fromisoformat(created_at)) if created_at else None,
-        # get_detail's getattr(info, "license", "") is always "": ModelInfo has no license attribute.
-        license_str="",
-        safetensors_info=fields.get("safetensors"),
-        config=config,
-        source="huggingface",
-    )
-    ctx = ModelContext(
-        model_input=model_input,
-        card_text="" if readme_file is None else readme_file.text,
-        base_model=card_data.get("base_model") if isinstance(card_data, dict) else None,
-        last_modified=str(datetime.fromisoformat(last_modified)) if last_modified else None,
-    )
-    record = build_model_record(ctx)
-    # D9: the snapshot is the observation's own. Its stamp is the observation's captured_at, in the UTC "Z" form that
-    # build_model_record writes; its metrics are every metric the observation holds, with its window and its null.
-    stamp = observation.captured_at.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    snapshot_metrics = {name: {"value": m.value, "window": m.window.value} for name, m in metrics.items()}
+    ctx = observation_context(observation)
+    stamp = observation_stamp(observation)
+    record = build_model_record(ctx, captured_at=stamp)
+    snapshot_metrics = {
+        name: {"value": m.value, "window": m.window.value}
+        for name, m in observation.metadata.metrics.items()
+    }
     return replace(record, metric_snapshot={"captured_at": stamp, "metrics": snapshot_metrics})
 
 

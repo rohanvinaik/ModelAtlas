@@ -181,7 +181,7 @@ def test_the_reader_loads_no_vocabulary_and_does_not_touch_the_live_path() -> No
     code = (
         "import sys\n"
         "from importlib.abc import MetaPathFinder\n"
-        "BLOCKED = ('model_atlas.cards.claims', 'model_atlas.cards.read', 'model_atlas.cards.encode', 'model_atlas.kinds')\n"
+        "BLOCKED = ('model_atlas.cards.read', 'model_atlas.cards.encode', 'model_atlas.kinds')\n"
         "class Block(MetaPathFinder):\n"
         "    def find_spec(self, name, path, target=None):\n"
         "        if name in BLOCKED or name.startswith('model_atlas.kinds.'):\n"

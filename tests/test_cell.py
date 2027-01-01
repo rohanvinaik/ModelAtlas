@@ -325,7 +325,11 @@ def test_start_cell_sign_matches_start_mask() -> None:
 def test_depth_and_sign_on_a_magnitude_cell() -> None:
     g = _magnitude_only()
     p2 = _narrow(start(g), g, R(geo.EXACT, "m", values=("p2",)))
-    assert (sign_of(p2), depth_of(p2)) == (1, 2)
+    # p2 is the open-high endpoint: EXACT there admits the unnamed extension past it, so the sign is decided
+    # (+) but the depth is unresolved (None), not 2 (Repair E).
+    assert (sign_of(p2), depth_of(p2)) == (1, None)
+    p1 = _narrow(start(g), g, R(geo.EXACT, "m", values=("p1",)))
+    assert (sign_of(p1), depth_of(p1)) == (1, 1)  # a non-endpoint point keeps its exact depth
     n1 = _narrow(start(g), g, R(geo.EXACT, "m", values=("n1",)))
     assert (sign_of(n1), depth_of(n1)) == (-1, 1)
     ref = _narrow(start(g), g, R(geo.NEUTRALITY, "m"))

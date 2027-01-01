@@ -299,6 +299,10 @@ def _reconcile_one(
         f'SELECT 1 FROM "{table}" WHERE {where}', tuple(key.values())
     ).fetchone()
 
+    if exists and table == "models" and row.get("source") == "stub":
+        # A parent reference supplies identity only. Never downgrade a known parent.
+        stats.unchanged += 1
+        return
     if not exists:
         if op == "patch":
             raise PatchError(
@@ -345,11 +349,8 @@ def _reconcile_one(
 
 # --- T-Enc2: retraction on re-read (R36) ---------------------------------------------------
 
-# The card reader's rule families. `cards.encode` stamps each row `f"{rule.id}:{rule.version}"`, and
-# these are the rule ids the card reader emits: front matter, prose claims, and kind presumptions.
-# They are restated here rather than imported from `cards`, because the reconciler may not depend on
-# its callers (the import-linter contract).
-CARD_RULE_FAMILIES: tuple[str, ...] = ("frontmatter", "prose_claim", "kind_presumed")
+# Prior rule stamps remain retractable across the single ingest swap.
+CARD_RULE_FAMILIES = ("frontmatter", "prose_claim", "kind_presumed", "card_place")
 _CARD_READER_PREFIXES: tuple[str, ...] = tuple(f"{family}:" for family in CARD_RULE_FAMILIES)
 
 
@@ -366,6 +367,7 @@ class RetractStats:
     positions: int = 0
     links: int = 0
     anchors: int = 0
+    cells: int = 0
 
 
 def retract_absent_card_rows(
@@ -374,13 +376,14 @@ def retract_absent_card_rows(
     items: list[dict[str, Any]],
     *,
     audit_log_path: Path | None = None,
+    replacing_extraction: bool = False,
 ) -> RetractStats:
     """Retract the model's prior card-sourced rows that a re-read card no longer states (T-Enc2, R36).
 
-    `items` is the NEW card's output for `model_id`, as `cards.encode` returns it, and every item must
-    belong to `model_id`. It is read for three keys: `model_positions` items by `bank`, `model_links`
+    `items` is the NEW card's output for `model_id`, including its compatibility cells. Every item must
+    belong to `model_id`. Besides cells by (bank, layer), it is read for `model_positions` items by `bank`, `model_links`
     items by `(target_id, relation)` (the source is `model_id`), and `model_anchors` items by
-    `anchor_label`. Every other item is ignored. A prior row is retracted when its reader_version is
+    `anchor_label`. Other tables are ignored. A prior row is retracted when its reader_version is
     card-sourced (`is_card_sourced`), it is not already superseded, and its key is absent from `items`.
     Retraction is a status change to 'superseded', audited, and never a DELETE. The caller commits.
     A key that IS restated is not touched here: its normal upsert writes the item's own status back,
@@ -395,12 +398,30 @@ def retract_absent_card_rows(
     }
     new_labels = {item["key"]["anchor_label"] for item in items if item["table"] == "model_anchors"}
 
+    # The snapshot replaces both layers. A dropped known row must not hide
+    # a restated interpolated one. The legacy table has no status column.
+    cells = 0
+    live_cells = {(i["key"]["bank"], i["key"]["layer"]) for i in items if i["table"] == "model_position_cells"}
+    for bank, layer, version in conn.execute(
+        "SELECT bank, layer, reader_version FROM model_position_cells WHERE model_id = ?", (model_id,)
+    ).fetchall():
+        if not is_card_sourced(version) or (bank, layer) in live_cells:
+            continue
+        key = {"model_id": model_id, "bank": bank, "layer": layer}
+        for field_name, value in (("reader_version", "superseded:card"), ("mask", None), ("warrant", "[]")):
+            patch_field("model_position_cells", key, field_name, value, reason,
+                        apply=True, conn=conn, audit_log_path=audit_log_path)
+        cells += 1
+
     positions = 0
     for bank, reader_version, status in conn.execute(
         "SELECT bank, reader_version, status FROM model_positions WHERE model_id = ?",
         (model_id,),
     ).fetchall():
-        if not is_card_sourced(reader_version) or status == "superseded" or bank in new_banks:
+        owned = is_card_sourced(reader_version) or (
+            replacing_extraction and reader_version == "deterministic:1" and bank in {"ARCHITECTURE", "EFFICIENCY"}
+        )
+        if not owned or status == "superseded" or bank in new_banks:
             continue
         result = patch_field(
             "model_positions",
@@ -444,10 +465,13 @@ def retract_absent_card_rows(
         "WHERE ma.model_id = ?",
         (model_id,),
     ).fetchall():
-        if not is_card_sourced(reader_version) or status == "superseded" or label in new_labels:
+        owned = is_card_sourced(reader_version) or (
+            replacing_extraction and reader_version in {"deterministic:1", "certifier:1"}
+        )
+        if not owned or status == "superseded" or label in new_labels:
             continue
         if supersede_model_anchor(
             conn, model_id, anchor_id, reason=reason, audit_log_path=audit_log_path
         ):
             anchors += 1
-    return RetractStats(positions=positions, links=links, anchors=anchors)
+    return RetractStats(positions=positions, links=links, anchors=anchors, cells=cells)

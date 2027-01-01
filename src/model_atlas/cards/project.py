@@ -7,10 +7,7 @@ to a bank and decides no distinction a bank draws. What a concept is, which rest
 which bound are the theory's; what a restriction admits is the geometry's; this module only establishes, derives,
 narrows, prunes and unions.
 
-`geometry` maps each `Bank` to its `BankGeometry`. A satisfied concept whose restriction names a bank the mapping lacks,
-or one the bank's geometry cannot compile (`geometry.GeometryError`), is a mismatch between the seed and the geometry,
-not a property of the card: it raises (`ProjectError("no_bank_geometry")` or the `GeometryError`) rather than being
-skipped.
+A missing bank is a placement residual. A malformed restriction in an authored geometry is an error.
 
 The `reading` is passed in because the object-theory's conditions test `Statement` and `Relation` content that the
 `frame` and the `objects` reference only by id.
@@ -42,7 +39,7 @@ Within one interpretation. The concepts asserted are those the slice satisfies (
 concept excludes another asserted one, the interpretation is dropped (`mutual_exclusion`). Otherwise the facts each
 satisfied concept establishes (`object_theory.establish_facts`) are pooled and closed under the theory's derivations
 (`derive_facts`), and, in theory order, each satisfied concept yields its `(bank, restriction)` pairs
-(`object_theory.restrictions_of`). The object's cell for a bank is opened once with `cell.start(geometry[bank])`, then
+(`object_theory.resolved_rules`). The object's cell for a bank is opened once with `cell.start(geometry[bank])`, then
 narrowed with `cell.intersect(cell, region(geometry[bank], restriction))`, so the cell holds the configurations every
 restriction admits together (a magnitude bound and a membership on one bank narrow different constituents and both
 hold). `cell.intersect` is the only operation that changes a cell. A cell that narrows to empty (two restrictions
@@ -62,10 +59,8 @@ Provenance. Each surviving interpretation lists, for each restriction it made, t
 records of the slice that individually satisfy some condition the contraction rests on (the concept's constitutive
 conditions, the `when` of the rules that yield it, and the records its facts name as evidence).
 
-The compatibility form. `project(reading, frame, objects, object_theory)` (no geometry) is the previous four-state
-sign-cell projection, kept unchanged only so `transform` and its tests keep working until the transform stage is
-reworked over configuration-cells; it fills `Interpretation.cells`/`provenance` and `Interpretations.placements` with
-masks, and none of the configuration fields. It is retired with that rework.
+The compatibility form without geometry still supports direct callers of the sign-cell API. Production
+placement and preservation use the configured form, which retains joint alternatives.
 
 This module is pure: no I/O, no DB, no side effects. It imports only the stdlib, `cell`, `contract` and the card modules
 `geometry`, `object_theory`, `objects`, `recognition`, `relations` and `semantic_read`.
@@ -81,7 +76,7 @@ from typing import overload
 from .. import cell
 from ..cell import PositionCell
 from ..contract import BANK_BIPOLARITY, Bank
-from .geometry import BankGeometry, Region, Restriction, region
+from .geometry import BankGeometry, Region, Restriction, bank_geometries, region
 from .object_theory import (
     ConceptDef,
     Condition,
@@ -93,9 +88,13 @@ from .object_theory import (
     ReadingSlice,
     derive_facts,
     establish_facts,
+    has_geometry,
+    RelationCondition,
     holds,
     project_concept,
-    restrictions_of,
+    RestrictionRule,
+    resolved_rules,
+    witnesses,
     satisfies,
     sign_of_projection,
 )
@@ -170,6 +169,8 @@ class RestrictionProvenance:
     bank: Bank
     restriction: Restriction
     records: tuple[str, ...]
+    rule: RestrictionRule | None = None
+    properties: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -191,6 +192,9 @@ class Interpretation:
     facts: tuple[Fact, ...] = ()
     configurations: tuple[ConfiguredBank, ...] = ()
     restrictions: tuple[RestrictionProvenance, ...] = ()
+    # Per-record establishment survives even when no projection is available.
+    established: tuple[tuple[str, str], ...] = ()
+    unavailable: tuple[tuple[str, Bank], ...] = ()
 
     def position(self, bank: Bank) -> PositionCell | None:
         """This interpretation's configuration-cell for the bank, or None when it did not restrict it."""
@@ -397,7 +401,7 @@ def project(
     if object_theory is None:
         raise ProjectError("missing_object_theory")
     return _project_configured(
-        reading, frame, objects, geometry, object_theory, tuple(quantities)
+        reading, frame, objects, bank_geometries(geometry), object_theory, tuple(quantities)
     )
 
 
@@ -407,6 +411,7 @@ def _drive(
     relations: dict[str, Relation],
     governing: dict[str, tuple[str, ...]],
     interpret: Interpret,
+    contexts: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, list[Interpretation]], list[DroppedInterpretation], list[str]]:
     """Every object's interpretations, split into the survivors by object (in object order), the dropped, the unplaced."""
     named = _named_functions(object_theory)
@@ -418,7 +423,7 @@ def _drive(
         if not records:
             continue
         kept: list[Interpretation] = []
-        for functions, operands in _choices(records, relations, governing, named):
+        for functions, operands in _choices(records, relations, governing, named, contexts):
             outcome = interpret(object_id, records, functions, operands)
             if isinstance(outcome, Interpretation):
                 kept.append(outcome)
@@ -460,7 +465,7 @@ def _project_signs(
         )
 
     survivors, dropped, unplaced = _drive(
-        objects, object_theory, relations, governing, interpret
+        objects, object_theory, relations, governing, interpret, reading.governing_context
     )
     return Interpretations(
         interpretations=tuple(item for kept in survivors.values() for item in kept),
@@ -502,13 +507,33 @@ def _project_configured(
             governing,
             functions,
             operands,
-            quantities,
+            bound_quantities(objects, object_id, quantities),
             geometry,
             object_theory,
         )
 
+    # Only enumerate choices which the configured theory can distinguish.
+    # The full frame and unresolved operands remain available to the residuals.
+    tests = [_all_conditions(concept) for concept in object_theory.concepts]
+    relation_kinds = {c.kind for group in tests for c in group if isinstance(c, RelationCondition)}
+    branching = {key: r for key, r in relations.items() if r.kind in relation_kinds}
+    function_tests = [
+        tuple(c for c in group if not isinstance(c, FunctionCondition))
+        for group in tests if any(isinstance(c, FunctionCondition) for c in group)
+    ]
+    relevant = {}
+    for key, candidates in governing.items():
+        if len(candidates) < 2 or key in branching:
+            relevant[key] = candidates
+            continue
+        witness = ReadingSlice(
+            statements=(statements[key],) if key in statements else (),
+            quantities=_named_by(quantities, key),
+        )
+        if any(not terms or any(holds(c, witness) for c in terms) for terms in function_tests):
+            relevant[key] = candidates
     survivors, dropped, unplaced = _drive(
-        objects, object_theory, relations, governing, interpret
+        objects, object_theory, branching, relevant, interpret, reading.governing_context
     )
     configurations: list[ObjectConfiguration] = []
     joints: list[ObjectJoint] = []
@@ -551,6 +576,8 @@ def _named_functions(object_theory: ObjectTheory) -> frozenset[str]:
 def _all_conditions(concept: ConceptDef) -> tuple[Condition, ...]:
     """Every condition a concept rests on: its constitutive ones and those of every sign case of every projection."""
     found: list[Condition] = list(concept.constitutive)
+    for rule in concept.restrictions:
+        found.extend(rule.when)
     for projection in concept.projections:
         for case in projection.cases:
             found.extend(case.when)
@@ -589,26 +616,32 @@ def _choices(
     relations: dict[str, Relation],
     governing: dict[str, tuple[str, ...]],
     named: frozenset[str],
+    contexts: Mapping[str, str] | None = None,
 ) -> list[tuple[tuple[FunctionChoice, ...], tuple[OperandChoice, ...]]]:
     """The product of one object's open choices, in a fixed order: functions by record, then operands by record."""
-    function_slots: list[tuple[str, tuple[str, ...]]] = []
+    # Records governed by one context share one choice. In particular a long
+    # front matter list must not generate a Cartesian power of that choice.
+    function_slots: dict[str, tuple[str, ...]] = {}
+    context_of: dict[str, str] = {}
     operand_slots: list[tuple[str, int, tuple[str, ...]]] = []
     for record in records:
         candidates = governing.get(record, UNRESOLVED_FUNCTIONS)
         if len(candidates) > 1:
-            function_slots.append((record, _function_classes(candidates, named)))
+            context = (contexts or {}).get(record, record)
+            context_of[record] = context
+            function_slots[context] = _function_classes(candidates, named)
         relation = relations.get(record)
         if relation is not None:
             operand_slots.extend(
                 (record, index, found) for index, found in _open_operands(relation)
             )
-    function_sets = product(*(slot[1] for slot in function_slots))
+    function_sets = product(*function_slots.values())
     operand_sets = list(product(*(slot[2] for slot in operand_slots)))
     return [
         (
             tuple(
-                FunctionChoice(slot[0], function)
-                for slot, function in zip(function_slots, picked, strict=True)
+                FunctionChoice(record, choices[context])
+                for record, context in context_of.items()
             ),
             tuple(
                 OperandChoice(slot[0], slot[1], found)
@@ -616,6 +649,7 @@ def _choices(
             ),
         )
         for picked in function_sets
+        for choices in (dict(zip(function_slots, picked, strict=True)),)
         for resolved in operand_sets
     ]
 
@@ -689,6 +723,7 @@ def _slice(
         relations=tuple(relation_list),
         statements=tuple(statement_list),
         governing_functions=frozenset(every),
+        records=tuple(each.values()),
         quantities=tuple(quantities),
     )
     return whole, each
@@ -746,16 +781,13 @@ def _supporting(
     each: dict[str, ReadingSlice],
 ) -> tuple[str, ...]:
     """The records that individually satisfy a condition this projection of the concept rests on."""
-    conditions: list[Condition] = list(concept.constitutive)
+    conditions = concept.constitutive
     for case in projection.cases:
-        if all(holds(condition, reading_slice) for condition in case.when):
-            conditions.extend(case.when)
+        if witnesses((*conditions, *case.when), reading_slice):
+            conditions += case.when
             break
-    return tuple(
-        record
-        for record, single in each.items()
-        if any(holds(condition, single) for condition in conditions)
-    )
+    sources = witnesses(conditions, reading_slice)
+    return tuple(record for record, single in each.items() if single in sources)
 
 
 def _interpret(
@@ -825,37 +857,48 @@ def _bank_geometry(geometry: Mapping[Bank, BankGeometry], bank: Bank) -> BankGeo
     return found
 
 
-def _restriction_records(
-    concept: ConceptDef,
-    bank: Bank,
-    restriction: Restriction,
-    facts: tuple[Fact, ...],
-    each: dict[str, ReadingSlice],
-) -> tuple[str, ...]:
-    """The records behind a contraction: those satisfying a constitutive condition or a matching rule's `when`, or
-    named as evidence by a fact the concept established."""
-    conditions: list[Condition] = list(concept.constitutive)
-    for rule in concept.restrictions:
-        if (
-            rule.bank == bank
-            and rule.kind == restriction.kind
-            and rule.target == restriction.target
-            and rule.sign == restriction.sign
-            and rule.values == restriction.values
-            and rule.relation == restriction.relation
-        ):
-            conditions.extend(rule.when)
-    cited = {
-        name
-        for fact in facts
-        if fact.evidence and fact.evidence[0] == concept.id
-        for name in fact.evidence[1:]
-    }
+def bound_quantities(
+    objects: ObjectSet, object_id: str, quantities: Sequence[Quantity]
+) -> tuple[Quantity, ...]:
+    """Require both a matching subject and an attached record. Normalize aliases before joining."""
+    subjects = {object_id}
+    for artifact in objects.artifacts:
+        if artifact.id == object_id:
+            subjects.add(artifact.participant)
+            if artifact.designation:
+                subjects.add(artifact.designation)
+            if artifact.disclosed:
+                subjects.update(("this_model", objects.model_id))
+    records = set(objects.attached_to(object_id))
     return tuple(
-        record
-        for record, single in each.items()
-        if record in cited or any(holds(condition, single) for condition in conditions)
+        replace(q, subject=object_id) for q in quantities
+        if q.subject in subjects and q.evidence and set(q.evidence) <= records
     )
+
+
+def _support(
+    rule: RestrictionRule, sources: Sequence[ReadingSlice], facts: tuple[Fact, ...],
+    each: dict[str, ReadingSlice], theory: ObjectTheory,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Walk the derivation backwards so both operands are cited and counted as used."""
+    used = {p for p in (rule.point_from, rule.lo_from, rule.hi_from) if p}
+    cited = {r.id for s in sources for r in s.statements} | {
+        r.id for s in sources for r in s.relations
+    }
+    pending = list(used)
+    derivations = {d.id: d for d in theory.derivations}
+    while pending:
+        name = pending.pop()
+        for fact in facts:
+            if fact.property != name or not fact.evidence:
+                continue
+            derivation = derivations.get(fact.evidence[0])
+            if derivation is None or derivation.output != name:
+                cited.update(fact.evidence[1:])
+            else:
+                pending.extend(p for p in derivation.inputs if p not in used)
+                used.update(derivation.inputs)
+    return tuple(r for r in each if r in cited), tuple(sorted(used))
 
 
 def _interpret_configured(
@@ -871,9 +914,8 @@ def _interpret_configured(
     object_theory: ObjectTheory,
 ) -> Interpretation | DroppedInterpretation:
     chosen = {item.record: item.function for item in functions}
-    own = tuple(item for item in quantities if set(records) & set(item.evidence))
     whole, each = _slice(
-        records, statements, relations, governing, chosen, operands, own
+        records, statements, relations, governing, chosen, operands, quantities
     )
     asserted, satisfied = _asserted(object_theory, whole)
 
@@ -890,12 +932,20 @@ def _interpret_configured(
     )
     positions: dict[Bank, PositionCell] = {}
     made: list[RestrictionProvenance] = []
+    established: list[tuple[str, str]] = []
+    unavailable: list[tuple[str, Bank]] = []
     for concept in holding:
-        established = tuple(
-            f for f in facts if f.evidence and f.evidence[0] == concept.id
-        )
-        for bank, restriction in restrictions_of(concept, whole, object_theory, geometry=geometry):
-            bank_geometry = _bank_geometry(geometry, bank)
+        for source in witnesses(concept.constitutive, whole):
+            held: tuple[Statement | Relation, ...] = (*source.statements, *source.relations)
+            for record in held:
+                established.append((record.id, concept.id))
+                unavailable.extend((record.id, r.bank) for r in concept.restrictions
+                                   if not has_geometry(r, geometry) and witnesses((*concept.constitutive, *r.when), whole))
+        for rule, restriction, sources in resolved_rules(concept, whole, facts, geometry):
+            bank = rule.bank
+            if bank not in geometry:
+                continue
+            bank_geometry = geometry[bank]
             opened = positions[bank] if bank in positions else cell.start(bank_geometry)
             narrowed = cell.intersect(opened, region(bank_geometry, restriction))
             if cell.empty(narrowed):
@@ -903,12 +953,15 @@ def _interpret_configured(
                     object_id, functions, operands, EMPTY_CELL, bank.value
                 )
             positions[bank] = narrowed
+            _support_records, properties = _support(rule, sources, facts, each, object_theory)
             made.append(
                 RestrictionProvenance(
                     concept.id,
                     bank,
                     restriction,
-                    _restriction_records(concept, bank, restriction, established, each),
+                    _support_records,
+                    rule,
+                    properties,
                 )
             )
     return Interpretation(
@@ -926,6 +979,8 @@ def _interpret_configured(
             )
         ),
         restrictions=tuple(made),
+        established=tuple(dict.fromkeys(established)),
+        unavailable=tuple(dict.fromkeys(unavailable)),
     )
 
 
@@ -1004,5 +1059,6 @@ __all__ = [
     "ProjectionProvenance",
     "Query",
     "RestrictionProvenance",
+    "bound_quantities",
     "project",
 ]

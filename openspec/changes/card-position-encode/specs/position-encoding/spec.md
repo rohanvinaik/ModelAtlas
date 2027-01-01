@@ -56,7 +56,7 @@ Across a construction-history edge (quantization, fine-tuning, distillation, mer
 - **THEN** the capability attaches to the base object, and the quantization's corresponding cell stays open unless the card warrants the transfer.
 
 ### Requirement: Residuals are first-class, structural, and never resolved by assimilation
-A placement residual MUST carry the record and object it concerns, what structure was established around it, the per-card-detectable reason it did not place (`no_satisfying_concept` or `all_interpretations_dropped`), and the verbatim source. The encode MUST NOT resolve a residual by assimilating the concept to the nearest anchor, and MUST NOT create an anchor to clear one. The encode MUST NOT assign the seven-level semantic residual type, and MUST NOT attempt to label a residual an "unrepresentable distinction" per card — that is a cross-card discovery over the census, by hand. Residuals are emitted per-record, so they survive a reading in which other records placed correctly.
+A placement residual MUST carry the record and object it concerns, what structure was established around it, the per-card-detectable reason it did not place (including `no_satisfying_concept` and `all_interpretations_dropped`), and the verbatim source. The encode MUST NOT resolve a residual by assimilating the concept to the nearest anchor, and MUST NOT create an anchor to clear one. The encode MUST NOT assign the seven-level semantic residual type, and MUST NOT attempt to label a residual an "unrepresentable distinction" per card — that is a cross-card discovery over the census, by hand. Residuals are emitted per-record, so they survive a reading in which other records placed correctly.
 
 #### Scenario: a residual survives a successful reading
 - **WHEN** some records of a card place correctly and another BODY record satisfies no concept in the object-theory
@@ -67,7 +67,7 @@ A placement residual MUST carry the record and object it concerns, what structur
 - **THEN** the engine abstains to a residual rather than folding it into the nearest existing concept.
 
 ### Requirement: The object-theory representation carries no authored content until seeded
-The object-theory module MUST define concepts by their constitutive relationships and a per-bank rule from established structure to a sign, versioned, and MUST contain no concept content itself; content enters only by loading a seed. The projection mechanism MUST be a pure total function of (concept definition, established sub-reading) and MUST be unit-testable against a fixture object-theory with no real seed present.
+The object-theory module MUST define concepts by their constitutive relationships and a per-bank restriction from established structure to a region, versioned, and MUST contain no concept content itself; content enters only by loading a seed. The projection mechanism MUST be a pure total function of (concept definition, established sub-reading) and MUST be unit-testable against a fixture object-theory with no real seed present.
 
 #### Scenario: the engine runs against a fixture object-theory
 - **WHEN** the placement engine is exercised with a fixture object-theory and no production seed
@@ -106,25 +106,25 @@ Reading a typed configuration field or parsed quantity by its schema/numeric sem
 - **THEN** the engine establishes grouped-query attention from the typed fields, and would not have established it from a prose word match.
 
 ### Requirement: The residual census instrument
-A corpus-scale census MUST run the placement engine over a corpus or sample, collect the residuals, and export them grouped for hand analysis, including grouping by genealogy (families descended from a common base). The census MUST be read-only over the capture store apart from its own export, and MUST decide nothing about growth.
+A corpus-scale census MUST run the placement engine over a corpus or sample, collect the residuals, and export them grouped for hand analysis, including grouping by genealogy (families descended from a common base). The census MUST read only frozen observations, group residual shapes within genealogy, produce repeatable output in a new file outside the store and leave both the store and database untouched. Growth decisions remain manual.
 
 #### Scenario: residuals are grouped by genealogy
 - **WHEN** the census runs over a family of cards descended from one base
 - **THEN** its export groups those cards' residuals together so near-misses are inspectable.
 
 ### Requirement: The admission gate and reconciler item shapes are preserved
-The engine MUST write a position, cell, or anchor item only for a statement scoped `this_model`, admitted (RESOLVED and KNOWN or INTERPOLATED), and positive, and MUST emit the existing reconciler item shapes (`model_position_cells`, `model_positions`, `model_anchors`, `model_metadata`) unchanged, so the reconciler and its idempotency are untouched.
+The engine MUST write a position, cell, or anchor item only for a statement scoped `this_model`, admitted (RESOLVED and KNOWN or INTERPOLATED), and positive, and MUST emit the existing reconciler item shapes (`model_position_cells`, `model_positions`, `model_anchors`, `model_metadata`) unchanged, preserving reconciler idempotency.
 
 #### Scenario: a proposed or sibling-scoped statement writes no position
 - **WHEN** a statement is PROPOSED, or scoped to a sibling rather than `this_model`
 - **THEN** the engine emits no position/cell/anchor item for it.
 
 ### Requirement: Additive migration with a single swap
-The new engine MUST be built and proven standalone while the live `read_card`→`encode` path runs unchanged. Only after acceptance passes MUST `ingest_model` swap to the semantic reader → the new engine, at which point `claims.py` and the `FACET_BANK`/`_position_for` matching are removed. The swap MUST preserve the canonical schema and the MCP query/search contract.
+The standalone engine and census MUST precede acceptance. The uncommitted candidate MAY include the wiring and matcher removals for integration review. Adoption of the single semantic reader → placement path MUST follow successful acceptance (F before E). The swap MUST preserve the canonical schema, reconciler item shapes and MCP query/search contract.
 
-#### Scenario: the live path is unchanged before the swap
-- **WHEN** the engine and census are built but acceptance has not passed
-- **THEN** `ingest_model` still calls `read_card`→`encode`, and the new modules are reachable only standalone and in tests.
+#### Scenario: a candidate awaits acceptance
+- **WHEN** the candidate exists and F has not passed
+- **THEN** the deployed path stays on the preceding revision and the candidate remains unapproved for release.
 
 ### Requirement: Acceptance is honesty and structure, not a residual count
 Acceptance MUST verify, per dimension (subject-binding, projection, sign, transformation-preservation, residual structure), that placement is structural (the opaque-identifier test) and that abstention is honest (a planted unfamiliar distinction surfaces as a residual). Acceptance MUST NOT require the residual count to be zero, and a structural extension MAY increase identifiable residuals.
@@ -141,8 +141,40 @@ Each bank MUST be opened as bipolar or unipolar per `BANK_BIPOLARITY` (bipolar: 
 - **THEN** that interpretation narrows the bank cell to the empty mask and is dropped; if no interpretation survives for the record, it becomes a residual, and no NEG is ever written to a unipolar bank.
 
 ### Requirement: A property crosses a transformation edge only on the object-theory's warrant
-Across a construction-history edge (the reader's four lineage kinds), a projection established on the base object MUST transfer to the derived object only where the object-theory marks that projection as travelling across that edge-kind (`Projection.travels_across`). Absent that warrant, the derived object's corresponding cell MUST stay open — never inherited and never a fabricated ZERO.
+Across a construction-history edge (the reader's four lineage kinds), a projection established on the base object MUST transfer to the derived object only where the object-theory marks that projection as travelling across that edge-kind (`RestrictionRule.travels_across` on the originating rule). Absent that warrant, the derived object's corresponding cell MUST stay open — never inherited and never a fabricated ZERO.
 
 #### Scenario: an unwarranted base property does not reach the derived object
 - **WHEN** a base object has an established projection whose `travels_across` does not include the edge-kind linking it to a derived object
 - **THEN** the derived object's corresponding cell stays open, distinct from an explicit ZERO and from the base's sign.
+
+### Requirement: Measurement and record binding
+A predicate and its governing function MUST have the same witness. Explicit compositions MUST use only co-established evidence for the same object and interpretation. Parameter scale MUST require a total with known units and a resolved magnitude. A disputed value, open extension, estimate or bound MUST NOT establish an exact point by default.
+
+#### Scenario: an adapter reports several counts
+- **WHEN** a model reports a teacher's total and its own trainable and active counts
+- **THEN** none establishes the disclosed model's total.
+
+### Requirement: Account for partial placement
+Every established fact unused by a restriction MUST remain a residual, even when its record otherwise places. The engine MUST retain reader residuals, unattached evidence, disclosures without geometry and divergent surviving configurations with their structural context.
+
+#### Scenario: only the total projects
+- **WHEN** a size and an unprojectable context length are established
+- **THEN** size places and the context survives as `established_fact_unprojected`, distinct from a missing constituent.
+
+### Requirement: Lossless snapshot replacement
+The full symbolic cell and joint alternatives MUST round-trip through versioned model metadata. The `card_position_cell` version 1 envelope MUST retain the geometry definitions and complete per-object joint rows. The mask MUST remain a compatibility view. Re-reading MUST replace the snapshot and retract disappeared projections.
+
+#### Scenario: a disclosure disappears
+- **WHEN** the next reading has no evidence for a previously placed bank
+- **THEN** no old restriction survives in the current snapshot or as a live navigation fact.
+
+### Requirement: Navigation is a declared projection
+Each seeded bank MUST declare how its scalar navigation view follows from its full geometry. A known sign with unresolved depth MUST retain its cell without inventing a scalar position. Absent agreement on an anchor across alternatives MUST prevent its emission. QUALITY remains computed downstream.
+
+#### Scenario: a context without a count
+- **WHEN** a configured context length restricts EFFICIENCY and no total count is known
+- **THEN** the context survives in the snapshot and supplies no size sign or depth.
+
+#### Scenario: generic lineage
+- **WHEN** the sole lineage evidence is an admitted generic parent
+- **THEN** the graph records `derived_from` with an open upper depth bound and makes no fine-tuning claim.

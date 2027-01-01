@@ -324,10 +324,9 @@ class TestOllamaAdapter:
 
 class TestIntegration:
     def test_hf_adapter_to_extraction(self):
-        """Test that HF adapter output feeds through extraction pipeline."""
+        """Test that HF adapter output feeds through the deterministic extraction."""
         from model_atlas.extraction.deterministic import ModelInput
         from model_atlas.extraction.deterministic import extract as extract_det
-        from model_atlas.extraction.patterns import extract as extract_pat
 
         inp = ModelInput(
             model_id="test/Llama-3.1-8B-Instruct",
@@ -345,28 +344,11 @@ class TestIntegration:
         )
 
         det = extract_det(inp)
-        pat = extract_pat(
-            model_id=inp.model_id,
-            author=inp.author,
-            tags=inp.tags,
-            library_name=inp.library_name,
-            pipeline_tag=inp.pipeline_tag,
-        )
 
-        # Verify deterministic extraction
+        # Verify deterministic extraction (the name/tag pattern extractor is retired; the card is the reader)
         assert det.architecture.nodes == ["decoder-only"]
         assert det.metadata["context_length"] == ("131072", "int")
         assert det.metadata["vocab_size"] == ("128256", "int")
 
         det_anchors = [a[0] for a in det.anchors]
         assert "long-context-128k" in det_anchors
-
-        # Verify pattern extraction
-        pat_anchors = [a[0] for a in pat.anchors]
-        assert "chat" in pat_anchors
-        assert "transformers-compatible" in pat_anchors
-
-        # Verify language tags
-        assert "supported_languages" in pat.metadata
-        langs = json.loads(pat.metadata["supported_languages"][0])
-        assert "en" in langs
