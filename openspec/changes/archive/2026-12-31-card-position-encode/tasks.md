@@ -53,4 +53,4 @@ Build order in design.md §9. Pure compute except census I/O. The lead owns test
 
 ## 14. Wave E — single swap after F
 - [x] 14.1 F-E — write the candidate swap in the uncommitted tree. Wire semantic reading and seeded placement into live and frozen builds. Preserve kind rules, lineage semantics, positive admission, item shapes, retractions, JSONL transport and compute boundaries. Retire the legacy matchers.
-- [ ] 14.2 Adopt the swap only after F passes. Verify import contracts, regression pins, lint, types, tests, corpus checks and unchanged schema and MCP contracts.
+- [x] 14.2 Adopt the swap only after F passes. Verify import contracts, regression pins, lint, types, tests, corpus checks and unchanged schema and MCP contracts.
