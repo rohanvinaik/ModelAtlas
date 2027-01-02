@@ -26,10 +26,11 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import asdict, dataclass, field
 
-from ..query_navigate import navigate
+from ..query_navigate import invalidate_idf_cache, navigate
 from ..query_types import StructuredQuery
 from .cases import CASES, EvalCase
 from .facts import ModelFacts, load_facts
+from .thesis import thesis_checks
 
 
 @dataclass
@@ -138,6 +139,7 @@ class EvalReport:
     passed_checks: int
     total_checks: int
     corpus_models: int
+    thesis: dict[str, bool | None] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -145,6 +147,7 @@ class EvalReport:
             "passed_checks": self.passed_checks,
             "total_checks": self.total_checks,
             "corpus_models": self.corpus_models,
+            "thesis": self.thesis,
             "cases": {
                 c.name: {
                     "score": round(c.score, 4),
@@ -166,9 +169,13 @@ def run_eval(
     expectations weighs more than a case with few, and adding a hard case
     cannot flatter the average by dilution.
     """
+    invalidate_idf_cache()
     results = [run_case(conn, c) for c in cases]
+    thesis = thesis_checks(conn) if cases is CASES else {}
     passed = sum(r.passed_checks for r in results)
     total = sum(r.total_checks for r in results)
+    passed += sum(value is True for value in thesis.values())
+    total += sum(value is not None for value in thesis.values())
     corpus = int(conn.execute("SELECT COUNT(*) FROM models").fetchone()[0])
     return EvalReport(
         cases=results,
@@ -176,6 +183,7 @@ def run_eval(
         passed_checks=passed,
         total_checks=total,
         corpus_models=corpus,
+        thesis=thesis,
     )
 
 
@@ -208,6 +216,9 @@ def format_report(report: EvalReport, verbose: bool = False) -> str:
                f"({report.passed_checks}/{report.total_checks} checks) "
                f"over {report.corpus_models:,} models")
     out.append("")
+    for name, value in report.thesis.items():
+        status = "unmeasured" if value is None else "PASS" if value else "FAIL"
+        out.append(f"[{status}] {name}")
     for c in sorted(report.cases, key=lambda r: r.score):
         bar = "PASS" if c.score == 1.0 else f"{c.score:.0%}"
         out.append(f"[{bar:>4}] {c.name}")

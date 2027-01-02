@@ -294,15 +294,17 @@ def test_only_listed_companions_are_fetched_at_the_pinned_revision(tmp_path):
     assert set(obs.reachability.artifacts) == {"config.json", "README.md", "generation_config.json"}
 
 
-def test_a_present_model_without_a_sha_is_fetched_at_the_default_branch(tmp_path):
-    client = _client(_info(sha=None))
+@pytest.mark.parametrize("sha", [None, "", "  "])
+def test_a_present_model_without_a_sha_is_retryable_and_never_reads_a_branch(tmp_path, sha):
+    client = _client(_info(sha=sha))
     entry = acquire_one(MODEL, client=client, root=tmp_path)
     assert entry.sha is None
-    assert entry.sealed is True
-    assert all(call.kwargs == {"revision": None} for call in client.fetch_artifact.call_args_list)
+    assert not entry.sealed
+    client.fetch_artifact.assert_not_called()
     obs = read_observation(MODEL, root=tmp_path)
     assert obs.sha is None
-    assert obs.artifacts.files["config.json"].revision == ""
+    assert obs.metadata.fields["id"] == MODEL
+    assert obs.artifacts.files == {}
 
 
 def test_fetch_model_info_is_called_with_the_full_expand_and_no_other_flag(tmp_path):

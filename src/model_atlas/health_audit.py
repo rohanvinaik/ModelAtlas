@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .admin import DEFAULT_AUDIT_LOG_PATH, read_audit_log
+from .admin import DEFAULT_AUDIT_LOG_PATH, iter_audit_log
 from .db import BANKS, get_connection
 
 logger = logging.getLogger(__name__)
@@ -226,7 +226,7 @@ def check_uncited_canonical_writes(
 ) -> list[dict[str, Any]]:
     """Audit log entries with thin/missing reasons. Returns up to ``limit``."""
     path = audit_log_path or DEFAULT_AUDIT_LOG_PATH
-    entries = read_audit_log(path)
+    entries = iter_audit_log(path)
     flagged: list[dict[str, Any]] = []
     for entry in entries:
         reason = entry.get("reason") or ""

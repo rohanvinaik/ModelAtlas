@@ -62,18 +62,29 @@ Run after the reconciler (reconcile, then derive). It loads the trust-fenced mod
 
 ## 3. The fleet re-read (`reread/`)
 
-The corpus is built by one long-running pull across the fleet nodes and kept current by an incremental re-pull (R44, R38). `reread/` expresses it as a Hamilton DAG (`reread/nodes.py`): corpus model ids, emitted records, the local apply, the derive pass, and one run report.
+Run `python -m model_atlas.reread` from the checkout with `PYTHONPATH=src`. Two Hamilton DAGs share one local coordinator. Choose `--root` for the products (`~/.cache/model-atlas` serves the default MCP database) and a unique `--generation` for each acquisition. Use one coordinator per root.
 
-- `reread.driver.reread_one(model_id, source=...)` is the remote unit. It fetches one model, builds its record and returns the JSON line. It writes nothing and takes no connection.
-- `reread.driver.run_reread(conn, source=..., dispatcher=..., shard_size=...)` is the local side: it dispatches the corpus, applies the emitted lines into `conn`, runs derive, and returns a `RereadReport`. The caller commits.
+- `acquire` takes `--shard-size`, `--min-likes`, `--halt-unreachable-rate` (a fraction) and optional `--halt-min-n` (default 50). Set the policy and budgets at launch review after the pilot. Discovery saves every lightweight row in `runs/<generation>/inventory.jsonl`. The membership file freezes the filters, policy and admitted IDs before dispatch.
+- Each shard runs through `squishos-fleet schedule run`, which submits through the clearinghouse and waits. SquishOS stages the checkout's HEAD and venv at `~/tools/infrastructure/ModelAtlas` on the workers. Run from committed code with the intended HF credentials configured on each acquisition node. Workers check the reader and Hub versions. Only the coordinator writes the store, ledger and database.
+- `acquire_one` fetches files at the resolved SHA. Missing revisions remain retryable. A repository missing to these credentials may be private or disabled. It gets a terminal access observation and contributes no evidence. The coordinator checks the unresolved fraction at the first sample boundary and after each subsequent shard. Repeat `acquire` with the same generation and policy to resume pending work.
+- The shared `observations/` store keeps compressed records and content-addressed blobs. `runs/<generation>/` keeps the ledger, fleet costs, prior metric history and `release.json`. Each release selects one sealed key and its checksums for every admitted ID. A later attempt cannot change that selection.
+- `interpret` takes `--shard-size` and `--min-score` (a fraction). `interpret_one` builds a record from each acquired observation. The coordinator starts a fresh database with the frozen metric history, reconciles through `apply_record` and verifies the exact acquired and applied ID sets before deriving once. `run` composes both stages and takes both sets of arguments.
+- Each build keeps its database, audit log, audit report, evaluation and build manifest together. Supply `--baseline` for an explicit evaluation file. Otherwise the coordinator uses the serving generation's report or evaluates an existing stand-alone database read-only. If rankings change, review `evaluation.json` and repeat `interpret` with `--explanation`. Only a passing build replaces the `network.db` link atomically. Existing clients can reopen to use the new database.
 
-The emitted `ModelRecord` lines are applied locally by `run_reread` (through `ingest_model.apply_record`). Separately, `scripts/sync_and_reconcile.sh` pulls reconciler-shaped JSONL from the spokes' `data/incoming/<host>/` and applies it with `reconciler.reconcile_file`, then runs the health audit and rotates the audit log. See `docs/reconciler.md` and `deploy/README.md`.
+For a disconnected rebuild, keep `observations/`, `runs/<generation>/release.json` and its adjacent `history.jsonl.gz`. With the generation name and review settings supplied in the environment, run
+
+```sh
+python -m model_atlas.reread interpret --local --root "$ROOT" --generation "$GENERATION" \
+  --shard-size "$SHARD_SIZE" --min-score "$MIN_SCORE"
+```
+
+The separate `scripts/sync_and_reconcile.sh` path applies reconciler-shaped JSONL from the spokes via `reconciler.reconcile_file`. See `docs/reconciler.md` and `deploy/README.md`.
 
 ---
 
 ### 3.1 Frozen observations and the census
 
-`sources.context.observation_context` reconstructs the field and card inputs. `reread.driver.interpret_one` uses the observation time. `python -m model_atlas.census --store <store> --output <new-file.jsonl>` runs placement alone. Optional `--limit N` selects a stable sample. The export groups structural residuals by family and model, includes the source records, and exclusively creates its output outside the capture store. It never opens the database.
+`python -m model_atlas.reread census --root "$ROOT" --generation "$GENERATION" --output "$OUTPUT"` regenerates structural residuals from the sealed selection through `build_placement`. Each row carries the observation generation and reader version. The export groups residuals by family and model, includes the source records, and exclusively creates a new output outside the capture store. It never opens the database. For ad hoc inspection of latest attempts, use `python -m model_atlas.census --store <store> --output <new-file.jsonl>` with optional `--limit N`.
 
 ---
 

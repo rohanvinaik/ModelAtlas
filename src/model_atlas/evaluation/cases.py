@@ -27,7 +27,6 @@ from .facts import (
     has_any_anchor,
     has_anchor,
     lacks_all_anchors,
-    min_downloads,
     no_duplicate_lineage,
     not_a_vision_model,
     size_at_least,
@@ -71,7 +70,7 @@ CASES: tuple[EvalCase, ...] = (
     EvalCase(
         name="audio_transcription",
         ask="I need to transcribe audio in a Python app.",
-        query={"require_anchors": ["speech-domain"], "prefer_anchors": ["high-downloads"]},
+        query={"require_anchors": ["speech-domain"]},
         require_all=(
             has_anchor("speech-domain"),
             not_a_vision_model(),
@@ -102,7 +101,6 @@ CASES: tuple[EvalCase, ...] = (
         ask="Embeddings for a RAG pipeline.",
         query={
             "require_anchors": ["embedding"],
-            "prefer_anchors": ["high-downloads", "community-favorite"],
         },
         require_all=(
             has_anchor("embedding"),
@@ -123,22 +121,14 @@ CASES: tuple[EvalCase, ...] = (
             has_anchor("code-generation"),
             not_a_vision_model(),
             size_at_most(34.0),
-            min_downloads(1000),
         ),
-        notes=(
-            "THE failing case. As of v0.4.2 this returns two 256M vision-language "
-            "models plus GLM-4.6 (~355B) under an efficiency=0 constraint, and a "
-            "1-download SFT experiment at #1. Three defects in one query: anchor "
-            "over-attachment, unknown size collapsing to the ~7B zero state, and a "
-            "ranking that has stopped discriminating."
-        ),
+        notes="Tool calling and size constrain this task. Download volume is independent of both.",
     ),
     EvalCase(
         name="medical_text_classification",
         ask="Classify medical text.",
         query={
             "require_anchors": ["medical-domain", "classification"],
-            "prefer_anchors": ["high-downloads"],
         },
         require_all=(
             has_anchor("medical-domain"),
@@ -176,7 +166,7 @@ CASES: tuple[EvalCase, ...] = (
         ask="Something that writes Rust well.",
         query={
             "require_anchors": ["Rust-code"],
-            "prefer_anchors": ["code-generation", "high-downloads"],
+            "prefer_anchors": ["code-generation"],
         },
         require_all=(
             has_anchor("Rust-code"),
@@ -200,7 +190,6 @@ CASES = CASES + (
         ask="The most capable reasoning model I can get; compute is not a concern.",
         query={
             "require_anchors": ["reasoning"],
-            "prefer_anchors": ["high-downloads"],
             "efficiency": 1,
             "min_depth": {"EFFICIENCY": 2},
         },
@@ -270,14 +259,9 @@ CASES = CASES + (
         query={
             "require_anchors": ["Go-code"],
             "prefer_anchors": ["code-generation"],
-            "mode": "niche",
         },
         require_all=(has_anchor("Go-code"),),
-        notes=(
-            "v0.4.1's showcase claim, pinned. `mode` was never exercised, and "
-            "this is the case any popularity term would work against — surfacing "
-            "the specialist over the popular generalist is the stated purpose."
-        ),
+        notes="Go is required, general code generation is a preference.",
     ),
     # ── Breadth: task families with no coverage ──────────────────────
     EvalCase(
@@ -290,14 +274,14 @@ CASES = CASES + (
     EvalCase(
         name="named_entity_recognition",
         ask="Pull names and organisations out of documents.",
-        query={"require_anchors": ["NER"], "prefer_anchors": ["high-downloads"]},
+        query={"require_anchors": ["NER"]},
         require_all=(has_anchor("NER"),),
         notes="Breadth — a classic encoder task, structurally unlike generation.",
     ),
     EvalCase(
         name="image_generation",
         ask="Generate images from text prompts.",
-        query={"require_anchors": ["image-generation"], "prefer_anchors": ["high-downloads"]},
+        query={"require_anchors": ["image-generation"]},
         require_all=(
             has_anchor("image-generation"),
             lacks_all_anchors("code-generation", "tool-calling"),

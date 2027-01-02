@@ -13,6 +13,7 @@ from typing import Any
 from .acquisition.observation import Observation
 from .acquisition.store import MANIFEST_NAME, latest_entries, read_entry
 from .cards.residual import PlacementResidual
+from .cards.semantic_read import READER_VERSION
 from .config import OBSERVATION_STORE_DIR
 from .extraction.pipeline import build_placement
 from .sources.context import observation_context, observation_stamp
@@ -132,20 +133,30 @@ def census(observations: Iterable[Observation]) -> Iterator[dict[str, Any]]:
             yield {"family": family, "observed_roots": roots, **report}
 
 
-def export_census(root: Path, output: Path, *, limit: int | None = None) -> int:
+def write_census(
+    observations: Iterable[Observation], root: Path, output: Path, *, generation: str | None = None
+) -> int:
     """The only write is exclusive creation of the requested export outside the capture store."""
     if output.resolve().is_relative_to(root.resolve()):
         raise ValueError("choose an export outside the capture store")
+    count = 0
+    with output.open("x", encoding="utf-8", newline="\n") as sink:
+        for row in census(observations):
+            if generation is not None:
+                row.update(observation_generation=generation, reader_version=READER_VERSION)
+            sink.write(_json(row) + "\n")
+            count += 1
+    return count
+
+
+def export_census(root: Path, output: Path, *, limit: int | None = None) -> int:
+    """Ad hoc store inspection. Release exports supply their own exact selection to write_census."""
     if limit is not None and limit < 1:
         raise ValueError("limit must be positive")
     if not (root / MANIFEST_NAME).is_file():
         raise FileNotFoundError(root / MANIFEST_NAME)
-    entries = latest_entries(root)[:limit]
-    reports = census(read_entry(entry, root=root) for entry in entries)
-    with output.open("x", encoding="utf-8", newline="\n") as sink:
-        for row in reports:
-            sink.write(_json(row) + "\n")
-    return len(entries)
+    entries = [e for e in latest_entries(root) if e.sealed and e.sha][:limit]
+    return write_census((read_entry(e, root=root) for e in entries), root, output)
 
 
 def main() -> None:

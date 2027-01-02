@@ -19,7 +19,7 @@ from ..ingest_model import build_model_record
 from ..record import ModelRecord
 from ..sources.context import observation_context, observation_stamp
 from . import RereadReport, nodes
-from .ledger import Ledger
+from .ledger import LedgerView
 
 
 def interpret_one(observation: Observation) -> ModelRecord:
@@ -44,7 +44,7 @@ def interpret_one(observation: Observation) -> ModelRecord:
 def run_interpretation(
     conn: sqlite3.Connection,
     *,
-    ledger: Ledger,
+    ledger: LedgerView,
     membership: frozenset[str],
     dispatcher: Any,
     shard_size: int,

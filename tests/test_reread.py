@@ -744,15 +744,36 @@ def test_shard_size_binds_the_dispatch_across_the_whole_run(
     for model_id in ids:
         ledger.record(model_id, Disposition.ACQUIRED)
     given: list[list[str]] = []
-    report = run_interpretation(
-        _fresh_conn(),
-        ledger=ledger,
-        membership=frozenset(ids),
-        dispatcher=_stub_dispatcher([], given),
-        shard_size=2,
-    )
+    with pytest.raises(CorpusIncompleteError, match="3 acquired, 0 applied"):
+        run_interpretation(
+            _fresh_conn(),
+            ledger=ledger,
+            membership=frozenset(ids),
+            dispatcher=_stub_dispatcher([], given),
+            shard_size=2,
+        )
     assert given == [["acme/m1", "acme/m2"], ["acme/m3"]]
-    assert report.coverage.complete is True
+
+
+@pytest.mark.parametrize(("expected", "emitted"), [
+    ([TINY, OBSERVED, "acme/missing"], [TINY]),
+    ([TINY, OBSERVED], []),
+    ([TINY, "acme/missing"], [TINY, OBSERVED]),
+    ([TINY, OBSERVED], [TINY, TINY]),
+    ([], []),
+])
+def test_derive_requires_exact_nonempty_applied_ids(tmp_path, monkeypatch, expected, emitted):
+    calls = _spy_derive(monkeypatch)
+    ledger = _ledger(tmp_path)
+    for mid in expected:
+        ledger.record(mid, Disposition.ACQUIRED)
+    lines = [_record_line(mid) for mid in emitted] + [_cost_line(mid, 1, 1) for mid in expected]
+    with pytest.raises(CorpusIncompleteError):
+        run_interpretation(
+            _fresh_conn(), ledger=ledger, membership=frozenset(expected),
+            dispatcher=_stub_dispatcher(lines), shard_size=10,
+        )
+    assert calls == []
 
 
 def test_the_run_writes_into_the_fresh_staging_connection_it_is_given(

@@ -207,7 +207,7 @@ def test_two_files_of_one_observation_sharing_a_body_store_one_blob(tmp_path: Pa
 def test_the_manifest_lists_models_and_survives_a_reopen(tmp_path: Path) -> None:
     write_observation(_observation(model_id="acme/B"), root=tmp_path)
     write_observation(_observation(model_id="acme/A"), root=tmp_path)
-    # Each call re-reads the manifest file. The store keeps no state between calls.
+    # The append-only manifest remains the source of truth.
     assert list_models(root=tmp_path) == ["acme/A", "acme/B"]
     assert [entry.model_id for entry in iter_manifest(root=tmp_path)] == ["acme/B", "acme/A"]
 
@@ -435,3 +435,29 @@ def test_a_malformed_manifest_line_propagates_its_json_error(tmp_path: Path) -> 
         handle.write("not json\n")
     with pytest.raises(json.JSONDecodeError):
         list_models(root=tmp_path)
+
+
+def test_manifest_decodes_only_new_lines_and_recovers_after_reopen(tmp_path, monkeypatch):
+    from model_atlas.acquisition import store
+
+    parsed = []
+    decode = store._entry_from_line
+
+    def count(line):
+        parsed.append(line)
+        return decode(line)
+
+    monkeypatch.setattr(store, "_entry_from_line", count)
+    for i in range(50):
+        obs = _observation(model_id=f"acme/{i}")
+        entry = write_observation(obs, root=tmp_path)
+        assert read_observation(obs.model_id, root=tmp_path, revision=SHA) == obs
+        assert store.read_entry(entry, root=tmp_path) == obs
+    assert len(parsed) <= 50
+    store._cached_index.cache_clear()
+    parsed.clear()
+    assert len(store.latest_entries(tmp_path)) == 50
+    assert len(list(iter_manifest(tmp_path))) == 50
+    assert len(parsed) == 50
+    (tmp_path / "manifest.jsonl").write_text(parsed[0])
+    assert list_models(tmp_path) == ["acme/0"]

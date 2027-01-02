@@ -3,7 +3,7 @@
 Hamilton collects every public function of this module as a node and wires it by parameter name:
 
     planned_ids(ledger) -> emitted_records(planned_ids, dispatcher, shard_size) -> apply_report(emitted_records, conn)
-        -> coverage(ledger, membership) -> derive_report(apply_report, coverage, conn)
+        -> coverage(ledger, membership) -> derive_report(apply_report, coverage, planned_ids, membership, conn)
         -> run_report(apply_report, derive_report, coverage)
 
 `ledger`, `membership`, `dispatcher`, `shard_size` and `conn` are the inputs the driver supplies. The completion check and
@@ -24,19 +24,19 @@ from ..derive import DeriveReport
 from ..ingest_model import apply_record
 from ..record import from_jsonl
 from . import ApplyReport, RereadReport
-from .ledger import CorpusIncompleteError, CoverageReport, Ledger
+from .ledger import CorpusIncompleteError, CoverageReport, LedgerView
 
 # The fleet's per-item cost document (spine-07, fleet.schedule.record/1). A cost line carries this in its schema key,
 # with the item's id, node, attempt, wall_s and peak_rss_mb.
 _COST_SCHEMA = "fleet.schedule.record/1"
 
 
-def planned_ids(ledger: Ledger) -> list[str]:
+def planned_ids(ledger: LedgerView) -> list[str]:
     """The ids to interpret: the run's ACQUIRED ids, sorted. UNAVAILABLE and EXCLUDED items have no model to interpret."""
     return ledger.acquired()
 
 
-def coverage(ledger: Ledger, membership: frozenset[str]) -> CoverageReport:
+def coverage(ledger: LedgerView, membership: frozenset[str]) -> CoverageReport:
     """The run's completion against the admitted membership: the ledger's shared check (design D5), returned unchanged."""
     return ledger.coverage(membership)
 
@@ -64,7 +64,7 @@ def apply_report(
     """
     seen: set[str] = set()
     replayed = 0
-    models = 0
+    applied: set[str] = set()
     positions = links = anchors = cells = metadata = held = retractions = 0
     costs: list[dict[str, Any]] = []
     for line in emitted_records:
@@ -79,8 +79,11 @@ def apply_report(
                 raise ValueError(f"unknown emitted schema: {payload['schema']!r}")
             costs.append(payload)
             continue
-        ingest = apply_record(conn, from_jsonl(line))
-        models += 1
+        record = from_jsonl(line)
+        if record.model_id in applied:
+            raise CorpusIncompleteError(f"conflicting records for {record.model_id}")
+        ingest = apply_record(conn, record)
+        applied.add(ingest.model_id)
         positions += ingest.positions
         links += ingest.links
         anchors += ingest.anchors
@@ -89,7 +92,8 @@ def apply_report(
         held += ingest.held
         retractions += ingest.retractions
     return ApplyReport(
-        models=models,
+        models=len(applied),
+        applied_ids=frozenset(applied),
         replayed=replayed,
         positions=positions,
         links=links,
@@ -103,7 +107,8 @@ def apply_report(
 
 
 def derive_report(
-    apply_report: ApplyReport, coverage: CoverageReport, conn: sqlite3.Connection
+    apply_report: ApplyReport, coverage: CoverageReport, planned_ids: list[str],
+    membership: frozenset[str], conn: sqlite3.Connection,
 ) -> DeriveReport:
     """The derive pass over the fully re-read trusted graph, run once, and only over a verified complete corpus (design D5).
 
@@ -118,6 +123,14 @@ def derive_report(
             f"{coverage.unresolved} unresolved, {coverage.planned} planned; "
             f"{len(coverage.uncovered)} admitted ids uncovered"
             + (f" (first: {sample})" if sample else "")
+        )
+    expected = frozenset(planned_ids)
+    applied = apply_report.applied_ids
+    if not expected or applied != expected or not expected <= membership:
+        raise CorpusIncompleteError(
+            f"interpretation incomplete: {len(expected)} acquired, {len(applied)} applied, "
+            f"missing {sorted(expected - applied)[:10]}, "
+            f"unexpected {sorted((applied - expected) | (expected - membership))[:10]}"
         )
     return derive.derive_evidence(conn)
 

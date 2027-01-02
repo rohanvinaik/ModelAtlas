@@ -20,7 +20,7 @@ from .ledger import CoverageReport
 class ApplyReport:
     """What the local apply wrote, summed over the emitted lines of one run.
 
-    models: ModelRecord lines applied. replayed: lines skipped as repeats within the run. positions to retractions:
+    applied_ids holds the exact successful model ids. models counts them. replayed counts repeated lines. positions to retractions:
     the sums of each applied record's IngestReport, by category. costs: the cost lines, in stream order, as emitted.
     """
 
@@ -34,6 +34,7 @@ class ApplyReport:
     held: int
     retractions: int
     costs: tuple[dict[str, Any], ...]
+    applied_ids: frozenset[str]
 
 
 @dataclass(frozen=True)

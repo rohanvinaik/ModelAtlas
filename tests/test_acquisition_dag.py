@@ -328,4 +328,17 @@ def test_the_dag_has_exactly_its_six_nodes_and_run_acquisition_is_not_one() -> N
     names = {variable.name for variable in dag.list_available_variables()}
     nodes = {"discovered", "membership", "planned", "dispatched", "coverage", "snapshot"}
     inputs = {"client", "policy", "dispatcher", "ledger", "filters", "halt_unreachable_rate", "halt_min_n"}
-    assert names == nodes | inputs
+    assert names == nodes | inputs | {"inventory_dir", "shard_size"}
+
+
+def test_halt_prevents_submission_of_the_remaining_five(db: Path, root: Path) -> None:
+    hub = FakeHub({f"acme/{i}": unreachable() for i in range(7)})
+    ledger = Ledger(db, run_id=RUN)
+    with pytest.raises(SystemicUnreachabilityError, match="2 of 2.*ConnectionError"):
+        run_acquisition(
+            client=hub, policy=MembershipPolicy(), dispatcher=_dispatcher(hub, root),
+            ledger=ledger, halt_min_n=2, halt_unreachable_rate=0.5,
+        )
+    assert hub.metadata_calls == ["acme/0", "acme/1"]
+    assert ledger.counts()[Disposition.PLANNED] == 5
+    assert ledger.counts()[Disposition.UNRESOLVED] == 2

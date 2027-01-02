@@ -278,3 +278,51 @@ def test_the_frozen_record_reinterprets_deterministically_without_reacquiring(tm
     assert first.certified_anchors == second.certified_anchors
     assert first.card_facet_anchors == second.card_facet_anchors
     assert first.metric_snapshot == second.metric_snapshot
+
+
+def test_disconnected_generation_replay_ignores_later_attempts(tmp_path, monkeypatch) -> None:
+    import json
+    import socket
+    from contextlib import closing
+    from types import SimpleNamespace
+
+    from model_atlas.acquisition.discovery import MembershipPolicy
+    from model_atlas.cards.semantic_read import READER_VERSION
+    from model_atlas.reread.__main__ import main
+    from model_atlas.reread.acquisition import LocalAcquisitionDispatcher
+    from model_atlas.reread.generation import Generation
+
+    g = Generation(tmp_path, "recorded")
+    client = _recorded_client()
+    client.list_inventory.return_value = [SimpleNamespace(id=mid, likes=15) for mid in (_BASE, _FT)]
+    release = g.acquire(
+        client, MembershipPolicy(), LocalAcquisitionDispatcher(client, g.store),
+        shard_size=1, halt_unreachable_rate=0.5,
+    )
+    original = release.read(_BASE)
+    client.fetch_artifact.side_effect = lambda *a, **kw: (None, ClientProbe("unreachable", ConnectionError()))
+    failed = acquire_one(_BASE, client=client, root=g.store)
+    assert failed.sha == original.sha and not failed.sealed
+    assert read_observation(_BASE, root=g.store) != original
+    (g.directory / "ledger.db").unlink()
+
+    def disconnected(*args, **kwargs):
+        raise AssertionError("network access during offline rebuild")
+
+    monkeypatch.setattr(socket, "socket", disconnected)
+    options = ["--root", str(tmp_path), "--generation", "recorded"]
+    main(["interpret", *options, "--local", "--shard-size", "1", "--min-score", "0"])
+    with closing(sqlite3.connect(g.network)) as conn:
+        conn.row_factory = sqlite3.Row
+        assert {r.model_id for r in navigate(conn, StructuredQuery())} == {_BASE, _FT}
+        assert batch_get_metadata_float(conn, "surprise", [_BASE])[_BASE] > 0
+        assert conn.execute("SELECT 1 FROM model_links WHERE source_id=? AND target_id=?", (_FT, _BASE)).fetchone()
+        assert any(is_trusted(*row) for row in conn.execute(
+            "SELECT reader_version, status FROM model_positions WHERE model_id=?", (_BASE,)
+        ))
+    output = tmp_path / "residuals.jsonl"
+    main(["census", *options, "--output", str(output)])
+    rows = [json.loads(line) for line in output.read_text().splitlines()]
+    assert {r["model_id"] for r in rows} == {_BASE, _FT}
+    assert all(r["observation_generation"] == "recorded" and r["reader_version"] == READER_VERSION for r in rows)
+    assert all(r["readme_present"] for r in rows)

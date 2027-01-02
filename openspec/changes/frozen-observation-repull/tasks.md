@@ -94,14 +94,22 @@ change's `design.md`.
   superseded/conflicting evidence behave intentionally), operational recovery (interrupted runs resume; a
   failed derive/publish leaves the prior network usable). Verify: the gate suite runs over a fresh-staging
   build of a recorded sample.
-- [ ] 5.2 The eval rework (R41): retire the cases pinning the retired vibe product / legacy scorer / legacy
+- [x] 5.2 The eval rework (R41): retire the cases pinning the retired vibe product / legacy scorer / legacy
   QUALITY; add cases measuring thesis-correct behaviour (stored surprise ranks rare high-information models;
   significance-weighted κ_sem selects the refining question; knowable-only evidence). Verify: `python -m
   model_atlas.evaluation` runs and its cases measure the thesis.
-- [ ] 5.3 End-to-end acceptance (lead-authored, extends `tests/test_thesis_acceptance.py`): a recorded-sample
+- [x] 5.3 End-to-end acceptance (lead-authored, extends `tests/test_thesis_acceptance.py`): a recorded-sample
   acquire → freeze → interpret → derive → navigate reproduces the trusted behaviour, and the rebuild from
   the sealed frozen record touches no network. Verify: the determinism criterion holds (zero-network
   rebuild) on the sample; gate.
+
+Wave 5 verification (2027-01-02) covered both Hamilton DAGs and the SquishOS batch protocol offline.
+`python -m model_atlas.reread` supports independent acquisition and interpretation, a combined run,
+and a census tagged with the generation and reader. The tests cover frozen inventory and admission,
+revision-pinned seals, incremental manifest indexing, bounded systemic halts, exact applied IDs,
+metric history replay, and publication beside the audit and source manifest. The disconnected test
+rebuilds a clean network after a later failed capture and removal of the acquisition ledger.
+See [the pipeline reference](../../../docs/pipeline.md#3-the-fleet-re-read-reread) for operation.
 
 ## Workflow follow-up
 <!-- Reference steps that require the actual multi-node pull / compute; outside tracked task progress. -->

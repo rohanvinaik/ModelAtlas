@@ -31,6 +31,9 @@ import gzip
 import json
 import os
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -57,6 +60,17 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_AUDIT_LOG_PATH = _REPO_ROOT / "data" / "patches.jsonl"
 
 _PATCHES_PATH_ENV = "MODEL_ATLAS_PATCHES_PATH"
+_STAGING_LOG: ContextVar[Path | None] = ContextVar("staging_audit", default=None)
+
+
+@contextmanager
+def staging_audit(path: Path) -> Iterator[None]:
+    """Keep a build's mutations together without redirecting any concurrent serving writes."""
+    token = _STAGING_LOG.set(path)
+    try:
+        yield
+    finally:
+        _STAGING_LOG.reset(token)
 
 
 class PatchError(ValueError):
@@ -102,6 +116,9 @@ def _audit_log_path_for(conn: sqlite3.Connection) -> Path:
       co-located with the DB file.
     - :memory: → require MODEL_ATLAS_PATCHES_PATH override.
     """
+    staging = _STAGING_LOG.get()
+    if staging is not None:
+        return staging
     override = os.environ.get(_PATCHES_PATH_ENV)
     if override:
         return Path(override)
@@ -540,17 +557,19 @@ def read_audit_log(path: Path | None = None) -> list[dict[str, Any]]:
     Used by tests and the (future) reconciler/rollback tooling. Returns an
     empty list when the file does not exist yet.
     """
-    p = path or DEFAULT_AUDIT_LOG_PATH
+    return list(iter_audit_log(path or DEFAULT_AUDIT_LOG_PATH))
+
+
+def iter_audit_log(p: Path) -> Iterator[dict[str, Any]]:
+    """Read an audit stream one mutation at a time."""
     if not p.exists():
-        return []
-    out: list[dict[str, Any]] = []
+        return
     with p.open("r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if not line:
                 continue
-            out.append(json.loads(line))
-    return out
+            yield json.loads(line)
 
 
 def read_audit_archive(path: Path) -> list[dict[str, Any]]:

@@ -245,6 +245,51 @@ def test_harness_never_writes_to_the_corpus(corpus):
     before = corpus.execute("SELECT COUNT(*) FROM model_anchors").fetchone()[0]
     run_eval(corpus, CASES[:2])
     assert corpus.execute("SELECT COUNT(*) FROM model_anchors").fetchone()[0] == before
+
+
+def test_legacy_corpus_cannot_claim_a_successful_evidence_measurement(corpus):
+    report = run_eval(corpus)
+    assert report.thesis and all(status is None for status in report.thesis.values())
+    assert report.total_checks == sum(c.total_checks for c in report.cases)
+
+
+def test_evidence_cases_on_derived_graph_and_untrusted_match(conn):
+    from model_atlas.derive import derive_evidence
+    from tests.test_derive import _surprise_fixture
+
+    _surprise_fixture(conn)
+    for mid, downloads in [("A", 1), ("B", 200), ("C", 30)]:
+        db.set_metadata(conn, mid, "downloads", str(downloads), "int")
+    extra = admin.ensure_anchor(conn, "inferred", "DOMAIN", source="bootstrap", reason="test fixture")
+    db.link_anchor(conn, "B", extra, status="interpolated", reader_version="test")
+    derive_evidence(conn)
+    report = run_eval(conn)
+    assert report.thesis == {
+        "stored_surprise_over_popularity": True,
+        "significance_weighted_question": True,
+        "knowable_evidence": True,
+    }
+    assert report.total_checks == sum(c.total_checks for c in report.cases) + 3
+    db.set_metadata(conn, "B", "surprise", "999", "float")
+    assert run_eval(conn).thesis["knowable_evidence"] is False
+
+
+def test_weighted_question_case_detects_replacing_mass_with_counts(monkeypatch):
+    from model_atlas.evaluation import thesis
+    from model_atlas.query_types import NavigationResult, StructuredQuery
+
+    query = StructuredQuery(require_anchors=["base"], prefer_anchors=["base"])
+    results = [
+        NavigationResult(str(i), 1, anchor_labels=labels, significance=w)
+        for i, (labels, w) in enumerate([(["x"], 1), (["x"], 1), (["y"], 4), (["y"], 4), ([], 1)])
+    ]
+    assert thesis._weighted_question(results, query, {}) is True
+    from dataclasses import replace
+    count_guidance = thesis.build_refinement_guidance([replace(r, significance=1) for r in results], query, {})
+    monkeypatch.setattr(thesis, "build_refinement_guidance", lambda *args: count_guidance)
+    assert thesis._weighted_question(results, query, {}) is False
+
+
 def _f(model_id: str, size: float | None = None, **kw):
     return ModelFacts(model_id=model_id, param_count_b=size, **kw)
 

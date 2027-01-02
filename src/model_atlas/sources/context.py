@@ -72,4 +72,5 @@ def observation_context(observation: Observation) -> ModelContext:
 
 
 def observation_stamp(observation: Observation) -> str:
-    return observation.captured_at.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    """Keep subsecond precision. Two distinct observations must not share a metric-history key."""
+    return observation.captured_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")

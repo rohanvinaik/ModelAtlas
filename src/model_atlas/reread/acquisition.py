@@ -10,11 +10,9 @@ admitted id as PLANNED. `dispatched` runs the pending admitted ids through the d
 pending set is the ledger's PLANNED and UNRESOLVED ids that are admitted, so a resumed run never dispatches an id that is
 already ACQUIRED: `acquire_one` stamps a new capture time into the store key, so a second acquisition would write a second
 observation. `coverage` calls the ledger's shared completion check, `Ledger.coverage`, against the admitted membership (D5);
-the `CoverageReport` it returns is imported from `reread.ledger`. `snapshot` returns the run-level report; writing the
-release-manifest file belongs to the publish step (D7).
+the `CoverageReport` it returns is imported from `reread.ledger`. The coordinator uses `snapshot` to seal the release.
 
-`LocalAcquisitionDispatcher` is the in-process dispatcher for tests and local runs. The production fleet dispatcher is
-deferred.
+`LocalAcquisitionDispatcher` and the SquishOS dispatcher in `fleet` both use the same local store writer.
 
 `run_acquisition` is not a node. Hamilton collects every public function defined in the module it is given, so the driver
 is built over `_NODES`, a module object that holds exactly the six node functions (see the comment above it).
@@ -24,17 +22,18 @@ from __future__ import annotations
 
 import types
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
 from hamilton import driver as hamilton_driver  # type: ignore[import-untyped]
 
 from ..acquisition import discovery
-from ..acquisition.acquire import MANDATORY_FILES, acquire_one
+from ..acquisition.acquire import MANDATORY_FILES, acquire_one, sealable
 from ..acquisition.discovery import DiscoveredModel, InventoryClient, MembershipManifest, MembershipPolicy
+from ..acquisition.inventory import inventory
 from ..acquisition.observation import Observation, Reachability
-from ..acquisition.store import ManifestEntry, read_observation
+from ..acquisition.store import ManifestEntry, write_observation
 from ..config import OBSERVATION_STORE_DIR
 from ..sources.huggingface import HuggingFaceAdapter
 from .ledger import CoverageReport, Disposition, Ledger
@@ -54,6 +53,7 @@ class AcquireOutcome:
     model_id: str
     disposition: Disposition
     error_class: str | None
+    entry: ManifestEntry | None = field(default=None, compare=False)
 
 
 class AcquisitionDispatcher(Protocol):
@@ -72,25 +72,23 @@ def _error_class(observation: Observation) -> str | None:
     return None
 
 
-def _classify(model_id: str, entry: ManifestEntry, observation: Observation) -> AcquireOutcome:
-    """The disposition of one written observation.
-
-    ACQUIRED when the observation is sealed and its metadata probe is present. UNAVAILABLE when it is sealed and the metadata
-    probe is repo-missing. UNRESOLVED otherwise: every unsealed observation, and any sealed one whose metadata is in neither
-    state (the seal rule of `acquire_one` does not produce that).
-    """
+def persist(observation: Observation, root: Path) -> AcquireOutcome:
+    """Only the coordinator writes the store. A repo-missing response describes access with this run's credentials."""
+    model_id = observation.model_id
+    entry = write_observation(observation, root=root, sealed=sealable(observation))
     metadata = observation.reachability.metadata.state
     if entry.sealed and metadata is Reachability.PRESENT:
-        return AcquireOutcome(model_id, Disposition.ACQUIRED, None)
+        return AcquireOutcome(model_id, Disposition.ACQUIRED, None, entry)
     if entry.sealed and metadata is Reachability.REPO_MISSING:
-        return AcquireOutcome(model_id, Disposition.UNAVAILABLE, _error_class(observation))
-    return AcquireOutcome(model_id, Disposition.UNRESOLVED, _error_class(observation))
+        return AcquireOutcome(model_id, Disposition.UNAVAILABLE, _error_class(observation), entry)
+    error = "MissingRevision" if metadata is Reachability.PRESENT and not entry.sha else _error_class(observation)
+    return AcquireOutcome(model_id, Disposition.UNRESOLVED, error, entry)
 
 
 class LocalAcquisitionDispatcher:
     """The in-process dispatcher: `acquire_one` for each id, then the disposition of the observation it wrote.
 
-    The manifest entry's `sealed` flag and the observation's metadata probe decide the disposition (see `_classify`).
+    The manifest entry's `sealed` flag and the observation's metadata probe decide the disposition.
     """
 
     def __init__(self, client: HuggingFaceAdapter, root: Path = OBSERVATION_STORE_DIR) -> None:
@@ -99,9 +97,7 @@ class LocalAcquisitionDispatcher:
 
     def run(self, model_ids: list[str]) -> Iterator[AcquireOutcome]:
         for model_id in model_ids:
-            entry = acquire_one(model_id, client=self.client, root=self.root)
-            observation = read_observation(model_id, revision=entry.sha, root=self.root)
-            yield _classify(model_id, entry, observation)
+            yield persist(acquire_one(model_id, client=self.client, root=None), self.root)
 
 
 @dataclass(frozen=True)
@@ -110,6 +106,7 @@ class AcquisitionReport:
 
     membership: MembershipManifest
     coverage: CoverageReport
+    admitted: tuple[str, ...]
 
 
 def discovered(client: Any, filters: dict[str, Any] | None) -> Iterator[DiscoveredModel]:
@@ -125,8 +122,11 @@ def membership(
     discovered: Iterator[DiscoveredModel],
     policy: MembershipPolicy,
     filters: dict[str, Any] | None,
+    inventory_dir: Path | None = None,
 ) -> tuple[list[str], MembershipManifest]:
     """The admitted model ids, in stream order, and the manifest. A model the policy does not admit gets no ledger row."""
+    if inventory_dir is not None:
+        return inventory(inventory_dir, discovered, policy, filters)
     return discovery.resolve_membership(discovered, policy, filters=filters)
 
 
@@ -144,26 +144,43 @@ def dispatched(
     ledger: Ledger,
     halt_unreachable_rate: float | None,
     halt_min_n: int,
+    shard_size: int,
 ) -> int:
-    """Dispatch the pending admitted ids, record each outcome, then apply the systemic-unreachability halt.
-
-    The pending ids are the ledger's PLANNED and UNRESOLVED ids that are admitted. The halt is off when
-    `halt_unreachable_rate` is None. When it is set, it fires once at least `halt_min_n` items were dispatched and the share
-    of them that ended UNRESOLVED is above the rate. The outcomes are recorded before the halt is raised. Returns the number
-    of items dispatched. `dispatcher` is annotated Any for the reason given on `discovered`; it is an AcquisitionDispatcher.
-    """
+    """Finish and durably account for each bounded shard before submitting any further work."""
     admitted, _manifest = membership
     admitted_ids = frozenset(admitted)
     pending = [model_id for model_id in ledger.unresolved() if model_id in admitted_ids]
-    for outcome in dispatcher.run(pending):
-        ledger.record(outcome.model_id, outcome.disposition, error_class=outcome.error_class)
-    if halt_unreachable_rate is not None and pending and len(pending) >= halt_min_n:
-        unresolved = sum(1 for model_id in pending if ledger.disposition(model_id) is Disposition.UNRESOLVED)
-        rate = unresolved / len(pending)
-        if rate > halt_unreachable_rate:
+    attempted = unresolved = 0
+    causes: set[str] = set()
+    while attempted < len(pending):
+        # Hit the first decision point exactly. Thereafter use the configured fleet shard size.
+        stop = attempted + shard_size
+        if halt_unreachable_rate is not None and attempted < halt_min_n:
+            stop = min(stop, halt_min_n)
+        shard = pending[attempted:stop]
+        remaining = set(shard)
+        for outcome in dispatcher.run(shard):
+            if outcome.model_id not in remaining:
+                raise ValueError(f"duplicate or unrequested acquisition: {outcome.model_id}")
+            remaining.remove(outcome.model_id)
+            entry = outcome.entry
+            if entry and entry.model_id != outcome.model_id:
+                raise ValueError(f"observation key belongs to another model: {outcome.model_id}")
+            ledger.record(
+                outcome.model_id, outcome.disposition, error_class=outcome.error_class,
+                sha=entry.sha if entry else None, captured_at=entry.captured_at if entry else None,
+            )
+            if outcome.disposition is Disposition.UNRESOLVED:
+                unresolved += 1
+                causes.add(outcome.error_class or "unknown")
+        attempted += len(shard)
+        if remaining:
+            unresolved += len(remaining)
+            causes.add("missing outcome")
+        if halt_unreachable_rate is not None and attempted >= halt_min_n and unresolved / attempted > halt_unreachable_rate:
             raise SystemicUnreachabilityError(
-                f"{unresolved} of {len(pending)} dispatched items ended UNRESOLVED ({rate:.1%}), "
-                f"above the halt rate {halt_unreachable_rate:.1%}"
+                f"{unresolved} of {attempted} dispatched items ended UNRESOLVED ({unresolved / attempted:.1%}), "
+                f"above the halt rate {halt_unreachable_rate:.1%}: {sorted(causes)}"
             )
     return len(pending)
 
@@ -182,9 +199,9 @@ def snapshot(
     coverage: CoverageReport,
     membership: tuple[list[str], MembershipManifest],
 ) -> AcquisitionReport:
-    """The run-level report: the membership manifest and the coverage. Each observation was sealed by `acquire_one`."""
-    _admitted, manifest = membership
-    return AcquisitionReport(membership=manifest, coverage=coverage)
+    """The membership boundary and coverage the coordinator needs to seal this run."""
+    admitted, manifest = membership
+    return AcquisitionReport(membership=manifest, coverage=coverage, admitted=tuple(admitted))
 
 
 # Hamilton collects every public function defined in the module it is given (hamilton.graph_utils.find_functions), so the
@@ -211,12 +228,18 @@ def run_acquisition(
     filters: dict[str, Any] | None = None,
     halt_unreachable_rate: float | None = None,
     halt_min_n: int = 50,
+    shard_size: int = 100,
+    inventory_dir: Path | None = None,
 ) -> AcquisitionReport:
     """Build the acquisition DAG over its six nodes and execute `snapshot`.
 
     A model that cannot be reached or is repo-missing is recorded in the ledger and shows in the coverage; it is not raised.
     The systemic halt is off unless `halt_unreachable_rate` is given (D6).
     """
+    if shard_size < 1 or halt_min_n < 1:
+        raise ValueError("shard_size and halt_min_n must be positive")
+    if halt_unreachable_rate is not None and not 0 <= halt_unreachable_rate <= 1:
+        raise ValueError("halt_unreachable_rate must be between zero and one")
     dag = hamilton_driver.Builder().with_modules(_NODES).build()
     result = dag.execute(
         ["snapshot"],
@@ -228,6 +251,8 @@ def run_acquisition(
             "filters": filters,
             "halt_unreachable_rate": halt_unreachable_rate,
             "halt_min_n": halt_min_n,
+            "shard_size": shard_size,
+            "inventory_dir": inventory_dir,
         },
     )
     report: AcquisitionReport = result["snapshot"]

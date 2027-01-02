@@ -12,7 +12,7 @@ from __future__ import annotations
 import dataclasses
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 import huggingface_hub
 from huggingface_hub import ModelInfo, constants
@@ -90,10 +90,10 @@ def _probe(probe: ClientProbe) -> Probe:
 def _fetch(
     client: HuggingFaceAdapter,
     model_id: str,
-    sha: str | None,
+    sha: str,
     names: list[str],
 ) -> tuple[dict[str, Artifact], dict[str, Probe]]:
-    """Fetch each named file at `sha` (None: the default branch). Returns the present files, by filename, and the probe of
+    """Fetch each named file at the resolved revision. Returns the present files, by filename, and the probe of
     every file attempted, by filename."""
     files: dict[str, Artifact] = {}
     probes: dict[str, Probe] = {}
@@ -101,30 +101,44 @@ def _fetch(
         text, probe = client.fetch_artifact(model_id, name, revision=sha)
         probes[name] = _probe(probe)
         if text is not None:
-            files[name] = Artifact(filename=name, revision=sha or "", text=text)
+            files[name] = Artifact(filename=name, revision=sha, text=text)
     return files, probes
 
 
-def _sealed(metadata: Reachability, probes: dict[str, Probe]) -> bool:
-    """§C.4. Sealed when the metadata call reached a terminal answer (present, or repo-missing) and every attempted
-    mandatory file is present or absent. A companion does not gate the seal. A mandatory file that was never attempted
-    does not either, which is the case when the metadata is repo-missing."""
-    if metadata not in (Reachability.PRESENT, Reachability.REPO_MISSING):
+def sealable(observation: Observation) -> bool:
+    """A terminal access result, or a pinned model with an answer for both mandatory files."""
+    metadata = observation.reachability.metadata.state
+    files = observation.artifacts.files
+    if metadata is Reachability.REPO_MISSING:
+        return observation.sha is None and not files
+    if metadata is not Reachability.PRESENT or not observation.sha:
         return False
+    probes = observation.reachability.artifacts
     return all(
-        probes[name].state in (Reachability.PRESENT, Reachability.ABSENT)
+        name in probes
+        and probes[name].state in (Reachability.PRESENT, Reachability.ABSENT)
+        and (probes[name].state is Reachability.PRESENT) == (name in files)
         for name in MANDATORY_FILES
-        if name in probes
-    )
+    ) and all(file.revision == observation.sha for file in files.values())
+
+
+@overload
+def acquire_one(model_id: str, *, client: HuggingFaceAdapter, root: None) -> Observation: ...
+
+
+@overload
+def acquire_one(
+    model_id: str, *, client: HuggingFaceAdapter, root: Path = OBSERVATION_STORE_DIR
+) -> ManifestEntry: ...
 
 
 def acquire_one(
     model_id: str,
     *,
     client: HuggingFaceAdapter,
-    root: Path = OBSERVATION_STORE_DIR,
-) -> ManifestEntry:
-    """Fetch `model_id` through `client`, freeze it as an observation, persist it, and return its manifest entry.
+    root: Path | None = OBSERVATION_STORE_DIR,
+) -> ManifestEntry | Observation:
+    """Fetch and freeze one observation. With root=None return it to the owning writer (fleet transport).
 
     A reachability condition is recorded, never raised. When the metadata call returns no ModelInfo (repo-missing or
     unreachable), no file is fetched, the record's sha is None, and its metadata fields and metrics are empty.
@@ -144,11 +158,11 @@ def acquire_one(
         probes = {}
     else:
         metadata = MetadataBlock(fields=_fields(info), metrics=_metrics(info))
-        sha = info.sha
+        sha = info.sha if info.sha and info.sha.strip() else None
         gated, private, disabled = info.gated, info.private, info.disabled
         listed = {sibling.rfilename for sibling in info.siblings or []}
         names = [*MANDATORY_FILES, *(name for name in COMPANION_FILES if name in listed)]
-        files, probes = _fetch(client, model_id, sha, names)
+        files, probes = _fetch(client, model_id, sha, names) if sha else ({}, {})
     observation = Observation(
         model_id=model_id,
         captured_at=datetime.now(timezone.utc),
@@ -166,4 +180,6 @@ def acquire_one(
         ),
         artifacts=ArtifactBlock(files=files),
     )
-    return write_observation(observation, root=root, sealed=_sealed(metadata_probe.state, probes))
+    if root is None:
+        return observation
+    return write_observation(observation, root=root, sealed=sealable(observation))
