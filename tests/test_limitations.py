@@ -159,10 +159,10 @@ def test_a_pointer_is_an_unread_literal_not_a_disclosure() -> None:
 # --- the subject is established, not assumed ---------------------------------------------------------------------
 
 
-def test_a_single_artifact_card_binds_the_bare_subject_by_the_sole_artifact_rule() -> None:
+def test_a_single_artifact_card_binds_the_bare_subject_by_the_sole_self_rule() -> None:
     (statement,) = _limitations("- It may hallucinate.")["statements"]
     assert (_body(statement).subject, statement.scope) == ("artifact:0", "this_model")
-    assert statement.standing.status.value == "interpolated"
+    assert statement.standing.status.value == "known"  # no other subject "It" could mean
 
 
 def test_a_derivative_card_does_not_say_whose_limitation_a_bare_the_model_is() -> None:

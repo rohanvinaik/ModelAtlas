@@ -16,7 +16,8 @@ bound it and, when it did not, the candidates that survive and the reason. Order
 4. the mention is a role of a variant the repository holds ("the projector", "the adapter"): the one variant with that
    role (SUPPORTED, rule "role-variant"), else as 3;
 5. the mention is bare ("the model", "it", "this"): the frame's participant when there is a frame (SUPPORTED); the
-   disclosed model when it is the only artifact the card establishes (SUPPORTED, rule "sole-artifact"); otherwise
+   disclosed model when it is the only artifact the card establishes (EXPLICIT, rule "sole-self": no other subject
+   it could mean); a sole parent or variant (SUPPORTED, rule "sole-artifact"); otherwise
    UNRESOLVED_REFERENCE with the disclosed model, the parents and the variants as candidates. A derivative card
    that says "the model supports vision" does not say whose vision, so no binding is made;
 6. anything else is UNRESOLVED_SUBJECT: the card names something it never established.
@@ -213,6 +214,8 @@ def _bare(mention: str, roster: Roster, framed: Participant | None) -> Binding:
         return _bound(mention, framed, "SUPPORTED", "frame")
     artifacts = tuple(item for item in roster.participants if item.kind in {"THIS_MODEL", "PARENT", "VARIANT"})
     if len(artifacts) == 1:
+        if artifacts[0].kind == "THIS_MODEL":
+            return _bound(mention, artifacts[0], "EXPLICIT", "sole-self")
         return _bound(mention, artifacts[0], "SUPPORTED", "sole-artifact")
     return _unbound(mention, artifacts, "bare-reference")
 

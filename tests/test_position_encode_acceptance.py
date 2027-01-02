@@ -143,6 +143,54 @@ def test_the_fence_stated_is_evidence_inferred_is_not_silence_abstains() -> None
     assert "TRAINING" not in pos
 
 
+# --- coverage: a self-reference the card makes unambiguously is knowable; the attributive size phrasing reads ---
+
+def _efficiency_row(card: str):
+    return _positions(_place(card)).get("EFFICIENCY")
+
+
+def test_an_unambiguous_bare_self_reference_is_known() -> None:
+    row = _efficiency_row("# m\nIt has 70 billion parameters.\n")
+    assert row["path_nodes"] == '["70B-class"]' and row["status"] == "known"
+    assert is_trusted(row["reader_version"], row["status"])
+
+
+def test_a_bare_reference_in_a_derived_card_is_not_promoted() -> None:
+    card = "---\nbase_model: acme/base-7b\n---\n# m\n\nFine-tuned from acme/base-7b. It has 70 billion parameters.\n"
+    row = _efficiency_row(card)
+    assert row is None or not is_trusted(row["reader_version"], row["status"])  # "It" may mean the parent or the model
+
+
+def test_deixis_stays_known() -> None:
+    row = _efficiency_row("# m\nThis model has 70 billion parameters.\n")
+    assert row["status"] == "known" and row["path_nodes"] == '["70B-class"]'
+
+
+def test_the_attributive_parameter_size_phrasing_places_the_size() -> None:
+    for card in (
+        "# m\nA 7-billion-parameter model.\n",
+        "# m\na 7 billion parameter model\n",
+        "# m\nThis is a 7-billion-parameter model.\n",
+        "# m\nThis is a 7B-parameter model.\n",
+    ):
+        row = _efficiency_row(card)
+        assert row is not None and row["path_nodes"] == '["7B-class"]', card
+        assert row["status"] == "known", card
+    assert _efficiency_row("# m\nThis is the 1.5B-parameter variant.\n")["path_nodes"] == _efficiency_row(
+        "# m\nIt has 1.5B parameters.\n"
+    )["path_nodes"]
+
+
+def test_the_predicative_phrasing_still_places_the_size() -> None:
+    assert _efficiency_row("# m\nIt has 7 billion parameters.\n")["path_nodes"] == '["7B-class"]'
+
+
+def test_an_attributive_size_attached_to_no_established_subject_is_a_residual_not_a_size() -> None:
+    pl = _place("# m\nWe trained a 7-billion-parameter model.\n")
+    assert "EFFICIENCY" not in _positions(pl)
+    assert sum(_resid_reasons(pl).values()) > 0
+
+
 # --- open-region honesty: a ≥ claim does not settle an unnamed deeper point -----------------------
 
 def test_open_region_an_exact_at_an_open_endpoint_leaves_depth_unresolved() -> None:

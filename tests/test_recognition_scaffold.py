@@ -22,6 +22,8 @@ CARD = "# Foo\n\n## Capabilities\nIt can summarize text.\n\n## Limitations\nIt c
 MODEL = "me/Foo"
 
 # sha256[:16] of repr((statements, relations, residuals, reader_version)) taken before the scaffold fields existed.
+# sdxl_base.md and the inline card were re-taken when an unambiguous bare self-reference became EXPLICIT: the only
+# changes are those statements' standing (interpolated -> known) and rule token (sole-artifact -> sole-self).
 BASELINE = {
     "glm47_flash.md": "b16ecd2669cd9c2c",
     "gpt_oss_mxfp4.md": "8e6f37c34f4056a4",
@@ -31,9 +33,9 @@ BASELINE = {
     "phi4_mini_merge.md": "15ee319731d8f823",
     "qwen3_embedding_unsloth.md": "bb84c97724432223",
     "rlm_qwen3.md": "dc7a22d91801eb25",
-    "sdxl_base.md": "fe23f9a853d1c355",
+    "sdxl_base.md": "2ec4043c196dba4a",
 }
-INLINE_BASELINE = "af958e81d06e644f"
+INLINE_BASELINE = "1867b77c5b330596"
 
 
 def _digest(reading: CardReading) -> str:

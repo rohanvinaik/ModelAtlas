@@ -211,6 +211,20 @@ _SIZE_TOKEN = re.compile(r"^\d+(?:\.\d+)?[bm](?:-a\d+(?:\.\d+)?[bm])?$", re.IGNO
 _SIZE_PARAMS = re.compile(
     r"(?<![\w.])(?P<v>\d+(?:\.\d+)?\s?(?:[BM]|billion|million))\s+(?:(?P<role>total|active|trainable)\s+)?param(?:eter)?s?\b"
 )
+# The attributive parameter-size phrase: number -> scale -> "parameter" -> (up to two modifiers) -> head noun, as in
+# "a 7-billion-parameter model", "a 7 billion parameter model", "the 1.5B-parameter variant". The compound adjective
+# hyphenates or spaces its parts; the head noun is what the adjective modifies. A grammatical pattern, not a token table.
+_SIZE_HEAD = (
+    r"(?:model|llm|checkpoint|adapter|lora|encoder|decoder|merge|moe|transformer|quant|quantization|upload|finetune|"
+    r"conversion|variant|version|release|edition)"
+)
+_SIZE_ATTRIBUTIVE = re.compile(
+    r"(?<![\w.])(?P<op>~|≈|≥|≤|>=|<=|>|<)?\s?(?P<n>\d+(?:\.\d+)?)[-\s]?(?P<s>billion|million|[BM])"
+    rf"[-\s]param(?:eter)?(?![\w])[-\s](?:[\w./+#-]+\s+){{0,2}}?(?P<head>{_SIZE_HEAD})\b"
+)
+_ATTRIBUTIVE_LEAD = re.compile(r"(?:\b(?:an?|the|this|that|our)\s+)$", re.IGNORECASE)
+_COPULA_LEAD = re.compile(r"\b(?:is|are|was|were)\s+(?:not\s+)?$", re.IGNORECASE)
+_EXACTNESS = {"~": "estimate", "≈": "estimate", "≥": "bound", "≤": "bound", ">": "bound", "<": "bound", ">=": "bound", "<=": "bound"}
 _KIND_TOKEN = r"[\w./+#-]+"
 _KIND_HEAD = r"(?:model|llm|checkpoint|adapter|lora|encoder|decoder|merge|moe|transformer|quant|quantization|upload|finetune|conversion)"
 _KIND_PHRASE = re.compile(
@@ -1038,10 +1052,14 @@ class _Reader:
                                 continue
                             sized.add(span[0])
                             self.prop(o, subject, mention, name, token, span, dims)
+        attributed: set[int] = set()
+        for found in _SIZE_ATTRIBUTIVE.finditer(text):
+            attributed.add(found.start("n"))
+            self.attributive_size(o, a, b, text, found)
         previous_end: int | None = None
         for hit in _SIZE_PARAMS.finditer(text):
             span = (a + hit.start("v"), a + hit.end("v"))
-            if span[0] in sized:
+            if span[0] in sized or hit.start("v") in attributed:
                 continue
             subject, mention = self.subject_of(text, hit.start("v"))
             if self.unresolved_subject(o, a, b, subject):
@@ -1060,14 +1078,43 @@ class _Reader:
                 if role else []
             )
             if modifier:
-                precision = {"~": "estimate", "≈": "estimate", "≥": "bound", "≤": "bound",
-                             ">": "bound", "<": "bound", ">=": "bound", "<=": "bound"}.get(modifier)
+                precision = _EXACTNESS.get(modifier)
                 if precision is None:
                     self.residual(o, a, b, "UNREAD_LITERAL")
                     continue
                 extras.append(Operand("TERM", text=precision, role="measurement_exactness"))
             self.prop(o, subject, mention, "size", hit.group("v"), span,
                       _dimensions(text, hit.start("v")), extras=extras)
+
+    def attributive_size(self, o: Observation, a: int, b: int, text: str, hit: re.Match[str]) -> None:
+        """The size of an attributive phrase ("a 7-billion-parameter model"): the same `derivation.size` statement.
+
+        The subject is the sentence's own: the words before "is a" / "are the" when the phrase is a predicate nominal
+        ("This is a 7-billion-parameter model"), or the disclosed model when nothing precedes the phrase but its
+        determiner (a fragment, "A 7-billion-parameter model."). A phrase anywhere else ("We trained a ...") is
+        attached to nothing the sentence establishes: a residual, never a defaulted subject."""
+        before = text[: hit.start()]
+        lead = _ATTRIBUTIVE_LEAD.search(before)
+        if lead is not None:
+            before = before[: lead.start()]
+        copula = _COPULA_LEAD.search(before)
+        if copula is not None:
+            subject, mention = self.subject_of(text, copula.start(), announcing=True)
+        elif not before.strip(" ,;:"):
+            subject, mention = self.subject_of(text, 0)
+        else:
+            self.residual(o, a + hit.start("n"), b, "UNRESOLVED_ATTACHMENT")
+            return
+        if self.unresolved_subject(o, a, b, subject):
+            return
+        op = hit.group("op")
+        extras: list[Operand] = []
+        if op:
+            extras.append(Operand("TERM", text=_EXACTNESS[op], role="measurement_exactness"))
+        scale = hit.group("s")
+        value = f"{hit.group('n')}{scale}" if len(scale) == 1 else f"{hit.group('n')} {scale}"
+        span = (a + hit.start("n"), a + hit.end("s"))
+        self.prop(o, subject, mention, "size", value, span, _dimensions(text, hit.start("n")), extras=extras)
 
     def prop_is_a(
         self, o: Observation, subject: Binding, mention: str, value: str, span: tuple[int, int], dims: _Dims

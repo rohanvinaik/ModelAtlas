@@ -118,10 +118,18 @@ def test_a_name_the_card_never_established_is_unresolved_not_guessed() -> None:
 
 def test_a_bare_reference_binds_only_when_the_card_has_one_artifact() -> None:
     alone = bind_subject("the model", _roster("# X\n", "me/X"))
-    assert (alone.participant, alone.standing, alone.rule) == ("artifact:0", "SUPPORTED", "sole-artifact")
+    # the only artifact is the disclosed model: no other subject it could mean, so the reference is knowable
+    assert (alone.participant, alone.standing, alone.rule) == ("artifact:0", "EXPLICIT", "sole-self")
     derived = bind_subject("it", _roster(QUANT))
     assert derived.standing == "UNRESOLVED"
     assert derived.candidates == ("artifact:0", "artifact:1")
+
+
+def test_a_bare_reference_over_a_sole_self_is_explicit_but_a_frame_stays_supported() -> None:
+    roster = _roster("# X\n", "me/X")
+    assert bind_subject("it", roster).standing == "EXPLICIT"
+    frame = Frame("artifact:0", "s", "x")
+    assert bind_subject("it", roster, frame).standing == "SUPPORTED"
 
 
 def test_variants_are_bound_by_their_role() -> None:

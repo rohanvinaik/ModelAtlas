@@ -255,11 +255,11 @@ def test_a_pronoun_over_a_model_and_its_parent_is_an_unresolved_reference() -> N
     assert relation.status == "PARTIAL" and relation.operands[0].candidates == residual.candidates
 
 
-def test_a_pronoun_over_the_only_artifact_binds_supported_not_explicit() -> None:
+def test_a_pronoun_over_the_only_artifact_being_the_model_binds_explicit() -> None:
     got = _one("# Solo\n\n## Usage\n\nIt needs 24 GB VRAM.\n", "24 GB VRAM")
     assert got.body.subject == "artifact:0"
-    assert got.standing.status.value == "interpolated"
-    assert "binding=sole-artifact" in got.rule.warrants
+    assert got.standing.status.value == "known"
+    assert "binding=sole-self" in got.rule.warrants
 
 
 def test_a_name_the_card_never_established_is_an_unresolved_subject() -> None:

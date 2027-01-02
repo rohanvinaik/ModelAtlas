@@ -717,3 +717,45 @@ def test_a_loosely_cased_sentence_boundary_ends_the_operand_of_a_derivation() ->
     assert [(_literal(s).predicate, _literal(s).value) for s in read["statements"] if _literal(s).predicate == "merged_from"] == [
         ("merged_from", "Alpha-7B")
     ]
+
+
+# ---------------------------------------------------------------------------------------------------
+# The attributive parameter-size phrasing: the same `derivation.size` statement as "has N parameters"
+# ---------------------------------------------------------------------------------------------------
+
+
+def _sizes(card: str, model_id: str = "me/Foo") -> list[tuple[str, str, str]]:
+    read = _all(card, model_id)
+    return [
+        (_literal(s).subject, _literal(s).value, s.rule.id)
+        for s in read["statements"]
+        if s.rule.id == "derivation.size"
+    ]
+
+
+def test_an_attributive_parameter_size_is_the_same_size_statement_as_the_predicative() -> None:
+    predicative = _sizes("# Foo\n\nThis model has 7 billion parameters.\n")
+    assert predicative == [("artifact:0", "7 billion", "derivation.size")]
+    for card, value in (
+        ("# Foo\n\nA 7-billion-parameter model.\n", "7 billion"),
+        ("# Foo\n\nA 7 billion parameter model.\n", "7 billion"),
+        ("# Foo\n\nThis is a 7-billion-parameter model.\n", "7 billion"),
+        ("# Foo\n\nThis is the 1.5B-parameter variant.\n", "1.5B"),
+        ("# Foo\n\nA 350M-parameter encoder.\n", "350M"),
+    ):
+        assert _sizes(card) == [("artifact:0", value, "derivation.size")], card
+
+
+def test_an_attributive_size_in_a_derived_card_follows_its_sentence_subject() -> None:
+    card = "---\nbase_model: org/Base-7B\n---\n# Child\n\nThe base model is a 70-billion-parameter model.\n"
+    assert _sizes(card, "me/Child") == [("artifact:1", "70 billion", "derivation.size")]
+
+
+def test_an_attributive_size_with_no_sentence_subject_is_unattached_not_defaulted() -> None:
+    read = _all("# Foo\n\nWe trained a 7-billion-parameter model.\n", "me/Foo")
+    assert not [s for s in read["statements"] if s.rule.id == "derivation.size"]
+    assert [r.reason for r in read["residuals"]] == ["UNRESOLVED_ATTACHMENT"]
+
+
+def test_a_non_model_head_noun_is_not_an_attributive_size() -> None:
+    assert _sizes("# Foo\n\nA 7-billion-parameter budget.\n") == []
